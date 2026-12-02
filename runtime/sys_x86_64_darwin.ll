@@ -140,6 +140,26 @@ entry:
   ret i32 %ret
 }
 
+; SYS_ftruncate = 0x20000c9 (33554633)
+define i32 @sys_ftruncate(i32 %fd, i64 %len) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    (i64 33554633, i64 %fd64, i64 %len)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; File-backed shared mmap (PROT_READ|PROT_WRITE=3, MAP_SHARED=1, offset=0)
+define ptr @sys_mmap_file(i32 %fd, i64 %len) {
+entry:
+  %p = call ptr @sys_mmap(ptr null, i64 %len, i32 3, i32 1, i32 %fd, i64 0)
+  ret ptr %p
+}
+
 ; SYS_fork = 0x2000002 (Darwin x86_64: rdx != 0 in child -> return 0)
 define i32 @sys_fork() {
 entry:

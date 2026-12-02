@@ -7,7 +7,11 @@
 
 declare ptr  @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
 declare ptr  @sys_mmap_shared(i64 %len)
+declare ptr  @sys_mmap_file(i32 %fd, i64 %len)
 declare i32  @sys_munmap(ptr %addr, i64 %len)
+declare i32  @sys_open(ptr %path, i32 %flags, i32 %mode)
+declare i32  @sys_close(i32 %fd)
+declare i32  @sys_ftruncate(i32 %fd, i64 %len)
 declare i32  @arena_init(ptr %arena, i64 %cap)
 declare ptr  @arena_alloc(ptr %arena, i64 %size)
 declare ptr  @rt_memcpy(ptr %dst, ptr %src, i64 %n)
@@ -145,6 +149,55 @@ ok:
   store i1 false, ptr %p_zero, align 1
   store i8 1, ptr %p_swiss, align 1
   ret i32 0
+
+fail:
+  ret i32 -1
+}
+
+; Disk-backed SwissTable %FpSet (mmap'd file for multi-GB fingerprint sets).
+; Opens/creates %path_cstr (O_RDWR|O_CREAT|O_TRUNC = 1538, mode 0644 = 420),
+; ftruncates to 16KB-aligned SwissTable size, mmaps via @sys_mmap_file,
+; and initializes empty 0x80 control bytes.
+define i32 @fp_set_init_file(ptr %set, ptr %path_cstr, i64 %cap_pow2) {
+entry:
+  %cap = call i64 @next_pow2(i64 %cap_pow2, i64 1024)
+  %keys_bytes = shl i64 %cap, 3
+  %raw_bytes = add i64 %keys_bytes, %cap
+  %tmp = add i64 %raw_bytes, 16383
+  %total_bytes = and i64 %tmp, -16384
+  %fd = call i32 @sys_open(ptr %path_cstr, i32 1538, i32 420)
+  %open_bad = icmp slt i32 %fd, 0
+  br i1 %open_bad, label %fail, label %do_trunc
+
+do_trunc:
+  %trc = call i32 @sys_ftruncate(i32 %fd, i64 %total_bytes)
+  %trunc_bad = icmp slt i32 %trc, 0
+  br i1 %trunc_bad, label %fail_close, label %do_mmap
+
+do_mmap:
+  %tbl = call ptr @sys_mmap_file(i32 %fd, i64 %total_bytes)
+  %crc = call i32 @sys_close(i32 %fd)
+  %is_null = icmp eq ptr %tbl, null
+  br i1 %is_null, label %fail, label %ok
+
+ok:
+  %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
+  call void @swiss_ctrl_fill_empty(ptr %ctrl, i64 %cap)
+  %p_tbl   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %p_cnt   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %p_zero  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %p_swiss = getelementptr inbounds i8, ptr %set, i64 25
+  store ptr %tbl, ptr %p_tbl, align 8
+  store i64 %cap, ptr %p_cap, align 8
+  store i64 0, ptr %p_cnt, align 8
+  store i1 false, ptr %p_zero, align 1
+  store i8 1, ptr %p_swiss, align 1
+  ret i32 0
+
+fail_close:
+  %crc2 = call i32 @sys_close(i32 %fd)
+  br label %fail
 
 fail:
   ret i32 -1

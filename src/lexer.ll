@@ -39,7 +39,8 @@
 ; 8: err (i32)       ; 1 if lex error occurred
 ; 9: arena (ptr)
 ; 10: tok_buf (%Buf) ; grows dynamically in bytes (40B per %Token)
-%LexState = type { ptr, i64, i64, i32, i32, i32, i32, i32, i32, ptr, %Buf }
+; 11: mod_depth (i32); nesting depth of ---- MODULE ... ====
+%LexState = type { ptr, i64, i64, i32, i32, i32, i32, i32, i32, ptr, %Buf, i32 }
 
 ; Runtime declarations
 declare ptr  @arena_alloc(ptr, i64)
@@ -201,6 +202,16 @@ entry:
 
   %p_prev = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 7
   store i32 %kind, ptr %p_prev, align 4
+
+  %is_mod_kw = icmp eq i32 %kind, 20
+  br i1 %is_mod_kw, label %inc_md, label %after_md
+inc_md:
+  %p_md = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 11
+  %md = load i32, ptr %p_md, align 4
+  %md1 = add i32 %md, 1
+  store i32 %md1, ptr %p_md, align 4
+  br label %after_md
+after_md:
 
   %f0 = getelementptr inbounds %Token, ptr %tok, i32 0, i32 0
   store i32 %kind, ptr %f0, align 4
@@ -1318,6 +1329,8 @@ entry:
   store i32 0, ptr %p_prev, align 4
   store i32 0, ptr %p_err, align 4
   store ptr %arena, ptr %p_ar, align 8
+  %p_md0 = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 11
+  store i32 0, ptr %p_md0, align 4
   call i32 @buf_init(ptr %p_buf, i64 4096)
 
   %is_tla = icmp eq i32 %mode, 0
@@ -1605,9 +1618,16 @@ eq_emit:
   %elen64 = sub i64 %eend, %pos
   %elen32 = trunc i64 %elen64 to i32
   call void @lex_emit(ptr %ls, i32 3, i32 0, i64 0, ptr %text_ptr, i32 %elen32, i32 %line, i32 %col)
-  ; In TLA+ mode, ==== ends the module immediately (ignore trailing prose/comments)
+  ; In TLA+ mode, ==== decrements module nesting depth; only outermost ==== ends lexing
   %end_tla = icmp eq i32 %mode, 0
-  br i1 %end_tla, label %emit_eof, label %main_loop
+  br i1 %end_tla, label %dec_md, label %main_loop
+dec_md:
+  %p_md2 = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 11
+  %md2 = load i32, ptr %p_md2, align 4
+  %md2_dec = sub i32 %md2, 1
+  store i32 %md2_dec, ptr %p_md2, align 4
+  %at_outer = icmp sle i32 %md2_dec, 0
+  br i1 %at_outer, label %emit_eof, label %main_loop
 chk_def:
   br i1 %e1, label %do_def, label %chk_imp
 do_def:

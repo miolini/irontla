@@ -130,6 +130,26 @@ entry:
   ret i32 %ret
 }
 
+; SYS_ftruncate = 201
+define i32 @sys_ftruncate(i32 %fd, i64 %len) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #201\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},~{x16},~{cc},~{memory}"
+    (i64 %fd64, i64 %len)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; File-backed shared mmap (PROT_READ|PROT_WRITE=3, MAP_SHARED=1, offset=0)
+define ptr @sys_mmap_file(i32 %fd, i64 %len) {
+entry:
+  %p = call ptr @sys_mmap(ptr null, i64 %len, i32 3, i32 1, i32 %fd, i64 0)
+  ret ptr %p
+}
+
 ; Shared anonymous mmap for multiprocess workers: PROT_READ|PROT_WRITE (3), MAP_SHARED|MAP_ANON (0x1001 = 4097)
 define ptr @sys_mmap_shared(i64 %len) {
 entry:

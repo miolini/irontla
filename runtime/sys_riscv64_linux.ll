@@ -169,6 +169,25 @@ entry:
   ret i32 %ret
 }
 
+; SYS_ftruncate = 46
+define i32 @sys_ftruncate(i32 %fd, i64 %len) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %ret64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},~{memory}"
+    (i64 46, i64 %fd64, i64 %len)
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; File-backed shared mmap (PROT_READ|PROT_WRITE=3, MAP_SHARED=1, offset=0)
+define ptr @sys_mmap_file(i32 %fd, i64 %len) {
+entry:
+  %p = call ptr @sys_mmap(ptr null, i64 %len, i32 3, i32 1, i32 %fd, i64 0)
+  ret ptr %p
+}
+
 ; SYS_clone = 220 (flags = SIGCHLD = 17, stack = 0 -> fork semantics)
 define i32 @sys_fork() {
 entry:

@@ -55,6 +55,7 @@ declare i64  @str_to_i64(ptr %buf, i64 %len, ptr %out_ok)
 declare i64  @hash_mix64(i64 %x)
 declare i64  @hash_bytes(ptr %data, i64 %len)
 declare i32  @fp_set_init(ptr %set, i64 %init_cap)
+declare i32  @fp_set_init_file(ptr %set, ptr %path_cstr, i64 %cap_pow2)
 declare i32  @fp_set_insert(ptr %set, i64 %fp)
 declare i32  @fp_set_contains(ptr %set, i64 %fp)
 declare i64  @fp_set_count(ptr %set)
@@ -85,6 +86,8 @@ declare ptr  @intern_get_str(i32 %id, ptr %out_len)
 @.s_ncpu     = private unnamed_addr constant [8 x i8] c"ncpu=\00\00\00"
 @.s_batch    = private unnamed_addr constant [28 x i8] c"Batch + atomic batch Fp OK\00\00"
 @.s_ulock    = private unnamed_addr constant [32 x i8] c"Darwin ulock wait/wake_all OK\00\00\00"
+@.s_diskfp_p = private unnamed_addr constant [22 x i8] c"/tmp/irontla_fp.test\00\00"
+@.s_diskfp   = private unnamed_addr constant [29 x i8] c"Disk-backed SwissTable Fp OK\00"
 @.s_int_msg  = private unnamed_addr constant [24 x i8] c"Interner 2500 strs OK  \00"
 @.s_file_msg = private unnamed_addr constant [20 x i8] c"File I/O roundtrip \00"
 
@@ -558,6 +561,34 @@ ulock_verify:
   call void @assert_true(i1 %c55, i64 55)
   %uumrc = call i32 @sys_munmap(ptr %umem, i64 16384)
   call void @io_write_cstr(i32 1, ptr @.s_ulock)
+  call void @io_write_nl(i32 1)
+
+  ; 11. Disk-backed SwissTable %FpSet (@sys_ftruncate + @sys_mmap_file + @fp_set_init_file)
+  %dfset = alloca %FpSet, align 8
+  %drc = call i32 @fp_set_init_file(ptr %dfset, ptr @.s_diskfp_p, i64 4096)
+  %c56 = icmp eq i32 %drc, 0
+  call void @assert_true(i1 %c56, i64 56)
+  br label %df_loop
+
+df_loop:
+  %di = phi i64 [ 0, %ulock_verify ], [ %di_n, %df_loop ]
+  %dfp = mul i64 %di, 2654435761
+  %dins = call i32 @fp_set_insert(ptr %dfset, i64 %dfp)
+  %c57 = icmp eq i32 %dins, 1
+  call void @assert_true(i1 %c57, i64 57)
+  %di_n = add i64 %di, 1
+  %dmore = icmp slt i64 %di_n, 2000
+  br i1 %dmore, label %df_loop, label %df_verify
+
+df_verify:
+  %dcnt = call i64 @fp_set_count(ptr %dfset)
+  %c58 = icmp eq i64 %dcnt, 2000
+  call void @assert_true(i1 %c58, i64 58)
+  %dhas = call i32 @fp_set_contains(ptr %dfset, i64 2654435761)
+  %c59 = icmp eq i32 %dhas, 1
+  call void @assert_true(i1 %c59, i64 59)
+  call void @fp_set_free(ptr %dfset)
+  call void @io_write_cstr(i32 1, ptr @.s_diskfp)
   call void @io_write_nl(i32 1)
 
   call void @io_write_cstr(i32 1, ptr @.s_pass_all)

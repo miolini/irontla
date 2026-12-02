@@ -53,6 +53,20 @@ declare void @io_write_cstr(i32, ptr)
 declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_i64(i32, i64)
 declare void @io_write_nl(i32)
+declare ptr  @intern_get_str(i32, ptr)
+
+; Side-table for extended .cfg directives (zero %Config ABI size change)
+; { cfg_ptr, action_constraint_sym, view_sym, alias_sym, postcondition_sym }
+%CfgExt = type { ptr, i32, i32, i32, i32 }
+@g_cfg_ext     = internal global [16 x %CfgExt] zeroinitializer
+@g_cfg_ext_cnt = internal global i32 0
+
+@.sany_proc  = private unnamed_addr constant [32 x i8] c"Semantic processing of module \00\00"
+@.sany_ok    = private unnamed_addr constant [37 x i8] c"Parsing completed. No errors found.\0A\00"
+@.sany_dvar  = private unnamed_addr constant [33 x i8] c"SANY error: duplicate VARIABLE \00\00"
+@.sany_dcst  = private unnamed_addr constant [33 x i8] c"SANY error: duplicate CONSTANT \00\00"
+@.sany_dop   = private unnamed_addr constant [33 x i8] c"SANY error: duplicate operator \00\00"
+@.sany_arity = private unnamed_addr constant [36 x i8] c"SANY error: wrong arity in call to \00"
 
 ; Diagnostic & keyword strings
 @.err_parse      = private unnamed_addr constant [21 x i8] c"Parse error at line \00"
@@ -1474,8 +1488,21 @@ do_bang:
   %bok = call i1 @ps_expect(ptr %ps, i32 10)
   br i1 %bok, label %bang_args, label %fail
 bang_args:
+  %p_ckind = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 0
+  %ckind = load i32, ptr %p_ckind, align 4
+  %is_chained = icmp eq i32 %ckind, 41 ; AST_MODULE_REF
+  br i1 %is_chained, label %bang_chain_sym, label %bang_plain_sym
+bang_chain_sym:
+  %p_civ = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 4
+  %civ64 = load i64, ptr %p_civ, align 8
+  %csym = trunc i64 %civ64 to i32
+  br label %bang_got_sym
+bang_plain_sym:
   %p_isym = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
-  %inst_sym = load i32, ptr %p_isym, align 4
+  %psym_v = load i32, ptr %p_isym, align 4
+  br label %bang_got_sym
+bang_got_sym:
+  %inst_sym = phi i32 [ %csym, %bang_chain_sym ], [ %psym_v, %bang_plain_sym ]
   %bk = call i32 @ps_kind(ptr %ps, i64 0)
   %has_lp = icmp eq i32 %bk, 60 ; '('
   br i1 %has_lp, label %bang_parse_args, label %bang_no_args
@@ -1496,10 +1523,12 @@ mk_bang:
   %m_cnt = phi i64 [ %bcnt_v, %bang_ld_cnt ], [ 0, %bang_no_args ]
   %mr_n = call ptr @ast_new(ptr %arena, i32 41, i32 %inst_sym, i32 %bline) ; AST_MODULE_REF
   %p_miv = getelementptr inbounds %AstNode, ptr %mr_n, i32 0, i32 4
+  %p_mc0 = getelementptr inbounds %AstNode, ptr %mr_n, i32 0, i32 5
   %p_mit = getelementptr inbounds %AstNode, ptr %mr_n, i32 0, i32 8
   %p_mcn = getelementptr inbounds %AstNode, ptr %mr_n, i32 0, i32 9
   %op_sym64 = sext i32 %op_sym to i64
   store i64 %op_sym64, ptr %p_miv, align 8
+  store ptr %cur, ptr %p_mc0, align 8
   store ptr %m_arr, ptr %p_mit, align 8
   store i64 %m_cnt, ptr %p_mcn, align 8
   br label %cont
@@ -2366,6 +2395,45 @@ fail:
   ret ptr null
 }
 
+; Lookahead: is current position `Ident == INSTANCE` or `Ident(p1, ...) == INSTANCE`?
+define private i1 @ps_is_inst_def(ptr %ps) #0 {
+entry:
+  %k1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %is_def = icmp eq i32 %k1, 80 ; '=='
+  br i1 %is_def, label %chk_i2, label %chk_lp
+chk_i2:
+  %k2 = call i32 @ps_kind(ptr %ps, i64 2)
+  %r1 = icmp eq i32 %k2, 27 ; TOK_INSTANCE
+  ret i1 %r1
+chk_lp:
+  %is_lp = icmp eq i32 %k1, 60 ; '('
+  br i1 %is_lp, label %scan_p, label %ret_f
+scan_p:
+  br label %pl
+pl:
+  %off = phi i64 [ 2, %scan_p ], [ %off_n, %pl_step ]
+  %pk = call i32 @ps_kind(ptr %ps, i64 %off)
+  %is_rp = icmp eq i32 %pk, 61 ; ')'
+  br i1 %is_rp, label %after_rp, label %pl_chk
+pl_chk:
+  %is_eof = icmp eq i32 %pk, 0
+  br i1 %is_eof, label %ret_f, label %pl_step
+pl_step:
+  %off_n = add i64 %off, 1
+  br label %pl
+after_rp:
+  %o1 = add i64 %off, 1
+  %o2 = add i64 %off, 2
+  %kd = call i32 @ps_kind(ptr %ps, i64 %o1)
+  %ki = call i32 @ps_kind(ptr %ps, i64 %o2)
+  %okd = icmp eq i32 %kd, 80
+  %oki = icmp eq i32 %ki, 27
+  %res = and i1 %okd, %oki
+  ret i1 %res
+ret_f:
+  ret i1 false
+}
+
 ; =============================================================================
 ; Exported: @parse_module(ptr %arena, ptr %tokens, i64 %num_tokens) -> %Module*
 ; =============================================================================
@@ -2385,6 +2453,15 @@ entry:
   store i64 0, ptr %p_pos, align 8
   store i32 0, ptr %p_err, align 4
   store i32 0, ptr %p_cd, align 4
+
+  %m = call ptr @parse_module_from_ps(ptr %ps)
+  ret ptr %m
+}
+
+define private ptr @parse_module_from_ps(ptr %ps) #0 {
+entry:
+  %arena = call ptr @ps_arena(ptr %ps)
+  %p_err = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 4
 
   ; Expect: ---- MODULE Name ----
   %ok1 = call i1 @ps_expect(ptr %ps, i32 2) ; TOK_MODULE_START
@@ -2410,11 +2487,13 @@ init_bufs:
   %ext_buf    = alloca %Buf, align 8
   %ops_buf    = alloca %Buf, align 8
   %inst_buf   = alloca %Buf, align 8
+  %sub_buf    = alloca %Buf, align 8
   call i32 @buf_init(ptr %vars_buf, i64 64)
   call i32 @buf_init(ptr %consts_buf, i64 64)
   call i32 @buf_init(ptr %ext_buf, i64 64)
   call i32 @buf_init(ptr %ops_buf, i64 256)
   call i32 @buf_init(ptr %inst_buf, i64 64)
+  call i32 @buf_init(ptr %sub_buf, i64 32)
   br label %unit_loop
 
 unit_loop:
@@ -2440,6 +2519,22 @@ dispatch:
   ]
 
 u_div:
+  %next_mod = call i32 @ps_kind(ptr %ps, i64 1)
+  %is_nested = icmp eq i32 %next_mod, 20 ; TOK_MODULE
+  br i1 %is_nested, label %parse_nested_mod, label %skip_div
+skip_div:
+  call void @ps_adv(ptr %ps)
+  br label %unit_loop
+parse_nested_mod:
+  %sub_m = call ptr @parse_module_from_ps(ptr %ps)
+  %sm_null = icmp eq ptr %sub_m, null
+  br i1 %sm_null, label %fail, label %push_sub_mod
+push_sub_mod:
+  call i32 @buf_push_ptr(ptr %sub_buf, ptr %sub_m)
+  %end_k = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_end_sub = icmp eq i32 %end_k, 3 ; TOK_MODULE_END '===='
+  br i1 %is_end_sub, label %eat_sub_end, label %unit_loop
+eat_sub_end:
   call void @ps_adv(ptr %ps)
   br label %unit_loop
 
@@ -2623,17 +2718,21 @@ push_linst:
   call i32 @buf_push_ptr(ptr %inst_buf, ptr %li)
   br label %unit_loop
 local_id:
-  ; Could be LOCAL Alias == INSTANCE ... or LOCAL Op == ...
-  %lk1 = call i32 @ps_kind(ptr %ps, i64 1)
-  %lk2 = call i32 @ps_kind(ptr %ps, i64 2)
-  %li_d = icmp eq i32 %lk1, 80
-  %li_i = icmp eq i32 %lk2, 27
-  %is_lalias = and i1 %li_d, %li_i
+  ; Could be LOCAL Alias[(params)] == INSTANCE ... or LOCAL Op == ...
+  %is_lalias = call i1 @ps_is_inst_def(ptr %ps)
   br i1 %is_lalias, label %local_alias_inst, label %local_op
 local_alias_inst:
   %lasym = call i32 @ps_sym(ptr %ps, i64 0)
   call void @ps_adv(ptr %ps)
-  call void @ps_adv(ptr %ps)
+  %lak = call i32 @ps_kind(ptr %ps, i64 0)
+  %la_lp = icmp eq i32 %lak, 60
+  br i1 %la_lp, label %la_eat_p, label %la_eat_def
+la_eat_p:
+  %la_pcnt = alloca i64, align 8
+  call ptr @parse_param_list(ptr %ps, ptr %la_pcnt)
+  br label %la_eat_def
+la_eat_def:
+  call void @ps_adv(ptr %ps) ; eat '=='
   %lai = call ptr @parse_instance(ptr %ps, i32 %lasym, i32 1)
   %lain = icmp eq ptr %lai, null
   br i1 %lain, label %fail, label %push_lainst
@@ -2657,17 +2756,21 @@ push_inst:
   br label %unit_loop
 
 u_ident:
-  ; Check for `Alias == INSTANCE ...`
-  %ik1 = call i32 @ps_kind(ptr %ps, i64 1)
-  %ik2 = call i32 @ps_kind(ptr %ps, i64 2)
-  %i_d = icmp eq i32 %ik1, 80
-  %i_i = icmp eq i32 %ik2, 27
-  %is_alias = and i1 %i_d, %i_i
+  ; Check for `Alias[(params)] == INSTANCE ...`
+  %is_alias = call i1 @ps_is_inst_def(ptr %ps)
   br i1 %is_alias, label %alias_inst, label %top_op
 alias_inst:
   %iasym = call i32 @ps_sym(ptr %ps, i64 0)
   call void @ps_adv(ptr %ps)
-  call void @ps_adv(ptr %ps)
+  %iak = call i32 @ps_kind(ptr %ps, i64 0)
+  %ia_lp = icmp eq i32 %iak, 60
+  br i1 %ia_lp, label %ia_eat_p, label %ia_eat_def
+ia_eat_p:
+  %ia_pcnt = alloca i64, align 8
+  call ptr @parse_param_list(ptr %ps, ptr %ia_pcnt)
+  br label %ia_eat_def
+ia_eat_def:
+  call void @ps_adv(ptr %ps) ; eat '=='
   %ai = call ptr @parse_instance(ptr %ps, i32 %iasym, i32 0)
   %ain = icmp eq ptr %ai, null
   br i1 %ain, label %fail, label %push_ainst
@@ -2697,22 +2800,26 @@ fill_mod:
   %eb_p = alloca i64, align 8
   %ob_p = alloca i64, align 8
   %ib_p = alloca i64, align 8
+  %sb_p = alloca i64, align 8
   %v_arr = call ptr @buf_to_arena(ptr %arena, ptr %vars_buf, ptr %vb_p)
   %c_arr = call ptr @buf_to_arena(ptr %arena, ptr %consts_buf, ptr %cb_p)
   %e_arr = call ptr @buf_to_arena(ptr %arena, ptr %ext_buf, ptr %eb_p)
   %o_arr = call ptr @buf_to_arena(ptr %arena, ptr %ops_buf, ptr %ob_p)
   %i_arr = call ptr @buf_to_arena(ptr %arena, ptr %inst_buf, ptr %ib_p)
+  %s_arr = call ptr @buf_to_arena(ptr %arena, ptr %sub_buf, ptr %sb_p)
 
   %vb = load i64, ptr %vb_p, align 8
   %cb = load i64, ptr %cb_p, align 8
   %eb = load i64, ptr %eb_p, align 8
   %ob = load i64, ptr %ob_p, align 8
   %ib = load i64, ptr %ib_p, align 8
+  %sb = load i64, ptr %sb_p, align 8
   %n_vars64   = udiv i64 %vb, 4
   %n_consts64 = udiv i64 %cb, 4
   %n_ext64    = udiv i64 %eb, 4
   %n_ops      = udiv i64 %ob, 8
   %n_insts    = udiv i64 %ib, 8
+  %n_subs     = udiv i64 %sb, 8
   %n_vars     = trunc i64 %n_vars64 to i32
   %n_consts   = trunc i64 %n_consts64 to i32
   %n_ext      = trunc i64 %n_ext64 to i32
@@ -2741,6 +2848,8 @@ store_mod:
   %m9  = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
   %m10 = getelementptr inbounds %Module, ptr %mod, i32 0, i32 10
   %m11 = getelementptr inbounds %Module, ptr %mod, i32 0, i32 11
+  %m12 = getelementptr inbounds %Module, ptr %mod, i32 0, i32 12
+  %m13 = getelementptr inbounds %Module, ptr %mod, i32 0, i32 13
   store i32 %mod_name, ptr %m0, align 4
   store i32 %n_vars,   ptr %m1, align 4
   store ptr %v_arr,    ptr %m2, align 8
@@ -2753,6 +2862,8 @@ store_mod:
   store i64 %n_ops,    ptr %m9, align 8
   store ptr %i_arr,    ptr %m10, align 8
   store i64 %n_insts,  ptr %m11, align 8
+  store ptr %s_arr,    ptr %m12, align 8
+  store i64 %n_subs,   ptr %m13, align 8
   ret ptr %mod
 
 fail:
@@ -2761,6 +2872,7 @@ fail:
   call void @buf_free(ptr %ext_buf)
   call void @buf_free(ptr %ops_buf)
   call void @buf_free(ptr %inst_buf)
+  call void @buf_free(ptr %sub_buf)
   ret ptr null
 }
 
@@ -2828,20 +2940,24 @@ c9:
 r11: ret i32 11
 c9_skip:
   %d9b = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_VIEW, i64 4)
+  br i1 %d9b, label %r13, label %c9_alias
+r13: ret i32 13
+c9_alias:
   %d9c = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_ALIAS, i64 5)
-  %d9 = or i1 %d9b, %d9c
-  br i1 %d9, label %r9, label %c10
-r9: ret i32 9
+  br i1 %d9c, label %r14, label %c10
+r14: ret i32 14
 c10:
   %d10a = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_ACONSTR, i64 17)
   %d10b = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_ACONSTRS, i64 18)
+  %d10ab = or i1 %d10a, %d10b
+  br i1 %d10ab, label %r12, label %c10_post
+r12: ret i32 12
+c10_post:
   %d10c = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_POST, i64 13)
   %d10d = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_POSTS, i64 14)
-  %d10ab = or i1 %d10a, %d10b
   %d10cd = or i1 %d10c, %d10d
-  %d10 = or i1 %d10ab, %d10cd
-  br i1 %d10, label %r10, label %none
-r10: ret i32 10
+  br i1 %d10cd, label %r15, label %none
+r15: ret i32 15
 
 none:
   ret i32 0
@@ -3007,6 +3123,10 @@ dispatch:
     i32 9,  label %d_skip1
     i32 10, label %d_skiplist
     i32 11, label %d_symmetry
+    i32 12, label %d_aconstr
+    i32 13, label %d_view
+    i32 14, label %d_alias
+    i32 15, label %d_post
   ]
 
 d_spec:
@@ -3121,6 +3241,58 @@ st_sym:
   %p_sym = getelementptr inbounds %Config, ptr %out_cfg, i32 0, i32 14
   store i32 %symsym, ptr %p_sym, align 4
   br label %loop
+
+d_aconstr:
+  call void @ps_adv(ptr %ps)
+  br label %ac_l
+ac_l:
+  %ack = call i32 @ps_kind(ptr %ps, i64 0)
+  %ac_id = icmp eq i32 %ack, 10
+  br i1 %ac_id, label %ac_chk, label %loop
+ac_chk:
+  %acd = call i32 @cfg_directive_kind(ptr %ps)
+  %ac_nd = icmp eq i32 %acd, 0
+  br i1 %ac_nd, label %ac_set, label %loop
+ac_set:
+  %ac_s = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  call void @cfg_ext_set(ptr %out_cfg, i32 1, i32 %ac_s)
+  br label %ac_l
+
+d_view:
+  call void @ps_adv(ptr %ps)
+  %vsym2 = call i32 @ps_sym(ptr %ps, i64 0)
+  %vok2 = call i1 @ps_expect(ptr %ps, i32 10)
+  br i1 %vok2, label %st_view, label %fail
+st_view:
+  call void @cfg_ext_set(ptr %out_cfg, i32 2, i32 %vsym2)
+  br label %loop
+
+d_alias:
+  call void @ps_adv(ptr %ps)
+  %asym2 = call i32 @ps_sym(ptr %ps, i64 0)
+  %aok2 = call i1 @ps_expect(ptr %ps, i32 10)
+  br i1 %aok2, label %st_alias, label %fail
+st_alias:
+  call void @cfg_ext_set(ptr %out_cfg, i32 3, i32 %asym2)
+  br label %loop
+
+d_post:
+  call void @ps_adv(ptr %ps)
+  br label %po_l
+po_l:
+  %pok = call i32 @ps_kind(ptr %ps, i64 0)
+  %po_id = icmp eq i32 %pok, 10
+  br i1 %po_id, label %po_chk, label %loop
+po_chk:
+  %pod = call i32 @cfg_directive_kind(ptr %ps)
+  %po_nd = icmp eq i32 %pod, 0
+  br i1 %po_nd, label %po_set, label %loop
+po_set:
+  %po_s = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  call void @cfg_ext_set(ptr %out_cfg, i32 4, i32 %po_s)
+  br label %po_l
 
 d_skiplist:
   call void @ps_adv(ptr %ps)
@@ -3362,6 +3534,394 @@ next:
 
 not_found:
   ret i32 -1
+}
+
+; =============================================================================
+; Extended .cfg Directive Side-Table (zero %Config ABI size change)
+; field: 1=action_constraint, 2=view, 3=alias, 4=postcondition
+; =============================================================================
+define private void @cfg_ext_set(ptr %cfg, i32 %field, i32 %sym) #0 {
+entry:
+  %cnt = load i32, ptr @g_cfg_ext_cnt, align 4
+  br label %find
+find:
+  %i = phi i32 [ 0, %entry ], [ %in, %find_next ]
+  %done = icmp sge i32 %i, %cnt
+  br i1 %done, label %alloc_slot, label %chk
+chk:
+  %i64 = sext i32 %i to i64
+  %p_c = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 0
+  %c = load ptr, ptr %p_c, align 8
+  %eq = icmp eq ptr %c, %cfg
+  br i1 %eq, label %store_f, label %find_next
+find_next:
+  %in = add i32 %i, 1
+  br label %find
+alloc_slot:
+  %full = icmp sge i32 %cnt, 16
+  br i1 %full, label %ret_v, label %init_slot
+init_slot:
+  %c64 = sext i32 %cnt to i64
+  %p_nc = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %c64, i32 0
+  store ptr %cfg, ptr %p_nc, align 8
+  %cnt1 = add i32 %cnt, 1
+  store i32 %cnt1, ptr @g_cfg_ext_cnt, align 4
+  br label %store_f
+store_f:
+  %idx = phi i64 [ %i64, %chk ], [ %c64, %init_slot ]
+  switch i32 %field, label %ret_v [
+    i32 1, label %f1
+    i32 2, label %f2
+    i32 3, label %f3
+    i32 4, label %f4
+  ]
+f1:
+  %p1 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %idx, i32 1
+  store i32 %sym, ptr %p1, align 4
+  ret void
+f2:
+  %p2 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %idx, i32 2
+  store i32 %sym, ptr %p2, align 4
+  ret void
+f3:
+  %p3 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %idx, i32 3
+  store i32 %sym, ptr %p3, align 4
+  ret void
+f4:
+  %p4 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %idx, i32 4
+  store i32 %sym, ptr %p4, align 4
+  ret void
+ret_v:
+  ret void
+}
+
+define private i32 @cfg_ext_get(ptr %cfg, i32 %field) #0 {
+entry:
+  %cnt = load i32, ptr @g_cfg_ext_cnt, align 4
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %in, %next ]
+  %done = icmp sge i32 %i, %cnt
+  br i1 %done, label %ret0, label %chk
+chk:
+  %i64 = sext i32 %i to i64
+  %p_c = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 0
+  %c = load ptr, ptr %p_c, align 8
+  %eq = icmp eq ptr %c, %cfg
+  br i1 %eq, label %found, label %next
+next:
+  %in = add i32 %i, 1
+  br label %loop
+found:
+  switch i32 %field, label %ret0 [
+    i32 1, label %g1
+    i32 2, label %g2
+    i32 3, label %g3
+    i32 4, label %g4
+  ]
+g1:
+  %q1 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 1
+  %v1 = load i32, ptr %q1, align 4
+  ret i32 %v1
+g2:
+  %q2 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 2
+  %v2 = load i32, ptr %q2, align 4
+  ret i32 %v2
+g3:
+  %q3 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 3
+  %v3 = load i32, ptr %q3, align 4
+  ret i32 %v3
+g4:
+  %q4 = getelementptr inbounds [16 x %CfgExt], ptr @g_cfg_ext, i64 0, i64 %i64, i32 4
+  %v4 = load i32, ptr %q4, align 4
+  ret i32 %v4
+ret0:
+  ret i32 0
+}
+
+define i32 @cfg_get_action_constraint(ptr %cfg) #0 {
+entry:
+  %r = call i32 @cfg_ext_get(ptr %cfg, i32 1)
+  ret i32 %r
+}
+
+define i32 @cfg_get_view(ptr %cfg) #0 {
+entry:
+  %r = call i32 @cfg_ext_get(ptr %cfg, i32 2)
+  ret i32 %r
+}
+
+define i32 @cfg_get_alias(ptr %cfg) #0 {
+entry:
+  %r = call i32 @cfg_ext_get(ptr %cfg, i32 3)
+  ret i32 %r
+}
+
+define i32 @cfg_get_postcondition(ptr %cfg) #0 {
+entry:
+  %r = call i32 @cfg_ext_get(ptr %cfg, i32 4)
+  ret i32 %r
+}
+
+; =============================================================================
+; Standalone SANY Semantic Checker: @sany_check_module(ptr %mod) -> i32
+; Checks duplicate vars/consts/ops and operator call arities.
+; Returns 0 on success, 150 on semantic error.
+; =============================================================================
+define private void @sany_print_sym(i32 %fd, i32 %sym) #0 {
+entry:
+  %lp = alloca i64, align 8
+  %s = call ptr @intern_get_str(i32 %sym, ptr %lp)
+  %l = load i64, ptr %lp, align 8
+  call void @io_write_str(i32 %fd, ptr %s, i64 %l)
+  ret void
+}
+
+define private i32 @sany_check_expr(ptr %mod, ptr %node) #0 {
+entry:
+  %is_null = icmp eq ptr %node, null
+  br i1 %is_null, label %ok, label %chk
+chk:
+  %pk = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %k = load i32, ptr %pk, align 4
+  %is_call = icmp eq i32 %k, 40 ; AST_CALL
+  br i1 %is_call, label %chk_call, label %recurse_children
+
+chk_call:
+  %psym = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %psym, align 4
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %has_op = icmp ne ptr %op, null
+  br i1 %has_op, label %cmp_arity, label %recurse_children
+cmp_arity:
+  %p_ecnt = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
+  %p_acnt = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %ecnt = load i64, ptr %p_ecnt, align 8
+  %acnt = load i64, ptr %p_acnt, align 8
+  %bad_a = icmp ne i64 %ecnt, %acnt
+  br i1 %bad_a, label %arity_err, label %recurse_children
+arity_err:
+  call void @io_write_cstr(i32 2, ptr @.sany_arity)
+  call void @sany_print_sym(i32 2, i32 %sym)
+  call void @io_write_nl(i32 2)
+  ret i32 1
+
+recurse_children:
+  %pc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %pc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %pc2 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c0 = load ptr, ptr %pc0, align 8
+  %c1 = load ptr, ptr %pc1, align 8
+  %c2 = load ptr, ptr %pc2, align 8
+  %e0 = call i32 @sany_check_expr(ptr %mod, ptr %c0)
+  %e1 = call i32 @sany_check_expr(ptr %mod, ptr %c1)
+  %e2 = call i32 @sany_check_expr(ptr %mod, ptr %c2)
+  %sum01 = add i32 %e0, %e1
+  %sum0 = add i32 %sum01, %e2
+
+  ; Recurse into pointer items[] only for AST kinds whose items are %AstNode*[]
+  ; (NOT AST_BOUND=22 or AST_OP_DEF=42 whose items are i32[]!)
+  %is_bnd = icmp eq i32 %k, 22
+  %is_opd = icmp eq i32 %k, 42
+  %skip_it = or i1 %is_bnd, %is_opd
+  br i1 %skip_it, label %ret_sum, label %walk_items
+
+walk_items:
+  %pit = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %pcn = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %its = load ptr, ptr %pit, align 8
+  %cnt = load i64, ptr %pcn, align 8
+  %it_null = icmp eq ptr %its, null
+  br i1 %it_null, label %ret_sum, label %it_loop
+it_loop:
+  %i = phi i64 [ 0, %walk_items ], [ %in, %it_step ]
+  %acc = phi i32 [ %sum0, %walk_items ], [ %accn, %it_step ]
+  %done = icmp sge i64 %i, %cnt
+  br i1 %done, label %ret_acc, label %it_step
+it_step:
+  %sl = getelementptr inbounds ptr, ptr %its, i64 %i
+  %ch = load ptr, ptr %sl, align 8
+  %ec = call i32 @sany_check_expr(ptr %mod, ptr %ch)
+  %accn = add i32 %acc, %ec
+  %in = add i64 %i, 1
+  br label %it_loop
+ret_acc:
+  ret i32 %acc
+ret_sum:
+  ret i32 %sum0
+ok:
+  ret i32 0
+}
+
+define i32 @sany_check_module(ptr %mod) #0 {
+entry:
+  %is_null = icmp eq ptr %mod, null
+  br i1 %is_null, label %fail, label %hdr
+hdr:
+  %p_msym = getelementptr inbounds %Module, ptr %mod, i32 0, i32 0
+  %msym = load i32, ptr %p_msym, align 4
+  call void @io_write_cstr(i32 1, ptr @.sany_proc)
+  call void @sany_print_sym(i32 1, i32 %msym)
+  call void @io_write_nl(i32 1)
+
+  ; 1. Check duplicate VARIABLES
+  %p_nv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
+  %p_vs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
+  %nv = load i32, ptr %p_nv, align 4
+  %vs = load ptr, ptr %p_vs, align 8
+  br label %v_outer
+v_outer:
+  %vi = phi i32 [ 0, %hdr ], [ %vin, %v_onext ]
+  %verr = phi i32 [ 0, %hdr ], [ %verr2, %v_onext ]
+  %vdone = icmp sge i32 %vi, %nv
+  br i1 %vdone, label %chk_consts, label %v_inner_init
+v_inner_init:
+  %vi64 = sext i32 %vi to i64
+  %vp = getelementptr inbounds i32, ptr %vs, i64 %vi64
+  %v1 = load i32, ptr %vp, align 4
+  %vj0 = add i32 %vi, 1
+  br label %v_inner
+v_inner:
+  %vj = phi i32 [ %vj0, %v_inner_init ], [ %vjn, %v_inext ]
+  %ve = phi i32 [ %verr, %v_inner_init ], [ %ven, %v_inext ]
+  %vjdone = icmp sge i32 %vj, %nv
+  br i1 %vjdone, label %v_onext, label %v_cmp
+v_cmp:
+  %vj64 = sext i32 %vj to i64
+  %vp2 = getelementptr inbounds i32, ptr %vs, i64 %vj64
+  %v2 = load i32, ptr %vp2, align 4
+  %vdup = icmp eq i32 %v1, %v2
+  br i1 %vdup, label %v_report, label %v_inext
+v_report:
+  call void @io_write_cstr(i32 2, ptr @.sany_dvar)
+  call void @sany_print_sym(i32 2, i32 %v1)
+  call void @io_write_nl(i32 2)
+  %ve1 = add i32 %ve, 1
+  br label %v_inext
+v_inext:
+  %ven = phi i32 [ %ve, %v_cmp ], [ %ve1, %v_report ]
+  %vjn = add i32 %vj, 1
+  br label %v_inner
+v_onext:
+  %verr2 = phi i32 [ %ve, %v_inner ]
+  %vin = add i32 %vi, 1
+  br label %v_outer
+
+chk_consts:
+  ; 2. Check duplicate CONSTANTS
+  %p_nc = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
+  %p_cs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 5
+  %nc = load i32, ptr %p_nc, align 4
+  %cs = load ptr, ptr %p_cs, align 8
+  br label %c_outer
+c_outer:
+  %ci = phi i32 [ 0, %chk_consts ], [ %cin, %c_onext ]
+  %cerr = phi i32 [ %verr, %chk_consts ], [ %cerr2, %c_onext ]
+  %cdone = icmp sge i32 %ci, %nc
+  br i1 %cdone, label %chk_ops, label %c_inner_init
+c_inner_init:
+  %ci64 = sext i32 %ci to i64
+  %cp = getelementptr inbounds i32, ptr %cs, i64 %ci64
+  %c1 = load i32, ptr %cp, align 4
+  %cj0 = add i32 %ci, 1
+  br label %c_inner
+c_inner:
+  %cj = phi i32 [ %cj0, %c_inner_init ], [ %cjn, %c_inext ]
+  %ce = phi i32 [ %cerr, %c_inner_init ], [ %cen, %c_inext ]
+  %cjdone = icmp sge i32 %cj, %nc
+  br i1 %cjdone, label %c_onext, label %c_cmp
+c_cmp:
+  %cj64 = sext i32 %cj to i64
+  %cp2 = getelementptr inbounds i32, ptr %cs, i64 %cj64
+  %c2 = load i32, ptr %cp2, align 4
+  %cdup = icmp eq i32 %c1, %c2
+  br i1 %cdup, label %c_report, label %c_inext
+c_report:
+  call void @io_write_cstr(i32 2, ptr @.sany_dcst)
+  call void @sany_print_sym(i32 2, i32 %c1)
+  call void @io_write_nl(i32 2)
+  %ce1 = add i32 %ce, 1
+  br label %c_inext
+c_inext:
+  %cen = phi i32 [ %ce, %c_cmp ], [ %ce1, %c_report ]
+  %cjn = add i32 %cj, 1
+  br label %c_inner
+c_onext:
+  %cerr2 = phi i32 [ %ce, %c_inner ]
+  %cin = add i32 %ci, 1
+  br label %c_outer
+
+chk_ops:
+  ; 3. Check duplicate ops + arity in all op bodies
+  %p_ops = getelementptr inbounds %Module, ptr %mod, i32 0, i32 8
+  %p_no  = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
+  %ops = load ptr, ptr %p_ops, align 8
+  %no  = load i64, ptr %p_no, align 8
+  br label %o_outer
+o_outer:
+  %oi = phi i64 [ 0, %chk_ops ], [ %oin, %o_onext ]
+  %oerr = phi i32 [ %cerr, %chk_ops ], [ %oerr2, %o_onext ]
+  %odone = icmp sge i64 %oi, %no
+  br i1 %odone, label %finish, label %o_body
+o_body:
+  %os1 = getelementptr inbounds ptr, ptr %ops, i64 %oi
+  %op1 = load ptr, ptr %os1, align 8
+  %p_ob = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 5
+  %ob = load ptr, ptr %p_ob, align 8
+  %ae = call i32 @sany_check_expr(ptr %mod, ptr %ob)
+  %oerr_a = add i32 %oerr, %ae
+
+  %p_fl1 = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 3
+  %fl1 = load i32, ptr %p_fl1, align 4
+  %is_as1 = and i32 %fl1, 16
+  %skip1 = icmp ne i32 %is_as1, 0
+  br i1 %skip1, label %o_onext, label %o_dup_init
+o_dup_init:
+  %p_os1 = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 1
+  %sym1 = load i32, ptr %p_os1, align 4
+  %oj0 = add i64 %oi, 1
+  br label %o_inner
+o_inner:
+  %oj = phi i64 [ %oj0, %o_dup_init ], [ %ojn, %o_inext ]
+  %oe = phi i32 [ %oerr_a, %o_dup_init ], [ %oen, %o_inext ]
+  %ojdone = icmp sge i64 %oj, %no
+  br i1 %ojdone, label %o_onext, label %o_cmp
+o_cmp:
+  %os2 = getelementptr inbounds ptr, ptr %ops, i64 %oj
+  %op2 = load ptr, ptr %os2, align 8
+  %p_fl2 = getelementptr inbounds %AstNode, ptr %op2, i32 0, i32 3
+  %fl2 = load i32, ptr %p_fl2, align 4
+  %is_as2 = and i32 %fl2, 16
+  %skip2 = icmp ne i32 %is_as2, 0
+  br i1 %skip2, label %o_inext, label %o_cmp2
+o_cmp2:
+  %p_os2 = getelementptr inbounds %AstNode, ptr %op2, i32 0, i32 1
+  %sym2 = load i32, ptr %p_os2, align 4
+  %odup = icmp eq i32 %sym1, %sym2
+  br i1 %odup, label %o_report, label %o_inext
+o_report:
+  call void @io_write_cstr(i32 2, ptr @.sany_dop)
+  call void @sany_print_sym(i32 2, i32 %sym1)
+  call void @io_write_nl(i32 2)
+  %oe1 = add i32 %oe, 1
+  br label %o_inext
+o_inext:
+  %oen = phi i32 [ %oe, %o_cmp ], [ %oe, %o_cmp2 ], [ %oe1, %o_report ]
+  %ojn = add i64 %oj, 1
+  br label %o_inner
+o_onext:
+  %oerr2 = phi i32 [ %oerr_a, %o_body ], [ %oe, %o_inner ]
+  %oin = add i64 %oi, 1
+  br label %o_outer
+
+finish:
+  %has_err = icmp ne i32 %oerr, 0
+  br i1 %has_err, label %fail, label %ok
+ok:
+  call void @io_write_cstr(i32 1, ptr @.sany_ok)
+  ret i32 0
+fail:
+  ret i32 150
 }
 
 attributes #0 = { "no-builtins" }

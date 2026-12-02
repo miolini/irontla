@@ -64,8 +64,19 @@ declare ptr  @lex_cfg(ptr, ptr, i64, ptr)
 declare ptr  @parse_module(ptr, ptr, i64)
 declare i32  @parse_cfg(ptr, ptr, i64, ptr)
 declare i32  @eval_bind_constants(ptr, ptr, ptr)
+declare void @eval_set_seed(i64)
+declare i32  @eval_repl(ptr, ptr, ptr)
+declare i32  @sany_check_module(ptr)
+declare i32  @pcal_transpile(ptr, ptr, i64, ptr)
 declare void @checker_set_workers(i32)
 declare void @checker_set_no_trace(i32)
+declare void @checker_set_simulate(i32, i64)
+declare void @checker_set_seed(i64)
+declare void @checker_set_difftrace(i32)
+declare void @checker_set_continue(i32)
+declare void @checker_set_tool(i32)
+declare void @checker_set_dump_dot(ptr)
+declare void @checker_set_diskfp(ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 
@@ -90,7 +101,19 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_workers       = private unnamed_addr constant [9 x i8] c"-workers\00"
 @.fl_noTrace       = private unnamed_addr constant [9 x i8] c"-noTrace\00"
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
+@.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
+@.fl_num           = private unnamed_addr constant [5 x i8] c"-num\00"
+@.fl_dump          = private unnamed_addr constant [6 x i8] c"-dump\00"
+@.fl_diskfp        = private unnamed_addr constant [8 x i8] c"-diskfp\00"
+@.str_dot          = private unnamed_addr constant [4 x i8] c"dot\00"
 @.str_auto         = private unnamed_addr constant [5 x i8] c"auto\00"
+@.sub_tlc          = private unnamed_addr constant [9 x i8] c"tlc2.TLC\00"
+@.sub_sany1        = private unnamed_addr constant [5 x i8] c"sany\00"
+@.sub_sany2        = private unnamed_addr constant [14 x i8] c"tla2sany.SANY\00"
+@.sub_pcal1        = private unnamed_addr constant [5 x i8] c"pcal\00"
+@.sub_pcal2        = private unnamed_addr constant [11 x i8] c"pcal.trans\00"
+@.sub_repl1        = private unnamed_addr constant [5 x i8] c"repl\00"
+@.sub_repl2        = private unnamed_addr constant [10 x i8] c"tlc2.REPL\00"
 @.fl_nowarning     = private unnamed_addr constant [11 x i8] c"-nowarning\00"
 @.fl_terse         = private unnamed_addr constant [7 x i8] c"-terse\00"
 @.fl_depth         = private unnamed_addr constant [7 x i8] c"-depth\00"
@@ -128,6 +151,9 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.std_TLAPS         = private unnamed_addr constant [6 x i8] c"TLAPS\00"
 @.std_Toolbox       = private unnamed_addr constant [8 x i8] c"Toolbox\00"
 @.std_Randomization = private unnamed_addr constant [14 x i8] c"Randomization\00"
+@.std_SequencesExt  = private unnamed_addr constant [13 x i8] c"SequencesExt\00"
+@.std_FiniteSetsExt = private unnamed_addr constant [14 x i8] c"FiniteSetsExt\00"
+@.std_Functions     = private unnamed_addr constant [10 x i8] c"Functions\00"
 
 ; Error messages
 @.err_unknown_opt  = private unnamed_addr constant [29 x i8] c"Error: Unrecognized option: \00"
@@ -325,7 +351,16 @@ t9:
   br i1 %c9, label %yes, label %t10
 t10:
   %c10 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Randomization, i64 13)
-  ret i1 %c10
+  br i1 %c10, label %yes, label %t11
+t11:
+  %c11 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_SequencesExt, i64 12)
+  br i1 %c11, label %yes, label %t12
+t12:
+  %c12 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_FiniteSetsExt, i64 13)
+  br i1 %c12, label %yes, label %t13
+t13:
+  %c13 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Functions, i64 9)
+  ret i1 %c13
 yes:
   ret i1 true
 }
@@ -700,10 +735,7 @@ fail_free:
 define internal i1 @flag_takes_value(ptr %arg) {
 entry:
   %c2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_metadir)
-  br i1 %c2, label %yes, label %t3
-t3:
-  %c3 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_seed)
-  br i1 %c3, label %yes, label %t4
+  br i1 %c2, label %yes, label %t4
 t4:
   %c4 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aril)
   br i1 %c4, label %yes, label %t5
@@ -754,16 +786,7 @@ entry:
   br i1 %c1, label %yes, label %t2
 t2:
   %c2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_modelcheck)
-  br i1 %c2, label %yes, label %t3
-t3:
-  %c3 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_difftrace)
-  br i1 %c3, label %yes, label %t4
-t4:
-  %c4 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_continue)
-  br i1 %c4, label %yes, label %t5
-t5:
-  %c5 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_tool)
-  br i1 %c5, label %yes, label %t6
+  br i1 %c2, label %yes, label %t6
 t6:
   %c6 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_debug)
   br i1 %c6, label %yes, label %t7
@@ -791,6 +814,16 @@ entry:
   %workers_p    = alloca i32, align 4
   %no_trace_p   = alloca i32, align 4
   %aot_path_p   = alloca ptr, align 8
+  %subcmd_p     = alloca i32, align 4 ; 0=tlc, 1=sany, 2=pcal, 3=repl
+  %simulate_p   = alloca i32, align 4
+  %sim_num_p    = alloca i64, align 8
+  %seed_p       = alloca i64, align 8
+  %has_seed_p   = alloca i32, align 4
+  %difftrace_p  = alloca i32, align 4
+  %continue_p   = alloca i32, align 4
+  %tool_p       = alloca i32, align 4
+  %dump_dot_p   = alloca ptr, align 8
+  %diskfp_p     = alloca ptr, align 8
   %max_depth_p  = alloca i64, align 8
   %cli_flags_p  = alloca i32, align 4
   %arg_idx_p    = alloca i32, align 4
@@ -808,11 +841,65 @@ entry:
   store i32 1, ptr %workers_p, align 4
   store i32 0, ptr %no_trace_p, align 4
   store ptr null, ptr %aot_path_p, align 8
+  store i32 0, ptr %subcmd_p, align 4
+  store i32 0, ptr %simulate_p, align 4
+  store i64 100, ptr %sim_num_p, align 8
+  store i64 42, ptr %seed_p, align 8
+  store i32 0, ptr %has_seed_p, align 4
+  store i32 0, ptr %difftrace_p, align 4
+  store i32 0, ptr %continue_p, align 4
+  store i32 0, ptr %tool_p, align 4
+  store ptr null, ptr %dump_dot_p, align 8
+  store ptr null, ptr %diskfp_p, align 8
   store i64 0, ptr %max_depth_p, align 8
   store i32 0, ptr %cli_flags_p, align 4
   store i32 1, ptr %arg_idx_p, align 4
 
-  ; --- Parse CLI Arguments ---
+  ; --- Check companion subcommand in argv[1] ---
+  %has_a1 = icmp sgt i32 %argc, 1
+  br i1 %has_a1, label %chk_subcmd, label %arg_loop
+
+chk_subcmd:
+  %a1_slot = getelementptr inbounds ptr, ptr %argv, i64 1
+  %a1 = load ptr, ptr %a1_slot, align 8
+  %is_sub_tlc = call i1 @rt_cstreq(ptr %a1, ptr @.sub_tlc)
+  br i1 %is_sub_tlc, label %sub_strip_tlc, label %chk_sub_sany
+
+sub_strip_tlc:
+  store i32 2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_sub_sany:
+  %is_sany1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_sany1)
+  %is_sany2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_sany2)
+  %is_sany = or i1 %is_sany1, %is_sany2
+  br i1 %is_sany, label %set_sub_sany, label %chk_sub_pcal
+
+set_sub_sany:
+  store i32 1, ptr %subcmd_p, align 4
+  store i32 2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_sub_pcal:
+  %is_pcal1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_pcal1)
+  %is_pcal2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_pcal2)
+  %is_pcal = or i1 %is_pcal1, %is_pcal2
+  br i1 %is_pcal, label %set_sub_pcal, label %chk_sub_repl
+
+set_sub_pcal:
+  store i32 2, ptr %subcmd_p, align 4
+  store i32 2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_sub_repl:
+  %is_repl1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_repl1)
+  %is_repl2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_repl2)
+  %is_repl = or i1 %is_repl1, %is_repl2
+  br i1 %is_repl, label %set_sub_repl, label %arg_loop
+
+set_sub_repl:
+  store i32 3, ptr %subcmd_p, align 4
+  store i32 2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 arg_loop:
@@ -941,7 +1028,146 @@ do_no_trace:
 
 chk_aot:
   %is_aot = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aot)
-  br i1 %is_aot, label %do_aot, label %chk_noop_flag
+  br i1 %is_aot, label %do_aot, label %chk_simulate
+
+chk_simulate:
+  %is_sim = call i1 @rt_cstreq(ptr %arg, ptr @.fl_simulate)
+  br i1 %is_sim, label %do_simulate, label %chk_num
+
+do_simulate:
+  store i32 1, ptr %simulate_p, align 4
+  %idx_sim1 = add i32 %idx, 1
+  store i32 %idx_sim1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_num:
+  %is_num = call i1 @rt_cstreq(ptr %arg, ptr @.fl_num)
+  br i1 %is_num, label %do_num, label %chk_seed
+
+do_num:
+  %num_next = add i32 %idx, 1
+  %num_oob = icmp sge i32 %num_next, %argc
+  br i1 %num_oob, label %err_missing_arg, label %parse_num
+
+parse_num:
+  %nn64 = sext i32 %num_next to i64
+  %nn_slot = getelementptr inbounds ptr, ptr %argv, i64 %nn64
+  %nn_str = load ptr, ptr %nn_slot, align 8
+  %nn_len = call i64 @rt_strlen(ptr %nn_str)
+  store i1 false, ptr %ok_p, align 1
+  %nval = call i64 @str_to_i64(ptr %nn_str, i64 %nn_len, ptr %ok_p)
+  %n_pos = icmp sgt i64 %nval, 0
+  %n_use = select i1 %n_pos, i64 %nval, i64 100
+  store i64 %n_use, ptr %sim_num_p, align 8
+  %idx_num2 = add i32 %idx, 2
+  store i32 %idx_num2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_seed:
+  %is_seed = call i1 @rt_cstreq(ptr %arg, ptr @.fl_seed)
+  br i1 %is_seed, label %do_seed, label %chk_difftrace
+
+do_seed:
+  %sd_next = add i32 %idx, 1
+  %sd_oob = icmp sge i32 %sd_next, %argc
+  br i1 %sd_oob, label %err_missing_arg, label %parse_seed
+
+parse_seed:
+  %sd64 = sext i32 %sd_next to i64
+  %sd_slot = getelementptr inbounds ptr, ptr %argv, i64 %sd64
+  %sd_str = load ptr, ptr %sd_slot, align 8
+  %sd_len = call i64 @rt_strlen(ptr %sd_str)
+  store i1 false, ptr %ok_p, align 1
+  %sval = call i64 @str_to_i64(ptr %sd_str, i64 %sd_len, ptr %ok_p)
+  store i64 %sval, ptr %seed_p, align 8
+  store i32 1, ptr %has_seed_p, align 4
+  %idx_sd2 = add i32 %idx, 2
+  store i32 %idx_sd2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_difftrace:
+  %is_dt = call i1 @rt_cstreq(ptr %arg, ptr @.fl_difftrace)
+  br i1 %is_dt, label %do_difftrace, label %chk_continue
+
+do_difftrace:
+  store i32 1, ptr %difftrace_p, align 4
+  %idx_dt1 = add i32 %idx, 1
+  store i32 %idx_dt1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_continue:
+  %is_ct = call i1 @rt_cstreq(ptr %arg, ptr @.fl_continue)
+  br i1 %is_ct, label %do_continue, label %chk_tool
+
+do_continue:
+  store i32 1, ptr %continue_p, align 4
+  %idx_ct1 = add i32 %idx, 1
+  store i32 %idx_ct1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_tool:
+  %is_tl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_tool)
+  br i1 %is_tl, label %do_tool, label %chk_dump
+
+do_tool:
+  store i32 1, ptr %tool_p, align 4
+  %idx_tl1 = add i32 %idx, 1
+  store i32 %idx_tl1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_dump:
+  %is_dmp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_dump)
+  br i1 %is_dmp, label %do_dump, label %chk_diskfp
+
+do_dump:
+  %dmp_n1 = add i32 %idx, 1
+  %dmp_oob1 = icmp sge i32 %dmp_n1, %argc
+  br i1 %dmp_oob1, label %err_missing_arg, label %chk_dump_dot
+
+chk_dump_dot:
+  %dn1_64 = sext i32 %dmp_n1 to i64
+  %dn1_slot = getelementptr inbounds ptr, ptr %argv, i64 %dn1_64
+  %dn1_str = load ptr, ptr %dn1_slot, align 8
+  %is_dot_kw = call i1 @rt_cstreq(ptr %dn1_str, ptr @.str_dot)
+  br i1 %is_dot_kw, label %dump_take_2, label %dump_take_1
+
+dump_take_2:
+  %dmp_n2 = add i32 %idx, 2
+  %dmp_oob2 = icmp sge i32 %dmp_n2, %argc
+  br i1 %dmp_oob2, label %err_missing_arg, label %dump_store_2
+
+dump_store_2:
+  %dn2_64 = sext i32 %dmp_n2 to i64
+  %dn2_slot = getelementptr inbounds ptr, ptr %argv, i64 %dn2_64
+  %dn2_str = load ptr, ptr %dn2_slot, align 8
+  store ptr %dn2_str, ptr %dump_dot_p, align 8
+  %idx_dmp3 = add i32 %idx, 3
+  store i32 %idx_dmp3, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+dump_take_1:
+  store ptr %dn1_str, ptr %dump_dot_p, align 8
+  %idx_dmp2 = add i32 %idx, 2
+  store i32 %idx_dmp2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_diskfp:
+  %is_dfp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_diskfp)
+  br i1 %is_dfp, label %do_diskfp, label %chk_noop_flag
+
+do_diskfp:
+  %dfp_n = add i32 %idx, 1
+  %dfp_oob = icmp sge i32 %dfp_n, %argc
+  br i1 %dfp_oob, label %err_missing_arg, label %read_diskfp
+
+read_diskfp:
+  %df64 = sext i32 %dfp_n to i64
+  %df_slot = getelementptr inbounds ptr, ptr %argv, i64 %df64
+  %df_val = load ptr, ptr %df_slot, align 8
+  store ptr %df_val, ptr %diskfp_p, align 8
+  %idx_df2 = add i32 %idx, 2
+  store i32 %idx_df2, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_aot:
   %aot_next = add i32 %idx, 1
@@ -1063,9 +1289,15 @@ err_unknown_opt:
 
 ; --- Validate spec argument & initialize arenas ---
 args_done:
+  %subcmd = load i32, ptr %subcmd_p, align 4
   %spec_raw = load ptr, ptr %spec_arg_p, align 8
   %no_spec = icmp eq ptr %spec_raw, null
-  br i1 %no_spec, label %err_no_spec, label %init_arenas
+  %is_repl_cmd = icmp eq i32 %subcmd, 3
+  %need_spec_err = and i1 %no_spec, %is_repl_cmd
+  ; Allow repl with zero spec files!
+  %not_repl = xor i1 %is_repl_cmd, true
+  %missing_spec = and i1 %no_spec, %not_repl
+  br i1 %missing_spec, label %err_no_spec, label %init_arenas
 
 err_no_spec:
   call void @io_write_cstr(i32 2, ptr @.err_no_spec)
@@ -1083,7 +1315,18 @@ init_state_arena:
   ; 4 GB state arena (lazily demand-paged via mmap)
   %sa_rc = call i32 @arena_init(ptr %state_arena, i64 4294967296)
   %sa_err = icmp slt i32 %sa_rc, 0
-  br i1 %sa_err, label %err_oom_pa, label %resolve_paths
+  br i1 %sa_err, label %err_oom_pa, label %chk_bare_repl
+
+chk_bare_repl:
+  %bare_repl = and i1 %no_spec, %is_repl_cmd
+  br i1 %bare_repl, label %do_bare_repl, label %resolve_paths
+
+do_bare_repl:
+  %repl_rc0 = call i32 @eval_repl(ptr %state_arena, ptr null, ptr null)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %repl_rc0
 
 err_oom:
   call void @io_write_cstr(i32 2, ptr @.err_oom)
@@ -1128,7 +1371,19 @@ paths_merged:
   store i64 0, ptr %src_len_p, align 8
   %src_buf = call ptr @io_read_file(ptr %perm_arena, ptr %spec_tla, ptr %src_len_p)
   %src_null = icmp eq ptr %src_buf, null
-  br i1 %src_null, label %err_read_spec, label %lex_main
+  br i1 %src_null, label %err_read_spec, label %chk_pcal_subcmd
+
+chk_pcal_subcmd:
+  %is_pcal_cmd = icmp eq i32 %subcmd, 2
+  br i1 %is_pcal_cmd, label %do_pcal_subcmd, label %lex_main
+
+do_pcal_subcmd:
+  %pcal_slen = load i64, ptr %src_len_p, align 8
+  %pcal_rc = call i32 @pcal_transpile(ptr %perm_arena, ptr %src_buf, i64 %pcal_slen, ptr %spec_tla)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %pcal_rc
 
 err_read_spec:
   call void @io_write_cstr(i32 2, ptr @.err_read_spec)
@@ -1171,7 +1426,7 @@ alloc_const_vals:
   %p_nc = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
   %nc32 = load i32, ptr %p_nc, align 4
   %has_consts = icmp sgt i32 %nc32, 0
-  br i1 %has_consts, label %do_alloc_cvals, label %load_cfg
+  br i1 %has_consts, label %do_alloc_cvals, label %chk_sany_subcmd
 
 do_alloc_cvals:
   %nc64 = sext i32 %nc32 to i64
@@ -1179,7 +1434,18 @@ do_alloc_cvals:
   %cvals = call ptr @arena_alloc(ptr %perm_arena, i64 %cv_bytes)
   %p_cv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 6
   store ptr %cvals, ptr %p_cv, align 8
-  br label %load_cfg
+  br label %chk_sany_subcmd
+
+chk_sany_subcmd:
+  %is_sany_cmd = icmp eq i32 %subcmd, 1
+  br i1 %is_sany_cmd, label %do_sany_subcmd, label %load_cfg
+
+do_sany_subcmd:
+  %sany_rc = call i32 @sany_check_module(ptr %mod)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %sany_rc
 
 ; --- Discover & load .cfg file ---
 load_cfg:
@@ -1215,6 +1481,17 @@ retry_cfg:
   br i1 %cfg_null1, label %err_read_cfg, label %lex_cfg_bb
 
 err_read_cfg:
+  ; For repl with a spec but no .cfg, launch repl with null cfg!
+  br i1 %is_repl_cmd, label %do_repl_no_cfg, label %err_read_cfg_msg
+
+do_repl_no_cfg:
+  %repl_rc1 = call i32 @eval_repl(ptr %state_arena, ptr %mod, ptr null)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %repl_rc1
+
+err_read_cfg_msg:
   call void @io_write_cstr(i32 2, ptr @.err_read_cfg)
   call void @io_write_cstr(i32 2, ptr %cfg_path)
   call void @io_write_nl(i32 2)
@@ -1290,6 +1567,16 @@ err_bind_consts:
   br label %cleanup_151
 
 run_checker:
+  br i1 %is_repl_cmd, label %do_repl_with_cfg, label %chk_aot_emit
+
+do_repl_with_cfg:
+  %repl_rc2 = call i32 @eval_repl(ptr %state_arena, ptr %mod, ptr %cfg)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %repl_rc2
+
+chk_aot_emit:
   %aot_out = load ptr, ptr %aot_path_p, align 8
   %is_aot_mode = icmp ne ptr %aot_out, null
   br i1 %is_aot_mode, label %do_aot_emit, label %do_run_checker
@@ -1306,6 +1593,30 @@ do_run_checker:
   call void @checker_set_workers(i32 %w_final)
   %nt_final = load i32, ptr %no_trace_p, align 4
   call void @checker_set_no_trace(i32 %nt_final)
+  %sim_en = load i32, ptr %simulate_p, align 4
+  %sim_n  = load i64, ptr %sim_num_p, align 8
+  call void @checker_set_simulate(i32 %sim_en, i64 %sim_n)
+  %h_sd = load i32, ptr %has_seed_p, align 4
+  %sd_v = load i64, ptr %seed_p, align 8
+  %do_sd = icmp ne i32 %h_sd, 0
+  br i1 %do_sd, label %apply_seed, label %after_seed
+
+apply_seed:
+  call void @checker_set_seed(i64 %sd_v)
+  call void @eval_set_seed(i64 %sd_v)
+  br label %after_seed
+
+after_seed:
+  %dt_v = load i32, ptr %difftrace_p, align 4
+  call void @checker_set_difftrace(i32 %dt_v)
+  %ct_v = load i32, ptr %continue_p, align 4
+  call void @checker_set_continue(i32 %ct_v)
+  %tl_v = load i32, ptr %tool_p, align 4
+  call void @checker_set_tool(i32 %tl_v)
+  %dd_v = load ptr, ptr %dump_dot_p, align 8
+  call void @checker_set_dump_dot(ptr %dd_v)
+  %df_v = load ptr, ptr %diskfp_p, align 8
+  call void @checker_set_diskfp(ptr %df_v)
   %chk_rc = call i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)
