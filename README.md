@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="IronTLA — 100% Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
+<img src="docs/assets/banner.png" alt="IronTLA: no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <br />
 
@@ -31,14 +31,14 @@
 </div>
 
 > **What is TLA+?**
-> [**TLA+**](https://lamport.azurewebsites.net/tla/tla.html) (Temporal Logic of Actions, created by Turing Award winner Leslie Lamport) is a formal specification language used by engineers at AWS, Microsoft, and across distributed-systems teams to design and verify concurrent algorithms (like Paxos, Raft, and two-phase commit) *before* writing production code. Its model checker, **TLC**, exhaustively explores every reachable execution state of a system to mathematically catch subtle race conditions, deadlocks, and safety violations — and prints the exact step-by-step counterexample trace when a bug exists. **IronTLA** is a fast, drop-in native replacement for Java TLC written 100% in `no_std` LLVM IR.
+> [TLA+](https://lamport.azurewebsites.net/tla/tla.html) (Temporal Logic of Actions, by Leslie Lamport) is a formal specification language for modeling concurrent and distributed algorithms such as Paxos, Raft, and two-phase commit. Its model checker, TLC, explores all reachable states of a spec to find deadlocks, race conditions, and invariant violations, printing the shortest counterexample trace when one fails. IronTLA is a native, drop-in replacement for Java TLC written entirely in `no_std` LLVM IR.
 
 ---
 
 ## Live Demo
 
 <div align="center">
-  <img src="docs/assets/terminal_demo.png" alt="IronTLA Terminal Demo — SimplifiedFastPaxos, DieHard Trace, and AOT Emission" width="100%" />
+  <img src="docs/assets/terminal_demo.png" alt="IronTLA Terminal Demo: SimplifiedFastPaxos, DieHard Trace, and AOT Emission" width="100%" />
 </div>
 
 ---
@@ -67,7 +67,7 @@ All benchmarks run head-to-head against official **`tla2tools.jar` v1.7.4** (`TL
 | `two_phase` | `0` | 288 | 670.0 | **7.59** | **88.2×** | 128.1 | **1.95** | **65.6×** |
 | `simplified_paxos` | `0` | 1,207 | 1,649.9 | **49.53** | **33.3×** | 440.7 | **5.53** | **79.7×** |
 | `inner_fifo` | `0` | 3,864 | 740.2 | **11.68** | **63.4×** | 144.7 | **2.56** | **56.5×** |
-| **Total (all 12 specs)** | — | — | **9,173.9** | **128.4** | **71.4×** | — | — | — |
+| **Total (all 12 specs)** | - | - | **9,173.9** | **128.4** | **71.4×** | - | - | - |
 
 ### Multi-Core (`-workers 4`, `-workers auto`) & Frontier-Only (`-noTrace`)
 
@@ -77,8 +77,8 @@ All benchmarks run head-to-head against official **`tla2tools.jar` v1.7.4** (`TL
 | `inner_fifo` | `-workers 4` | 739.3 | **10.40** | **71.1×** | 145.8 | **10.34** | **14.1×** |
 | `simplified_paxos` | `-workers auto` | 1,399.6 | **35.09** | **39.9×** | 444.0 | **12.98** | **34.2×** |
 | `inner_fifo` | `-workers auto` | 795.9 | **12.64** | **63.0×** | 146.8 | **10.30** | **14.3×** |
-| `simplified_paxos` | `-noTrace` | — | **51.96** | — | 440.7 | **5.44** | **81.0×** |
-| `inner_fifo` | `-noTrace` | — | **11.88** | — | 144.7 | **2.47** | **58.6×** |
+| `simplified_paxos` | `-noTrace` | - | **51.96** | - | 440.7 | **5.44** | **81.0×** |
+| `inner_fifo` | `-noTrace` | - | **11.88** | - | 144.7 | **2.47** | **58.6×** |
 
 > **Footprint:** `264 KB` standalone native binary vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK (**~1,400× smaller**). Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
 
@@ -91,7 +91,7 @@ All benchmarks run head-to-head against official **`tla2tools.jar` v1.7.4** (`TL
 | **Whole-Program LLVM LTO** | `llvm-link` → `opt -passes='internalize,default<O3>'` → `llc -O3` (NEON / AVX2+BMI2+POPCNT / RV64GC+Zba+Zbb+V) → `no_std` link (**0 undefined libc symbols** across all 5 targets). |
 | **16-Way SIMD SwissTable** | 1-byte control metadata probed 16 slots at a time via `<16 x i8>` SIMD (`87.5%` load factor: NEON on arm64, AVX2 `vpmovmskb` on x86_64, RVV `vmseq.vx` on riscv64) with `@llvm.prefetch.p0` 8 entries ahead. |
 | **Load-Time Bytecode VM** | Compiles hot predicates, guards, and `\A`/`\E` quantifiers (`BC_FORALL`/`BC_EXISTS`, `BC_LOAD_LOCAL_FIELD`) into compact linear bytecode over a flat `sym_id`-indexed local register file. |
-| **Zero-Copy Streaming BFS** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet` — zero `%StateList` allocations and zero cloning on duplicates. |
+| **Zero-Copy Streaming BFS** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet`, avoiding `%StateList` allocations and cloning on duplicates. |
 | **Scalar Pools & Record Hash-Consing** | Static canonical pools for `Bool`, small `Int`, `Str`, `ModelVal` + lock-free 4096-slot `MAP_SHARED` hash-consing for canonical-scalar `VAL_RECORD`s (1-cycle pointer equality & zero-copy sharing). |
 | **Factored Product-Group Symmetry** | Union-find decomposition `G = G0 × G1`, `%Val.flags` model-free subtree pruning, `<4 x i64>` SIMD per-element orbit cache (NEON / AVX2 `vpaddq` / RVV `vadd.vv`), plus O(\|state\|) canonical first-appearance fallback for `\|G\| > 256`. |
 | **Persistent Multi-Core Pool** | Raw OS `fork`/`clone` + `MAP_SHARED` lock-free `cmpxchg` `%FpSet` + Darwin `ulock`/Linux `futex` barriers, lazy fork (`frontier >= 64`), guided self-scheduling, and `sysctl`/`sched_getaffinity` CPU detection. |
@@ -149,10 +149,10 @@ flowchart LR
 | `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 195 KB | **0** | Static ELF RV64GC | `1,080` `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
-- [`docs/architecture.md`](docs/architecture.md) — Struct layouts, GEP indices, and cross-module ABI
-- [`research/llvm_nostd.md`](research/llvm_nostd.md) — macOS arm64 `no_std` LLVM IR & raw syscall reference
-- [`research/cli_spec.md`](research/cli_spec.md) — TLC CLI flags, exit codes, and IronTLA extensions
-- [`research/tla_spec.md`](research/tla_spec.md) — TLA+ grammar, semantics, and standard module notes
+- [`docs/architecture.md`](docs/architecture.md): Struct layouts, GEP indices, and cross-module ABI
+- [`research/llvm_nostd.md`](research/llvm_nostd.md): macOS arm64 `no_std` LLVM IR & raw syscall reference
+- [`research/cli_spec.md`](research/cli_spec.md): TLC CLI flags, exit codes, and IronTLA extensions
+- [`research/tla_spec.md`](research/tla_spec.md): TLA+ grammar, semantics, and standard module notes
 
 ---
 

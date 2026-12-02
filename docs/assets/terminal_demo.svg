@@ -8,7 +8,7 @@
   <circle cx="26" cy="21" r="6.5" fill="#ff5f56"/>
   <circle cx="48" cy="21" r="6.5" fill="#ffbd2e"/>
   <circle cx="70" cy="21" r="6.5" fill="#27c93f"/>
-  <text x="600" y="26" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#8b949e">mio@apple-silicon — ~/work/irontla — zsh</text>
+  <text x="600" y="26" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#8b949e">mio@apple-silicon: ~/work/irontla (zsh)</text>
 
   <!-- Vertical split -->
   <line x1="600" y1="42" x2="600" y2="619" stroke="#ffffff" stroke-opacity="0.08"/>

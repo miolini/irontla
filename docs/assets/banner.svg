@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="600" viewBox="0 0 1200 300" role="img" aria-label="IronTLA — 100% Pure no_std LLVM IR TLA+ Model Checker">
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="600" viewBox="0 0 1200 300" role="img" aria-label="IronTLA: no_std LLVM IR TLA+ Model Checker">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0b1020"/>
