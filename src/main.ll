@@ -67,6 +67,7 @@ declare i32  @eval_bind_constants(ptr, ptr, ptr)
 declare void @eval_set_seed(i64)
 declare i32  @eval_repl(ptr, ptr, ptr)
 declare i32  @sany_check_module(ptr)
+declare i32  @sany_check_invariants(ptr, ptr)
 declare i32  @pcal_transpile(ptr, ptr, i64, ptr)
 declare void @checker_set_workers(i32)
 declare void @checker_set_no_trace(i32)
@@ -81,6 +82,8 @@ declare void @checker_set_checkpoint(ptr)
 declare void @checker_set_recover(ptr)
 declare void @checker_set_coverage(i64)
 declare void @checker_set_dfid(i64)
+declare void @checker_set_gen_spec_te(i32)
+declare void @checker_set_disktrace(ptr)
 declare i32  @tlatex_render(ptr, ptr, i64, ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
@@ -162,6 +165,13 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.std_BagsExt       = private unnamed_addr constant [8 x i8] c"BagsExt\00"
 @.std_Graphs        = private unnamed_addr constant [7 x i8] c"Graphs\00"
 @.std_Relations     = private unnamed_addr constant [10 x i8] c"Relations\00"
+@.std_Bitwise       = private unnamed_addr constant [8 x i8] c"Bitwise\00"
+@.std_Json          = private unnamed_addr constant [5 x i8] c"Json\00"
+@.std_CSV           = private unnamed_addr constant [4 x i8] c"CSV\00"
+@.std_TLCExt        = private unnamed_addr constant [7 x i8] c"TLCExt\00"
+@.std_IOUtils       = private unnamed_addr constant [8 x i8] c"IOUtils\00"
+@.fl_gen_spec_te    = private unnamed_addr constant [16 x i8] c"-generateSpecTE\00"
+@.fl_disktrace      = private unnamed_addr constant [11 x i8] c"-disktrace\00"
 @.sub_tex1          = private unnamed_addr constant [7 x i8] c"tlatex\00"
 @.sub_tex2          = private unnamed_addr constant [12 x i8] c"tla2tex.TLA\00"
 @.str_ext_tex       = private unnamed_addr constant [5 x i8] c".tex\00"
@@ -380,7 +390,22 @@ t15:
   br i1 %c15, label %yes, label %t16
 t16:
   %c16 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Relations, i64 9)
-  ret i1 %c16
+  br i1 %c16, label %yes, label %t17
+t17:
+  %c17 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Bitwise, i64 7)
+  br i1 %c17, label %yes, label %t18
+t18:
+  %c18 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Json, i64 4)
+  br i1 %c18, label %yes, label %t19
+t19:
+  %c19 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_CSV, i64 3)
+  br i1 %c19, label %yes, label %t20
+t20:
+  %c20 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_TLCExt, i64 6)
+  br i1 %c20, label %yes, label %t21
+t21:
+  %c21 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_IOUtils, i64 7)
+  ret i1 %c21
 yes:
   ret i1 true
 }
@@ -853,6 +878,8 @@ entry:
   %recover_p    = alloca ptr, align 8
   %coverage_p   = alloca i64, align 8
   %dfid_p       = alloca i64, align 8
+  %gen_te_p     = alloca i32, align 4
+  %disktr_p     = alloca ptr, align 8
 
   %src_len_p    = alloca i64, align 8
   %ntok_p       = alloca i64, align 8
@@ -884,6 +911,8 @@ entry:
   store ptr null, ptr %recover_p, align 8
   store i64 0, ptr %coverage_p, align 8
   store i64 0, ptr %dfid_p, align 8
+  store i32 0, ptr %gen_te_p, align 4
+  store ptr null, ptr %disktr_p, align 8
 
   ; --- Check companion subcommand in argv[1] ---
   %has_a1 = icmp sgt i32 %argc, 1
@@ -1285,7 +1314,35 @@ read_coverage:
 
 chk_dfid:
   %is_dfi = call i1 @rt_cstreq(ptr %arg, ptr @.fl_dfid)
-  br i1 %is_dfi, label %do_dfid, label %chk_noop_flag
+  br i1 %is_dfi, label %do_dfid, label %chk_gen_te
+
+chk_gen_te:
+  %is_gte = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gen_spec_te)
+  br i1 %is_gte, label %do_gen_te, label %chk_disktr
+
+do_gen_te:
+  store i32 1, ptr %gen_te_p, align 4
+  %idx_gte1 = add i32 %idx, 1
+  store i32 %idx_gte1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_disktr:
+  %is_dtr = call i1 @rt_cstreq(ptr %arg, ptr @.fl_disktrace)
+  br i1 %is_dtr, label %do_disktr, label %chk_noop_flag
+
+do_disktr:
+  %dtr_n = add i32 %idx, 1
+  %dtr_oob = icmp sge i32 %dtr_n, %argc
+  br i1 %dtr_oob, label %err_missing_arg, label %read_disktr
+
+read_disktr:
+  %dtr64 = sext i32 %dtr_n to i64
+  %dtr_slot = getelementptr inbounds ptr, ptr %argv, i64 %dtr64
+  %dtr_val = load ptr, ptr %dtr_slot, align 8
+  store ptr %dtr_val, ptr %disktr_p, align 8
+  %idx_dtr2 = add i32 %idx, 2
+  store i32 %idx_dtr2, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_dfid:
   %df_n = add i32 %idx, 1
@@ -1786,6 +1843,15 @@ after_seed:
   call void @checker_set_coverage(i64 %cov_v)
   %dfi_v2 = load i64, ptr %dfid_p, align 8
   call void @checker_set_dfid(i64 %dfi_v2)
+  %gte_v = load i32, ptr %gen_te_p, align 4
+  call void @checker_set_gen_spec_te(i32 %gte_v)
+  %dtr_v = load ptr, ptr %disktr_p, align 8
+  call void @checker_set_disktrace(ptr %dtr_v)
+  %sany_inv_rc = call i32 @sany_check_invariants(ptr %mod, ptr %cfg)
+  %sany_inv_bad = icmp ne i32 %sany_inv_rc, 0
+  br i1 %sany_inv_bad, label %cleanup_150, label %run_checker_bb
+
+run_checker_bb:
   %chk_rc = call i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)

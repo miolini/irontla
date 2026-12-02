@@ -36,6 +36,7 @@
 %BcInst         = type { i32, i32, i64 }    ; 16B: { op, aux, imm }
 %PtrVec         = type { ptr, i64, i64 }    ; { items (ptr[]), len, cap }
 %KVVec          = type { ptr, i64, i64 }    ; { items (%KVEntry[]), len, cap }
+%JsonCursor     = type { ptr, i64, i64 }    ; { data, pos, len }
 
 ; -----------------------------------------------------------------------------
 ; External Runtime, ABI, Parser, and Value Declarations
@@ -44,6 +45,10 @@ declare ptr  @arena_alloc(ptr, i64)
 declare ptr  @rt_memcpy(ptr, ptr, i64)
 declare ptr  @rt_memset(ptr, i8, i64)
 declare i1   @rt_streq(ptr, i64, ptr, i64)
+declare i32  @buf_init(ptr, i64)
+declare i32  @buf_push_bytes(ptr, ptr, i64)
+declare void @buf_free(ptr)
+declare ptr  @io_read_file(ptr, ptr, ptr)
 declare void @io_write_cstr(i32, ptr)
 declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_i64(i32, i64)
@@ -200,6 +205,40 @@ declare void @val_print(ptr)
 @.s_repl_r         = private unnamed_addr constant [2 x i8]  c"_R"
 @.str_err_rec      = private unnamed_addr constant [28 x i8] c"Max recursion depth reached\00"
 
+; Wave-3 Trace-Validation & Community Module symbol strings
+@.s_BitwiseAnd        = private unnamed_addr constant [10 x i8] c"BitwiseAnd"
+@.s_BitwiseOr         = private unnamed_addr constant [9 x i8]  c"BitwiseOr"
+@.s_BitwiseXor        = private unnamed_addr constant [10 x i8] c"BitwiseXor"
+@.s_ShiftLeft         = private unnamed_addr constant [9 x i8]  c"ShiftLeft"
+@.s_ShiftRight        = private unnamed_addr constant [10 x i8] c"ShiftRight"
+@.s_amp               = private unnamed_addr constant [1 x i8]  c"&"
+@.s_pipe              = private unnamed_addr constant [1 x i8]  c"|"
+@.s_caret2            = private unnamed_addr constant [2 x i8]  c"^^"
+@.s_JsonSerialize     = private unnamed_addr constant [13 x i8] c"JsonSerialize"
+@.s_JsonDeserialize   = private unnamed_addr constant [15 x i8] c"JsonDeserialize"
+@.s_ndJsonDeserialize = private unnamed_addr constant [17 x i8] c"ndJsonDeserialize"
+@.s_CSVRead           = private unnamed_addr constant [7 x i8]  c"CSVRead"
+@.s_TLCDefer          = private unnamed_addr constant [8 x i8]  c"TLCDefer"
+@.s_AssertError       = private unnamed_addr constant [11 x i8] c"AssertError"
+@.s_PickSuccessor     = private unnamed_addr constant [13 x i8] c"PickSuccessor"
+@.s_Trace             = private unnamed_addr constant [5 x i8]  c"Trace"
+@.s_IOEnv             = private unnamed_addr constant [5 x i8]  c"IOEnv"
+@.s_Real              = private unnamed_addr constant [4 x i8]  c"Real"
+@.s_Bitwise           = private unnamed_addr constant [7 x i8]  c"Bitwise"
+@.s_Json              = private unnamed_addr constant [4 x i8]  c"Json"
+@.s_CSV               = private unnamed_addr constant [3 x i8]  c"CSV"
+@.s_TLCExt            = private unnamed_addr constant [6 x i8]  c"TLCExt"
+@.s_IOUtils           = private unnamed_addr constant [7 x i8]  c"IOUtils"
+@.s_Reals             = private unnamed_addr constant [5 x i8]  c"Reals"
+@.s_json_true         = private unnamed_addr constant [4 x i8]  c"true"
+@.s_json_false        = private unnamed_addr constant [5 x i8]  c"false"
+@.s_json_null         = private unnamed_addr constant [4 x i8]  c"null"
+@.s_json_esc_q        = private unnamed_addr constant [2 x i8]  c"\5C\22"
+@.s_json_esc_bs       = private unnamed_addr constant [2 x i8]  c"\5C\5C"
+@.s_json_esc_n        = private unnamed_addr constant [2 x i8]  c"\5Cn"
+@.s_json_esc_r        = private unnamed_addr constant [2 x i8]  c"\5Cr"
+@.s_json_esc_t        = private unnamed_addr constant [2 x i8]  c"\5Ct"
+
 ; Cached interned symbol IDs
 @g_syms_inited     = internal global i32 0
 @g_sym_BOOLEAN     = internal global i32 0
@@ -277,6 +316,32 @@ declare void @val_print(ptr)
 @g_sym_IsReflexive = internal global i32 0
 @g_sym_IsSymmetric = internal global i32 0
 @g_sym_IsTransitive = internal global i32 0
+@g_sym_BitwiseAnd        = internal global i32 0
+@g_sym_BitwiseOr         = internal global i32 0
+@g_sym_BitwiseXor        = internal global i32 0
+@g_sym_ShiftLeft         = internal global i32 0
+@g_sym_ShiftRight        = internal global i32 0
+@g_sym_amp               = internal global i32 0
+@g_sym_pipe              = internal global i32 0
+@g_sym_caret2            = internal global i32 0
+@g_sym_JsonSerialize     = internal global i32 0
+@g_sym_JsonDeserialize   = internal global i32 0
+@g_sym_ndJsonDeserialize = internal global i32 0
+@g_sym_CSVRead           = internal global i32 0
+@g_sym_TLCDefer          = internal global i32 0
+@g_sym_AssertError       = internal global i32 0
+@g_sym_PickSuccessor     = internal global i32 0
+@g_sym_Trace             = internal global i32 0
+@g_sym_IOEnv             = internal global i32 0
+@g_sym_Real              = internal global i32 0
+@g_sym_Bitwise           = internal global i32 0
+@g_sym_Json              = internal global i32 0
+@g_sym_CSV               = internal global i32 0
+@g_sym_TLCExt            = internal global i32 0
+@g_sym_IOUtils           = internal global i32 0
+@g_sym_Reals             = internal global i32 0
+@g_sym_json_null         = internal global i32 0
+@g_suppress_err          = internal global i32 0
 
 ; PRNG state (xorshift64*) and recursion depth guard
 @g_rng_state       = internal global i64 88172645463325252
@@ -558,6 +623,56 @@ do_init:
   store i32 %s74, ptr @g_sym_IsSymmetric, align 4
   %s75 = call i32 @intern_str(ptr @.s_IsTransitive, i64 12)
   store i32 %s75, ptr @g_sym_IsTransitive, align 4
+  %s76 = call i32 @intern_str(ptr @.s_BitwiseAnd, i64 10)
+  store i32 %s76, ptr @g_sym_BitwiseAnd, align 4
+  %s77 = call i32 @intern_str(ptr @.s_BitwiseOr, i64 9)
+  store i32 %s77, ptr @g_sym_BitwiseOr, align 4
+  %s78 = call i32 @intern_str(ptr @.s_BitwiseXor, i64 10)
+  store i32 %s78, ptr @g_sym_BitwiseXor, align 4
+  %s79 = call i32 @intern_str(ptr @.s_ShiftLeft, i64 9)
+  store i32 %s79, ptr @g_sym_ShiftLeft, align 4
+  %s80 = call i32 @intern_str(ptr @.s_ShiftRight, i64 10)
+  store i32 %s80, ptr @g_sym_ShiftRight, align 4
+  %s81 = call i32 @intern_str(ptr @.s_amp, i64 1)
+  store i32 %s81, ptr @g_sym_amp, align 4
+  %s82 = call i32 @intern_str(ptr @.s_pipe, i64 1)
+  store i32 %s82, ptr @g_sym_pipe, align 4
+  %s83 = call i32 @intern_str(ptr @.s_caret2, i64 2)
+  store i32 %s83, ptr @g_sym_caret2, align 4
+  %s84 = call i32 @intern_str(ptr @.s_JsonSerialize, i64 13)
+  store i32 %s84, ptr @g_sym_JsonSerialize, align 4
+  %s85 = call i32 @intern_str(ptr @.s_JsonDeserialize, i64 15)
+  store i32 %s85, ptr @g_sym_JsonDeserialize, align 4
+  %s86 = call i32 @intern_str(ptr @.s_ndJsonDeserialize, i64 17)
+  store i32 %s86, ptr @g_sym_ndJsonDeserialize, align 4
+  %s87 = call i32 @intern_str(ptr @.s_CSVRead, i64 7)
+  store i32 %s87, ptr @g_sym_CSVRead, align 4
+  %s88 = call i32 @intern_str(ptr @.s_TLCDefer, i64 8)
+  store i32 %s88, ptr @g_sym_TLCDefer, align 4
+  %s89 = call i32 @intern_str(ptr @.s_AssertError, i64 11)
+  store i32 %s89, ptr @g_sym_AssertError, align 4
+  %s90 = call i32 @intern_str(ptr @.s_PickSuccessor, i64 13)
+  store i32 %s90, ptr @g_sym_PickSuccessor, align 4
+  %s91 = call i32 @intern_str(ptr @.s_Trace, i64 5)
+  store i32 %s91, ptr @g_sym_Trace, align 4
+  %s92 = call i32 @intern_str(ptr @.s_IOEnv, i64 5)
+  store i32 %s92, ptr @g_sym_IOEnv, align 4
+  %s93 = call i32 @intern_str(ptr @.s_Real, i64 4)
+  store i32 %s93, ptr @g_sym_Real, align 4
+  %s94 = call i32 @intern_str(ptr @.s_Bitwise, i64 7)
+  store i32 %s94, ptr @g_sym_Bitwise, align 4
+  %s95 = call i32 @intern_str(ptr @.s_Json, i64 4)
+  store i32 %s95, ptr @g_sym_Json, align 4
+  %s96 = call i32 @intern_str(ptr @.s_CSV, i64 3)
+  store i32 %s96, ptr @g_sym_CSV, align 4
+  %s97 = call i32 @intern_str(ptr @.s_TLCExt, i64 6)
+  store i32 %s97, ptr @g_sym_TLCExt, align 4
+  %s98 = call i32 @intern_str(ptr @.s_IOUtils, i64 7)
+  store i32 %s98, ptr @g_sym_IOUtils, align 4
+  %s99 = call i32 @intern_str(ptr @.s_Reals, i64 5)
+  store i32 %s99, ptr @g_sym_Reals, align 4
+  %s100 = call i32 @intern_str(ptr @.s_json_null, i64 4)
+  store i32 %s100, ptr @g_sym_json_null, align 4
   br label %ret_blk
 
 ret_blk:
@@ -569,6 +684,14 @@ ret_blk:
 ; -----------------------------------------------------------------------------
 define internal ptr @eval_err(ptr %msg, i32 %line) {
 entry:
+  %sup = load i32, ptr @g_suppress_err, align 4
+  %is_sup = icmp ne i32 %sup, 0
+  br i1 %is_sup, label %sup_ret, label %do_print
+
+sup_ret:
+  ret ptr null
+
+do_print:
   call void @io_write_cstr(i32 2, ptr @.str_err_pfx)
   call void @io_write_cstr(i32 2, ptr %msg)
   %has_line = icmp sgt i32 %line, 0
@@ -1162,7 +1285,12 @@ do_str:
 chk_any:
   %s_any = load i32, ptr @g_sym_Any, align 4
   %is_any = icmp eq i32 %sym, %s_any
-  br i1 %is_any, label %ret_true, label %chk_res_op_mem
+  br i1 %is_any, label %ret_true, label %chk_real
+
+chk_real:
+  %s_real = load i32, ptr @g_sym_Real, align 4
+  %is_real = icmp eq i32 %sym, %s_real
+  br i1 %is_real, label %do_int, label %chk_res_op_mem
 
 chk_res_op_mem:
   ; Unwrap resolved 0-arg op whose body is AST_RECORD_SET (31) or BOP_CUP (21) for fast lazy \in
@@ -3018,8 +3146,68 @@ t47: %s47 = load i32, ptr @g_sym_IsSymmetric, align 4
 r47: ret i32 47
 t48: %s48 = load i32, ptr @g_sym_IsTransitive, align 4
   %c48 = icmp eq i32 %sym_id, %s48
-  br i1 %c48, label %r48, label %r0
+  br i1 %c48, label %r48, label %t49
 r48: ret i32 48
+t49: %s49 = load i32, ptr @g_sym_BitwiseAnd, align 4
+  %c49 = icmp eq i32 %sym_id, %s49
+  br i1 %c49, label %r49, label %t50
+r49: ret i32 49
+t50: %s50 = load i32, ptr @g_sym_amp, align 4
+  %c50 = icmp eq i32 %sym_id, %s50
+  br i1 %c50, label %r50, label %t51
+r50: ret i32 50
+t51: %s51 = load i32, ptr @g_sym_BitwiseOr, align 4
+  %c51 = icmp eq i32 %sym_id, %s51
+  br i1 %c51, label %r51, label %t52
+r51: ret i32 51
+t52: %s52 = load i32, ptr @g_sym_pipe, align 4
+  %c52 = icmp eq i32 %sym_id, %s52
+  br i1 %c52, label %r52, label %t53
+r52: ret i32 52
+t53: %s53 = load i32, ptr @g_sym_BitwiseXor, align 4
+  %c53 = icmp eq i32 %sym_id, %s53
+  br i1 %c53, label %r53, label %t54
+r53: ret i32 53
+t54: %s54 = load i32, ptr @g_sym_caret2, align 4
+  %c54 = icmp eq i32 %sym_id, %s54
+  br i1 %c54, label %r54, label %t55
+r54: ret i32 54
+t55: %s55 = load i32, ptr @g_sym_ShiftLeft, align 4
+  %c55 = icmp eq i32 %sym_id, %s55
+  br i1 %c55, label %r55, label %t56
+r55: ret i32 55
+t56: %s56 = load i32, ptr @g_sym_ShiftRight, align 4
+  %c56 = icmp eq i32 %sym_id, %s56
+  br i1 %c56, label %r56, label %t57
+r56: ret i32 56
+t57: %s57 = load i32, ptr @g_sym_JsonSerialize, align 4
+  %c57 = icmp eq i32 %sym_id, %s57
+  br i1 %c57, label %r57, label %t58
+r57: ret i32 57
+t58: %s58 = load i32, ptr @g_sym_JsonDeserialize, align 4
+  %c58 = icmp eq i32 %sym_id, %s58
+  br i1 %c58, label %r58, label %t59
+r58: ret i32 58
+t59: %s59 = load i32, ptr @g_sym_ndJsonDeserialize, align 4
+  %c59 = icmp eq i32 %sym_id, %s59
+  br i1 %c59, label %r59, label %t60
+r59: ret i32 59
+t60: %s60 = load i32, ptr @g_sym_CSVRead, align 4
+  %c60 = icmp eq i32 %sym_id, %s60
+  br i1 %c60, label %r60, label %t61
+r60: ret i32 60
+t61: %s61 = load i32, ptr @g_sym_TLCDefer, align 4
+  %c61 = icmp eq i32 %sym_id, %s61
+  br i1 %c61, label %r61, label %t62
+r61: ret i32 61
+t62: %s62 = load i32, ptr @g_sym_AssertError, align 4
+  %c62 = icmp eq i32 %sym_id, %s62
+  br i1 %c62, label %r62, label %t63
+r62: ret i32 62
+t63: %s63 = load i32, ptr @g_sym_PickSuccessor, align 4
+  %c63 = icmp eq i32 %sym_id, %s63
+  br i1 %c63, label %r63, label %r0
+r63: ret i32 63
 r0:  ret i32 0
 }
 
@@ -3109,6 +3297,1085 @@ ret_blk:
 ; @eval_builtin_call(arena, env, sym_id, args, argc, line, out_handled, hint_id) -> ptr
 ; Sets *out_handled = 1 if sym_id was a built-in (even if error/null returned).
 ; -----------------------------------------------------------------------------
+; -----------------------------------------------------------------------------
+; Wave-3 JSON & CSV Pure no_std Helpers
+; -----------------------------------------------------------------------------
+define internal void @json_buf_push_ch(ptr %buf, i8 %ch) {
+entry:
+  %slot = alloca i8, align 1
+  store i8 %ch, ptr %slot, align 1
+  call i32 @buf_push_bytes(ptr %buf, ptr %slot, i64 1)
+  ret void
+}
+
+define internal void @json_buf_push_i64(ptr %buf, i64 %n) {
+entry:
+  %tmp = alloca [32 x i8], align 1
+  %is_neg = icmp slt i64 %n, 0
+  br i1 %is_neg, label %do_neg, label %do_pos
+
+do_neg:
+  call void @json_buf_push_ch(ptr %buf, i8 45)
+  %neg_u = sub i64 0, %n
+  br label %conv
+
+do_pos:
+  br label %conv
+
+conv:
+  %u0 = phi i64 [ %neg_u, %do_neg ], [ %n, %do_pos ]
+  %is_z = icmp eq i64 %u0, 0
+  br i1 %is_z, label %push_zero, label %digit_loop
+
+push_zero:
+  call void @json_buf_push_ch(ptr %buf, i8 48)
+  ret void
+
+digit_loop:
+  %u = phi i64 [ %u0, %conv ], [ %unext, %digit_step ]
+  %idx = phi i64 [ 32, %conv ], [ %idx_next, %digit_step ]
+  %done = icmp eq i64 %u, 0
+  br i1 %done, label %emit, label %digit_step
+
+digit_step:
+  %rem = urem i64 %u, 10
+  %unext = udiv i64 %u, 10
+  %d8 = trunc i64 %rem to i8
+  %ch = add i8 %d8, 48
+  %idx_next = sub i64 %idx, 1
+  %dp = getelementptr inbounds [32 x i8], ptr %tmp, i64 0, i64 %idx_next
+  store i8 %ch, ptr %dp, align 1
+  br label %digit_loop
+
+emit:
+  %start_p = getelementptr inbounds [32 x i8], ptr %tmp, i64 0, i64 %idx
+  %dlen = sub i64 32, %idx
+  call i32 @buf_push_bytes(ptr %buf, ptr %start_p, i64 %dlen)
+  ret void
+}
+
+define internal void @json_buf_push_escaped_str(ptr %buf, ptr %s, i64 %len) {
+entry:
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %len
+  br i1 %done, label %finish, label %body
+
+body:
+  %cp = getelementptr inbounds i8, ptr %s, i64 %i
+  %ch = load i8, ptr %cp, align 1
+  switch i8 %ch, label %raw [
+    i8 34, label %esc_q
+    i8 92, label %esc_bs
+    i8 10, label %esc_n
+    i8 13, label %esc_r
+    i8 9,  label %esc_t
+  ]
+
+esc_q:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_esc_q, i64 2)
+  br label %next
+esc_bs:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_esc_bs, i64 2)
+  br label %next
+esc_n:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_esc_n, i64 2)
+  br label %next
+esc_r:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_esc_r, i64 2)
+  br label %next
+esc_t:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_esc_t, i64 2)
+  br label %next
+raw:
+  call void @json_buf_push_ch(ptr %buf, i8 %ch)
+  br label %next
+
+next:
+  %ni = add i64 %i, 1
+  br label %loop
+
+finish:
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  ret void
+}
+
+define internal void @json_write_val(ptr %buf, ptr %val) {
+entry:
+  %is_null = icmp eq ptr %val, null
+  br i1 %is_null, label %w_null, label %chk_tag
+
+w_null:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_null, i64 4)
+  ret void
+
+chk_tag:
+  %tag = load i32, ptr %val, align 4
+  switch i32 %tag, label %w_null [
+    i32 0, label %w_bool
+    i32 1, label %w_int
+    i32 2, label %w_str
+    i32 3, label %w_str
+    i32 4, label %w_arr
+    i32 5, label %w_arr
+    i32 6, label %w_obj
+    i32 7, label %w_obj
+    i32 8, label %w_iv
+  ]
+
+w_bool:
+  %p_ba = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ba = load i64, ptr %p_ba, align 8
+  %bt = icmp ne i64 %ba, 0
+  br i1 %bt, label %w_true, label %w_false
+w_true:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_true, i64 4)
+  ret void
+w_false:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_false, i64 5)
+  ret void
+
+w_int:
+  %p_ia = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ia = load i64, ptr %p_ia, align 8
+  call void @json_buf_push_i64(ptr %buf, i64 %ia)
+  ret void
+
+w_str:
+  %p_sa = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %sa = load i64, ptr %p_sa, align 8
+  %ssym = trunc i64 %sa to i32
+  %slp = alloca i64, align 8
+  %sptr = call ptr @intern_get_str(i32 %ssym, ptr %slp)
+  %slen = load i64, ptr %slp, align 8
+  call void @json_buf_push_escaped_str(ptr %buf, ptr %sptr, i64 %slen)
+  ret void
+
+w_arr:
+  call void @json_buf_push_ch(ptr %buf, i8 91)
+  %p_al = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %al = load i64, ptr %p_al, align 8
+  %p_ad = getelementptr inbounds %Val, ptr %val, i32 0, i32 5
+  %ad = load ptr, ptr %p_ad, align 8
+  br label %w_arr_loop
+
+w_arr_loop:
+  %ai = phi i64 [ 0, %w_arr ], [ %ani, %w_arr_step ]
+  %adone = icmp sge i64 %ai, %al
+  br i1 %adone, label %w_arr_end, label %w_arr_body
+
+w_arr_body:
+  %a_need_c = icmp sgt i64 %ai, 0
+  br i1 %a_need_c, label %w_arr_comma, label %w_arr_step
+w_arr_comma:
+  call void @json_buf_push_ch(ptr %buf, i8 44)
+  br label %w_arr_step
+w_arr_step:
+  %aslot = getelementptr inbounds ptr, ptr %ad, i64 %ai
+  %aelem = load ptr, ptr %aslot, align 8
+  call void @json_write_val(ptr %buf, ptr %aelem)
+  %ani = add i64 %ai, 1
+  br label %w_arr_loop
+
+w_arr_end:
+  call void @json_buf_push_ch(ptr %buf, i8 93)
+  ret void
+
+w_iv:
+  call void @json_buf_push_ch(ptr %buf, i8 91)
+  %p_ilo = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ilo = load i64, ptr %p_ilo, align 8
+  %p_ihi = getelementptr inbounds %Val, ptr %val, i32 0, i32 4
+  %ihi = load i64, ptr %p_ihi, align 8
+  br label %w_iv_loop
+
+w_iv_loop:
+  %iv_x = phi i64 [ %ilo, %w_iv ], [ %iv_nx, %w_iv_step ]
+  %iv_done = icmp sgt i64 %iv_x, %ihi
+  br i1 %iv_done, label %w_iv_end, label %w_iv_body
+
+w_iv_body:
+  %iv_c = icmp sgt i64 %iv_x, %ilo
+  br i1 %iv_c, label %w_iv_comma, label %w_iv_step
+w_iv_comma:
+  call void @json_buf_push_ch(ptr %buf, i8 44)
+  br label %w_iv_step
+w_iv_step:
+  call void @json_buf_push_i64(ptr %buf, i64 %iv_x)
+  %iv_nx = add i64 %iv_x, 1
+  br label %w_iv_loop
+
+w_iv_end:
+  call void @json_buf_push_ch(ptr %buf, i8 93)
+  ret void
+
+w_obj:
+  call void @json_buf_push_ch(ptr %buf, i8 123)
+  %p_ol = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ol = load i64, ptr %p_ol, align 8
+  %p_od = getelementptr inbounds %Val, ptr %val, i32 0, i32 5
+  %od = load ptr, ptr %p_od, align 8
+  br label %w_obj_loop
+
+w_obj_loop:
+  %oi = phi i64 [ 0, %w_obj ], [ %oni, %w_obj_next ]
+  %odone = icmp sge i64 %oi, %ol
+  br i1 %odone, label %w_obj_end, label %w_obj_body
+
+w_obj_body:
+  %o_need_c = icmp sgt i64 %oi, 0
+  br i1 %o_need_c, label %w_obj_comma, label %w_obj_kv
+w_obj_comma:
+  call void @json_buf_push_ch(ptr %buf, i8 44)
+  br label %w_obj_kv
+w_obj_kv:
+  %kvp = getelementptr inbounds %KVEntry, ptr %od, i64 %oi
+  %kp = getelementptr inbounds %KVEntry, ptr %kvp, i32 0, i32 0
+  %kv = load ptr, ptr %kp, align 8
+  %vp = getelementptr inbounds %KVEntry, ptr %kvp, i32 0, i32 1
+  %vv = load ptr, ptr %vp, align 8
+  %ktag = load i32, ptr %kv, align 4
+  %k_is_str = icmp eq i32 %ktag, 2
+  %k_is_mod = icmp eq i32 %ktag, 3
+  %k_sm = or i1 %k_is_str, %k_is_mod
+  br i1 %k_sm, label %w_ok_str, label %w_ok_chk_int
+
+w_ok_str:
+  %p_ksa = getelementptr inbounds %Val, ptr %kv, i32 0, i32 3
+  %ksa = load i64, ptr %p_ksa, align 8
+  %ksym = trunc i64 %ksa to i32
+  %kslp = alloca i64, align 8
+  %ksptr = call ptr @intern_get_str(i32 %ksym, ptr %kslp)
+  %kslen = load i64, ptr %kslp, align 8
+  call void @json_buf_push_escaped_str(ptr %buf, ptr %ksptr, i64 %kslen)
+  br label %w_obj_val
+
+w_ok_chk_int:
+  %k_is_int = icmp eq i32 %ktag, 1
+  br i1 %k_is_int, label %w_ok_int, label %w_ok_other
+
+w_ok_int:
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  %p_kia = getelementptr inbounds %Val, ptr %kv, i32 0, i32 3
+  %kia = load i64, ptr %p_kia, align 8
+  call void @json_buf_push_i64(ptr %buf, i64 %kia)
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  br label %w_obj_val
+
+w_ok_other:
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  call void @json_buf_push_ch(ptr %buf, i8 34)
+  br label %w_obj_val
+
+w_obj_val:
+  call void @json_buf_push_ch(ptr %buf, i8 58)
+  call void @json_write_val(ptr %buf, ptr %vv)
+  br label %w_obj_next
+
+w_obj_next:
+  %oni = add i64 %oi, 1
+  br label %w_obj_loop
+
+w_obj_end:
+  call void @json_buf_push_ch(ptr %buf, i8 125)
+  ret void
+}
+
+define internal ptr @eval_json_serialize(ptr %arena, ptr %val) {
+entry:
+  %buf = alloca %Buf, align 8
+  call i32 @buf_init(ptr %buf, i64 128)
+  call void @json_write_val(ptr %buf, ptr %val)
+  %p_d = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 0
+  %p_l = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
+  %d = load ptr, ptr %p_d, align 8
+  %l = load i64, ptr %p_l, align 8
+  %sym = call i32 @intern_str(ptr %d, i64 %l)
+  call void @buf_free(ptr %buf)
+  %rv = call ptr @val_make_str(ptr %arena, i32 %sym)
+  ret ptr %rv
+}
+
+define internal void @json_skip_ws(ptr %cur) {
+entry:
+  %p_d = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 0
+  %p_p = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 1
+  %p_l = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 2
+  %d = load ptr, ptr %p_d, align 8
+  %l = load i64, ptr %p_l, align 8
+  br label %loop
+
+loop:
+  %pos = load i64, ptr %p_p, align 8
+  %done = icmp sge i64 %pos, %l
+  br i1 %done, label %ret_blk, label %chk
+
+chk:
+  %cp = getelementptr inbounds i8, ptr %d, i64 %pos
+  %ch = load i8, ptr %cp, align 1
+  %w1 = icmp eq i8 %ch, 32
+  %w2 = icmp eq i8 %ch, 9
+  %w3 = icmp eq i8 %ch, 10
+  %w4 = icmp eq i8 %ch, 13
+  %w12 = or i1 %w1, %w2
+  %w34 = or i1 %w3, %w4
+  %ws = or i1 %w12, %w34
+  br i1 %ws, label %adv, label %ret_blk
+
+adv:
+  %npos = add i64 %pos, 1
+  store i64 %npos, ptr %p_p, align 8
+  br label %loop
+
+ret_blk:
+  ret void
+}
+
+define internal i32 @json_parse_str_sym(ptr %arena, ptr %cur) {
+entry:
+  %p_d = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 0
+  %p_p = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 1
+  %p_l = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 2
+  %d = load ptr, ptr %p_d, align 8
+  %l = load i64, ptr %p_l, align 8
+  %pos0 = load i64, ptr %p_p, align 8
+  %oob = icmp sge i64 %pos0, %l
+  br i1 %oob, label %fail, label %chk_q
+
+chk_q:
+  %qp = getelementptr inbounds i8, ptr %d, i64 %pos0
+  %qch = load i8, ptr %qp, align 1
+  %is_q = icmp eq i8 %qch, 34
+  br i1 %is_q, label %start, label %fail
+
+start:
+  %pos1 = add i64 %pos0, 1
+  store i64 %pos1, ptr %p_p, align 8
+  %buf = alloca %Buf, align 8
+  call i32 @buf_init(ptr %buf, i64 64)
+  br label %loop
+
+loop:
+  %pos = load i64, ptr %p_p, align 8
+  %end = icmp sge i64 %pos, %l
+  br i1 %end, label %finish, label %read_ch
+
+read_ch:
+  %cp = getelementptr inbounds i8, ptr %d, i64 %pos
+  %ch = load i8, ptr %cp, align 1
+  %npos = add i64 %pos, 1
+  store i64 %npos, ptr %p_p, align 8
+  %is_endq = icmp eq i8 %ch, 34
+  br i1 %is_endq, label %finish, label %chk_esc
+
+chk_esc:
+  %is_bs = icmp eq i8 %ch, 92
+  br i1 %is_bs, label %do_esc, label %push_raw
+
+do_esc:
+  %e_oob = icmp sge i64 %npos, %l
+  br i1 %e_oob, label %finish, label %esc_ch
+
+esc_ch:
+  %ep = getelementptr inbounds i8, ptr %d, i64 %npos
+  %ech = load i8, ptr %ep, align 1
+  %epos2 = add i64 %npos, 1
+  store i64 %epos2, ptr %p_p, align 8
+  switch i8 %ech, label %esc_lit [
+    i8 110, label %esc_nl
+    i8 114, label %esc_cr
+    i8 116, label %esc_tab
+  ]
+esc_nl:
+  call void @json_buf_push_ch(ptr %buf, i8 10)
+  br label %loop
+esc_cr:
+  call void @json_buf_push_ch(ptr %buf, i8 13)
+  br label %loop
+esc_tab:
+  call void @json_buf_push_ch(ptr %buf, i8 9)
+  br label %loop
+esc_lit:
+  call void @json_buf_push_ch(ptr %buf, i8 %ech)
+  br label %loop
+
+push_raw:
+  call void @json_buf_push_ch(ptr %buf, i8 %ch)
+  br label %loop
+
+finish:
+  %p_bd = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 0
+  %p_bl = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
+  %bd = load ptr, ptr %p_bd, align 8
+  %bl = load i64, ptr %p_bl, align 8
+  %sym = call i32 @intern_str(ptr %bd, i64 %bl)
+  call void @buf_free(ptr %buf)
+  ret i32 %sym
+
+fail:
+  ret i32 -1
+}
+
+define internal ptr @json_parse_val(ptr %arena, ptr %cur) {
+entry:
+  call void @json_skip_ws(ptr %cur)
+  %p_d = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 0
+  %p_p = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 1
+  %p_l = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 2
+  %d = load ptr, ptr %p_d, align 8
+  %pos = load i64, ptr %p_p, align 8
+  %l = load i64, ptr %p_l, align 8
+  %eof = icmp sge i64 %pos, %l
+  br i1 %eof, label %ret_null, label %dispatch
+
+dispatch:
+  %cp = getelementptr inbounds i8, ptr %d, i64 %pos
+  %ch = load i8, ptr %cp, align 1
+  switch i8 %ch, label %chk_num [
+    i8 123, label %p_obj
+    i8 91,  label %p_arr
+    i8 34,  label %p_str
+    i8 116, label %p_true
+    i8 102, label %p_false
+    i8 110, label %p_null
+  ]
+
+p_str:
+  %ssym = call i32 @json_parse_str_sym(ptr %arena, ptr %cur)
+  %sbad = icmp slt i32 %ssym, 0
+  br i1 %sbad, label %ret_null, label %p_str_ok
+p_str_ok:
+  %sv = call ptr @val_make_str(ptr %arena, i32 %ssym)
+  ret ptr %sv
+
+p_true:
+  %tp = add i64 %pos, 4
+  %tp_c = icmp sgt i64 %tp, %l
+  %tp_f = select i1 %tp_c, i64 %l, i64 %tp
+  store i64 %tp_f, ptr %p_p, align 8
+  %tv = call ptr @val_make_bool(ptr %arena, i64 1)
+  ret ptr %tv
+
+p_false:
+  %fp = add i64 %pos, 5
+  %fp_c = icmp sgt i64 %fp, %l
+  %fp_f = select i1 %fp_c, i64 %l, i64 %fp
+  store i64 %fp_f, ptr %p_p, align 8
+  %fv = call ptr @val_make_bool(ptr %arena, i64 0)
+  ret ptr %fv
+
+p_null:
+  %np = add i64 %pos, 4
+  %np_c = icmp sgt i64 %np, %l
+  %np_f = select i1 %np_c, i64 %l, i64 %np
+  store i64 %np_f, ptr %p_p, align 8
+  %nsym = load i32, ptr @g_sym_json_null, align 4
+  %nv = call ptr @val_make_str(ptr %arena, i32 %nsym)
+  ret ptr %nv
+
+p_arr:
+  %ap0 = add i64 %pos, 1
+  store i64 %ap0, ptr %p_p, align 8
+  %pvec = alloca %PtrVec, align 8
+  store ptr null, ptr %pvec, align 8
+  %pv_l = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 1
+  store i64 0, ptr %pv_l, align 8
+  %pv_c = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 2
+  store i64 0, ptr %pv_c, align 8
+  call void @json_skip_ws(ptr %cur)
+  %ap1 = load i64, ptr %p_p, align 8
+  %a_eof = icmp sge i64 %ap1, %l
+  br i1 %a_eof, label %p_arr_done, label %p_arr_chk_empty
+
+p_arr_chk_empty:
+  %acp = getelementptr inbounds i8, ptr %d, i64 %ap1
+  %ach = load i8, ptr %acp, align 1
+  %a_is_r = icmp eq i8 %ach, 93
+  br i1 %a_is_r, label %p_arr_close, label %p_arr_loop
+
+p_arr_loop:
+  %ae = call ptr @json_parse_val(ptr %arena, ptr %cur)
+  %ae_n = icmp eq ptr %ae, null
+  br i1 %ae_n, label %p_arr_done, label %p_arr_push
+
+p_arr_push:
+  call void @ptrvec_push(ptr %arena, ptr %pvec, ptr %ae)
+  call void @json_skip_ws(ptr %cur)
+  %ap2 = load i64, ptr %p_p, align 8
+  %a_eof2 = icmp sge i64 %ap2, %l
+  br i1 %a_eof2, label %p_arr_done, label %p_arr_sep
+
+p_arr_sep:
+  %asp = getelementptr inbounds i8, ptr %d, i64 %ap2
+  %asch = load i8, ptr %asp, align 1
+  %a_is_c = icmp eq i8 %asch, 44
+  br i1 %a_is_c, label %p_arr_comma, label %p_arr_chk_r
+
+p_arr_comma:
+  %ap3 = add i64 %ap2, 1
+  store i64 %ap3, ptr %p_p, align 8
+  br label %p_arr_loop
+
+p_arr_chk_r:
+  %a_is_r2 = icmp eq i8 %asch, 93
+  br i1 %a_is_r2, label %p_arr_close, label %p_arr_done
+
+p_arr_close:
+  %ap4 = load i64, ptr %p_p, align 8
+  %ap5 = add i64 %ap4, 1
+  store i64 %ap5, ptr %p_p, align 8
+  br label %p_arr_done
+
+p_arr_done:
+  %aitems = load ptr, ptr %pvec, align 8
+  %alen = load i64, ptr %pv_l, align 8
+  %arv = call ptr @val_make_seq(ptr %arena, ptr %aitems, i64 %alen)
+  ret ptr %arv
+
+p_obj:
+  %op0 = add i64 %pos, 1
+  store i64 %op0, ptr %p_p, align 8
+  %kvvec = alloca %KVVec, align 8
+  store ptr null, ptr %kvvec, align 8
+  %kv_l = getelementptr inbounds %KVVec, ptr %kvvec, i32 0, i32 1
+  store i64 0, ptr %kv_l, align 8
+  %kv_c = getelementptr inbounds %KVVec, ptr %kvvec, i32 0, i32 2
+  store i64 0, ptr %kv_c, align 8
+  call void @json_skip_ws(ptr %cur)
+  %op1 = load i64, ptr %p_p, align 8
+  %o_eof = icmp sge i64 %op1, %l
+  br i1 %o_eof, label %p_obj_done, label %p_obj_chk_empty
+
+p_obj_chk_empty:
+  %ocp = getelementptr inbounds i8, ptr %d, i64 %op1
+  %och = load i8, ptr %ocp, align 1
+  %o_is_r = icmp eq i8 %och, 125
+  br i1 %o_is_r, label %p_obj_close, label %p_obj_loop
+
+p_obj_loop:
+  call void @json_skip_ws(ptr %cur)
+  %ksym = call i32 @json_parse_str_sym(ptr %arena, ptr %cur)
+  %kbad = icmp slt i32 %ksym, 0
+  br i1 %kbad, label %p_obj_done, label %p_obj_colon
+
+p_obj_colon:
+  call void @json_skip_ws(ptr %cur)
+  %op_c = load i64, ptr %p_p, align 8
+  %o_eof_c = icmp sge i64 %op_c, %l
+  br i1 %o_eof_c, label %p_obj_done, label %p_obj_colon2
+
+p_obj_colon2:
+  %oclp = getelementptr inbounds i8, ptr %d, i64 %op_c
+  %oclch = load i8, ptr %oclp, align 1
+  %is_col = icmp eq i8 %oclch, 58
+  br i1 %is_col, label %p_obj_adv_c, label %p_obj_done
+
+p_obj_adv_c:
+  %op_v = add i64 %op_c, 1
+  store i64 %op_v, ptr %p_p, align 8
+  %ov = call ptr @json_parse_val(ptr %arena, ptr %cur)
+  %ov_n = icmp eq ptr %ov, null
+  br i1 %ov_n, label %p_obj_done, label %p_obj_push
+
+p_obj_push:
+  %kval = call ptr @val_make_str(ptr %arena, i32 %ksym)
+  call void @kvvec_push(ptr %arena, ptr %kvvec, ptr %kval, ptr %ov)
+  call void @json_skip_ws(ptr %cur)
+  %op2 = load i64, ptr %p_p, align 8
+  %o_eof2 = icmp sge i64 %op2, %l
+  br i1 %o_eof2, label %p_obj_done, label %p_obj_sep
+
+p_obj_sep:
+  %osp = getelementptr inbounds i8, ptr %d, i64 %op2
+  %osch = load i8, ptr %osp, align 1
+  %o_is_c = icmp eq i8 %osch, 44
+  br i1 %o_is_c, label %p_obj_comma, label %p_obj_chk_r
+
+p_obj_comma:
+  %op3 = add i64 %op2, 1
+  store i64 %op3, ptr %p_p, align 8
+  br label %p_obj_loop
+
+p_obj_chk_r:
+  %o_is_r2 = icmp eq i8 %osch, 125
+  br i1 %o_is_r2, label %p_obj_close, label %p_obj_done
+
+p_obj_close:
+  %op4 = load i64, ptr %p_p, align 8
+  %op5 = add i64 %op4, 1
+  store i64 %op5, ptr %p_p, align 8
+  br label %p_obj_done
+
+p_obj_done:
+  %oitems = load ptr, ptr %kvvec, align 8
+  %olen = load i64, ptr %kv_l, align 8
+  %orv = call ptr @val_make_record(ptr %arena, ptr %oitems, i64 %olen)
+  ret ptr %orv
+
+chk_num:
+  %is_minus = icmp eq i8 %ch, 45
+  %ge0 = icmp uge i8 %ch, 48
+  %le9 = icmp ule i8 %ch, 57
+  %is_dig = and i1 %ge0, %le9
+  %is_num = or i1 %is_minus, %is_dig
+  br i1 %is_num, label %p_num, label %ret_null
+
+p_num:
+  %num_p0 = select i1 %is_minus, i64 1, i64 0
+  %num_p1 = add i64 %pos, %num_p0
+  store i64 %num_p1, ptr %p_p, align 8
+  br label %num_loop
+
+num_loop:
+  %nacc = phi i64 [ 0, %p_num ], [ %nacc_next, %num_step ]
+  %npos = load i64, ptr %p_p, align 8
+  %neof = icmp sge i64 %npos, %l
+  br i1 %neof, label %num_done, label %num_chk
+
+num_chk:
+  %ncp = getelementptr inbounds i8, ptr %d, i64 %npos
+  %nch = load i8, ptr %ncp, align 1
+  %nd0 = icmp uge i8 %nch, 48
+  %nd9 = icmp ule i8 %nch, 57
+  %nd = and i1 %nd0, %nd9
+  br i1 %nd, label %num_step, label %num_skip_frac
+
+num_step:
+  %n10 = mul i64 %nacc, 10
+  %ndig = sub i8 %nch, 48
+  %ndig64 = zext i8 %ndig to i64
+  %nacc_next = add i64 %n10, %ndig64
+  %npos2 = add i64 %npos, 1
+  store i64 %npos2, ptr %p_p, align 8
+  br label %num_loop
+
+num_skip_frac:
+  %is_dot = icmp eq i8 %nch, 46
+  %is_e1  = icmp eq i8 %nch, 101
+  %is_e2  = icmp eq i8 %nch, 69
+  %is_fe  = or i1 %is_dot, %is_e1
+  %is_fe2 = or i1 %is_fe, %is_e2
+  br i1 %is_fe2, label %frac_loop, label %num_done
+
+frac_loop:
+  %fpos = load i64, ptr %p_p, align 8
+  %feof = icmp sge i64 %fpos, %l
+  br i1 %feof, label %num_done, label %frac_chk
+
+frac_chk:
+  %fcp = getelementptr inbounds i8, ptr %d, i64 %fpos
+  %fch = load i8, ptr %fcp, align 1
+  %fd0 = icmp uge i8 %fch, 48
+  %fd9 = icmp ule i8 %fch, 57
+  %fd  = and i1 %fd0, %fd9
+  %f1  = icmp eq i8 %fch, 46
+  %f2  = icmp eq i8 %fch, 101
+  %f3  = icmp eq i8 %fch, 69
+  %f4  = icmp eq i8 %fch, 43
+  %f5  = icmp eq i8 %fch, 45
+  %fa  = or i1 %fd, %f1
+  %fb  = or i1 %f2, %f3
+  %fc  = or i1 %f4, %f5
+  %fab = or i1 %fa, %fb
+  %fok = or i1 %fab, %fc
+  br i1 %fok, label %frac_adv, label %num_done
+
+frac_adv:
+  %fpos2 = add i64 %fpos, 1
+  store i64 %fpos2, ptr %p_p, align 8
+  br label %frac_loop
+
+num_done:
+  %neg_acc = sub i64 0, %nacc
+  %final_n = select i1 %is_minus, i64 %neg_acc, i64 %nacc
+  %nrv = call ptr @val_make_int(ptr %arena, i64 %final_n)
+  ret ptr %nrv
+
+ret_null:
+  ret ptr null
+}
+
+define internal ptr @eval_read_file_val(ptr %arena, ptr %path_val, ptr %out_len) {
+entry:
+  %is_n = icmp eq ptr %path_val, null
+  br i1 %is_n, label %fail, label %chk_t
+chk_t:
+  %t = load i32, ptr %path_val, align 4
+  %is_s = icmp eq i32 %t, 2
+  br i1 %is_s, label %do_read, label %fail
+do_read:
+  %p_a = getelementptr inbounds %Val, ptr %path_val, i32 0, i32 3
+  %a = load i64, ptr %p_a, align 8
+  %sym = trunc i64 %a to i32
+  %slp = alloca i64, align 8
+  %sptr = call ptr @intern_get_str(i32 %sym, ptr %slp)
+  %slen = load i64, ptr %slp, align 8
+  %sz = add i64 %slen, 1
+  %cstr = call ptr @arena_alloc(ptr %arena, i64 %sz)
+  call ptr @rt_memcpy(ptr %cstr, ptr %sptr, i64 %slen)
+  %endp = getelementptr inbounds i8, ptr %cstr, i64 %slen
+  store i8 0, ptr %endp, align 1
+  %data = call ptr @io_read_file(ptr %arena, ptr %cstr, ptr %out_len)
+  ret ptr %data
+fail:
+  store i64 0, ptr %out_len, align 8
+  ret ptr null
+}
+
+define internal ptr @eval_json_deserialize(ptr %arena, ptr %arg_val) {
+entry:
+  %is_n = icmp eq ptr %arg_val, null
+  br i1 %is_n, label %ret_null, label %chk_t
+chk_t:
+  %t = load i32, ptr %arg_val, align 4
+  %is_s = icmp eq i32 %t, 2
+  br i1 %is_s, label %inspect, label %ret_null
+
+inspect:
+  %p_a = getelementptr inbounds %Val, ptr %arg_val, i32 0, i32 3
+  %a = load i64, ptr %p_a, align 8
+  %sym = trunc i64 %a to i32
+  %slp = alloca i64, align 8
+  %sptr = call ptr @intern_get_str(i32 %sym, ptr %slp)
+  %slen = load i64, ptr %slp, align 8
+  %cur = alloca %JsonCursor, align 8
+  %p_cd = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 0
+  %p_cp = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 1
+  %p_cl = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 2
+  store ptr %sptr, ptr %p_cd, align 8
+  store i64 0, ptr %p_cp, align 8
+  store i64 %slen, ptr %p_cl, align 8
+  call void @json_skip_ws(ptr %cur)
+  %pos = load i64, ptr %p_cp, align 8
+  %empty = icmp sge i64 %pos, %slen
+  br i1 %empty, label %ret_null, label %chk_inline
+
+chk_inline:
+  %fp = getelementptr inbounds i8, ptr %sptr, i64 %pos
+  %fch = load i8, ptr %fp, align 1
+  %c_obj = icmp eq i8 %fch, 123
+  %c_arr = icmp eq i8 %fch, 91
+  %c_str = icmp eq i8 %fch, 34
+  %c_neg = icmp eq i8 %fch, 45
+  %c_d0  = icmp uge i8 %fch, 48
+  %c_d9  = icmp ule i8 %fch, 57
+  %c_dig = and i1 %c_d0, %c_d9
+  %m1 = or i1 %c_obj, %c_arr
+  %m2 = or i1 %c_str, %c_neg
+  %m3 = or i1 %m1, %m2
+  %m4 = or i1 %m3, %c_dig
+  br i1 %m4, label %parse_inline, label %try_file
+
+try_file:
+  %flp = alloca i64, align 8
+  %fdata = call ptr @eval_read_file_val(ptr %arena, ptr %arg_val, ptr %flp)
+  %f_null = icmp eq ptr %fdata, null
+  br i1 %f_null, label %parse_inline, label %parse_file
+
+parse_file:
+  %flen = load i64, ptr %flp, align 8
+  store ptr %fdata, ptr %p_cd, align 8
+  store i64 0, ptr %p_cp, align 8
+  store i64 %flen, ptr %p_cl, align 8
+  %frv = call ptr @json_parse_val(ptr %arena, ptr %cur)
+  ret ptr %frv
+
+parse_inline:
+  %irv = call ptr @json_parse_val(ptr %arena, ptr %cur)
+  ret ptr %irv
+
+ret_null:
+  ret ptr null
+}
+
+define internal ptr @eval_ndjson_deserialize(ptr %arena, ptr %path_val) {
+entry:
+  %flp = alloca i64, align 8
+  %fdata = call ptr @eval_read_file_val(ptr %arena, ptr %path_val, ptr %flp)
+  %f_null = icmp eq ptr %fdata, null
+  br i1 %f_null, label %ret_empty, label %parse
+
+ret_empty:
+  %emp = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  ret ptr %emp
+
+parse:
+  %flen = load i64, ptr %flp, align 8
+  %cur = alloca %JsonCursor, align 8
+  %p_cd = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 0
+  %p_cp = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 1
+  %p_cl = getelementptr inbounds %JsonCursor, ptr %cur, i32 0, i32 2
+  store ptr %fdata, ptr %p_cd, align 8
+  store i64 0, ptr %p_cp, align 8
+  store i64 %flen, ptr %p_cl, align 8
+  %pvec = alloca %PtrVec, align 8
+  store ptr null, ptr %pvec, align 8
+  %pv_l = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 1
+  store i64 0, ptr %pv_l, align 8
+  %pv_c = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 2
+  store i64 0, ptr %pv_c, align 8
+  br label %loop
+
+loop:
+  call void @json_skip_ws(ptr %cur)
+  %pos = load i64, ptr %p_cp, align 8
+  %done = icmp sge i64 %pos, %flen
+  br i1 %done, label %finish, label %step
+
+step:
+  %v = call ptr @json_parse_val(ptr %arena, ptr %cur)
+  %vn = icmp eq ptr %v, null
+  br i1 %vn, label %finish, label %push
+
+push:
+  call void @ptrvec_push(ptr %arena, ptr %pvec, ptr %v)
+  br label %loop
+
+finish:
+  %items = load ptr, ptr %pvec, align 8
+  %len = load i64, ptr %pv_l, align 8
+  %rv = call ptr @val_make_seq(ptr %arena, ptr %items, i64 %len)
+  ret ptr %rv
+}
+
+define internal ptr @eval_csv_read(ptr %arena, ptr %hdrs_val, ptr %delim_val, ptr %path_val) {
+entry:
+  %flp = alloca i64, align 8
+  %fdata = call ptr @eval_read_file_val(ptr %arena, ptr %path_val, ptr %flp)
+  %f_null = icmp eq ptr %fdata, null
+  br i1 %f_null, label %ret_empty, label %setup
+
+ret_empty:
+  %emp = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  ret ptr %emp
+
+setup:
+  %flen = load i64, ptr %flp, align 8
+  %p_hl = getelementptr inbounds %Val, ptr %hdrs_val, i32 0, i32 3
+  %nhdr = load i64, ptr %p_hl, align 8
+  %p_hd = getelementptr inbounds %Val, ptr %hdrs_val, i32 0, i32 5
+  %harr = load ptr, ptr %p_hd, align 8
+  %p_da = getelementptr inbounds %Val, ptr %delim_val, i32 0, i32 3
+  %da = load i64, ptr %p_da, align 8
+  %dsym = trunc i64 %da to i32
+  %dlp = alloca i64, align 8
+  %dptr = call ptr @intern_get_str(i32 %dsym, ptr %dlp)
+  %dlen = load i64, ptr %dlp, align 8
+  %has_d = icmp sgt i64 %dlen, 0
+  br i1 %has_d, label %ld_delim, label %def_delim
+
+ld_delim:
+  %dch_ld = load i8, ptr %dptr, align 1
+  br label %start_rows
+
+def_delim:
+  br label %start_rows
+
+start_rows:
+  %delim = phi i8 [ %dch_ld, %ld_delim ], [ 44, %def_delim ]
+  %pvec = alloca %PtrVec, align 8
+  store ptr null, ptr %pvec, align 8
+  %pv_l = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 1
+  store i64 0, ptr %pv_l, align 8
+  %pv_c = getelementptr inbounds %PtrVec, ptr %pvec, i32 0, i32 2
+  store i64 0, ptr %pv_c, align 8
+  br label %row_loop
+
+row_loop:
+  %pos = phi i64 [ 0, %start_rows ], [ %pos_skip, %skip_nl ], [ %next_row_pos, %row_advance ]
+  %row_idx = phi i64 [ 0, %start_rows ], [ %row_idx, %skip_nl ], [ %next_row_idx, %row_advance ]
+  %eof = icmp sge i64 %pos, %flen
+  br i1 %eof, label %finish, label %chk_nl
+
+chk_nl:
+  %cp0 = getelementptr inbounds i8, ptr %fdata, i64 %pos
+  %ch0 = load i8, ptr %cp0, align 1
+  %is_lf = icmp eq i8 %ch0, 10
+  %is_cr = icmp eq i8 %ch0, 13
+  %is_nl = or i1 %is_lf, %is_cr
+  br i1 %is_nl, label %skip_nl, label %find_eol
+
+skip_nl:
+  %pos_skip = add i64 %pos, 1
+  br label %row_loop
+
+find_eol:
+  %ep = phi i64 [ %pos, %chk_nl ], [ %ep_next, %eol_step ]
+  %ep_eof = icmp sge i64 %ep, %flen
+  br i1 %ep_eof, label %eol_found, label %eol_chk
+
+eol_chk:
+  %ecp = getelementptr inbounds i8, ptr %fdata, i64 %ep
+  %ech = load i8, ptr %ecp, align 1
+  %e_lf = icmp eq i8 %ech, 10
+  br i1 %e_lf, label %eol_found, label %eol_step
+
+eol_step:
+  %ep_next = add i64 %ep, 1
+  br label %find_eol
+
+eol_found:
+  %has_cr_chk = icmp sgt i64 %ep, %pos
+  br i1 %has_cr_chk, label %chk_trail_cr, label %no_trail_cr
+
+chk_trail_cr:
+  %ep_m1 = sub i64 %ep, 1
+  %crp = getelementptr inbounds i8, ptr %fdata, i64 %ep_m1
+  %crch = load i8, ptr %crp, align 1
+  %is_tcr = icmp eq i8 %crch, 13
+  %line_end = select i1 %is_tcr, i64 %ep_m1, i64 %ep
+  br label %parse_cols
+
+no_trail_cr:
+  br label %parse_cols
+
+parse_cols:
+  %lend = phi i64 [ %line_end, %chk_trail_cr ], [ %ep, %no_trail_cr ]
+  %kv_bytes = shl i64 %nhdr, 4
+  %kvs = call ptr @arena_alloc(ptr %arena, i64 %kv_bytes)
+  br label %col_loop
+
+col_loop:
+  %ci = phi i64 [ 0, %parse_cols ], [ %cni, %col_store ]
+  %cpos = phi i64 [ %pos, %parse_cols ], [ %cpos_after, %col_store ]
+  %cdone = icmp sge i64 %ci, %nhdr
+  br i1 %cdone, label %row_done, label %col_body
+
+col_body:
+  %c_at_end = icmp sge i64 %cpos, %lend
+  br i1 %c_at_end, label %col_empty, label %col_chk_quote
+
+col_empty:
+  %esym = call i32 @intern_str(ptr %fdata, i64 0)
+  br label %col_store
+
+col_chk_quote:
+  %fqp = getelementptr inbounds i8, ptr %fdata, i64 %cpos
+  %fqch = load i8, ptr %fqp, align 1
+  %is_q = icmp eq i8 %fqch, 34
+  br i1 %is_q, label %col_quoted, label %col_unquoted
+
+col_quoted:
+  %qs = add i64 %cpos, 1
+  br label %q_scan
+
+q_scan:
+  %qp = phi i64 [ %qs, %col_quoted ], [ %qp_next, %q_step ]
+  %q_eof = icmp sge i64 %qp, %lend
+  br i1 %q_eof, label %q_end, label %q_chk
+
+q_chk:
+  %qcp = getelementptr inbounds i8, ptr %fdata, i64 %qp
+  %qch = load i8, ptr %qcp, align 1
+  %q_eq = icmp eq i8 %qch, 34
+  br i1 %q_eq, label %q_end, label %q_step
+
+q_step:
+  %qp_next = add i64 %qp, 1
+  br label %q_scan
+
+q_end:
+  %qlen = sub i64 %qp, %qs
+  %qstart_p = getelementptr inbounds i8, ptr %fdata, i64 %qs
+  %qsym = call i32 @intern_str(ptr %qstart_p, i64 %qlen)
+  %q_after1 = add i64 %qp, 1
+  %q_in = icmp slt i64 %q_after1, %lend
+  br i1 %q_in, label %q_chk_d, label %col_store
+
+q_chk_d:
+  %qdp = getelementptr inbounds i8, ptr %fdata, i64 %q_after1
+  %qdch = load i8, ptr %qdp, align 1
+  %q_is_d = icmp eq i8 %qdch, %delim
+  %q_after2 = add i64 %q_after1, 1
+  %q_after_f = select i1 %q_is_d, i64 %q_after2, i64 %q_after1
+  br label %col_store
+
+col_unquoted:
+  br label %u_scan
+
+u_scan:
+  %up = phi i64 [ %cpos, %col_unquoted ], [ %up_next, %u_step ]
+  %u_eof = icmp sge i64 %up, %lend
+  br i1 %u_eof, label %u_end, label %u_chk
+
+u_chk:
+  %ucp = getelementptr inbounds i8, ptr %fdata, i64 %up
+  %uch = load i8, ptr %ucp, align 1
+  %u_eq = icmp eq i8 %uch, %delim
+  br i1 %u_eq, label %u_end, label %u_step
+
+u_step:
+  %up_next = add i64 %up, 1
+  br label %u_scan
+
+u_end:
+  %ulen = sub i64 %up, %cpos
+  %ustart_p = getelementptr inbounds i8, ptr %fdata, i64 %cpos
+  %usym = call i32 @intern_str(ptr %ustart_p, i64 %ulen)
+  %u_has_d = icmp slt i64 %up, %lend
+  %u_after1 = add i64 %up, 1
+  %u_after = select i1 %u_has_d, i64 %u_after1, i64 %up
+  br label %col_store
+
+col_store:
+  %fsym = phi i32 [ %esym, %col_empty ], [ %qsym, %q_end ], [ %qsym, %q_chk_d ], [ %usym, %u_end ]
+  %cpos_after = phi i64 [ %cpos, %col_empty ], [ %q_after1, %q_end ], [ %q_after_f, %q_chk_d ], [ %u_after, %u_end ]
+  %hslot = getelementptr inbounds ptr, ptr %harr, i64 %ci
+  %hk = load ptr, ptr %hslot, align 8
+  %fv = call ptr @val_make_str(ptr %arena, i32 %fsym)
+  %kv_ent = getelementptr inbounds %KVEntry, ptr %kvs, i64 %ci
+  %kv_kp = getelementptr inbounds %KVEntry, ptr %kv_ent, i32 0, i32 0
+  store ptr %hk, ptr %kv_kp, align 8
+  %kv_vp = getelementptr inbounds %KVEntry, ptr %kv_ent, i32 0, i32 1
+  store ptr %fv, ptr %kv_vp, align 8
+  %cni = add i64 %ci, 1
+  br label %col_loop
+
+row_done:
+  %is_first_row = icmp eq i64 %row_idx, 0
+  %has_hdrs_chk = icmp sgt i64 %nhdr, 0
+  %chk_hdr_row = and i1 %is_first_row, %has_hdrs_chk
+  br i1 %chk_hdr_row, label %hdr_cmp_loop, label %row_push
+
+hdr_cmp_loop:
+  %hci = phi i64 [ 0, %row_done ], [ %hcni, %hdr_cmp_next ]
+  %hcdone = icmp sge i64 %hci, %nhdr
+  br i1 %hcdone, label %row_advance, label %hdr_cmp_step
+
+hdr_cmp_step:
+  %hc_ent = getelementptr inbounds %KVEntry, ptr %kvs, i64 %hci
+  %hc_kp = getelementptr inbounds %KVEntry, ptr %hc_ent, i32 0, i32 0
+  %hc_k = load ptr, ptr %hc_kp, align 8
+  %hc_vp = getelementptr inbounds %KVEntry, ptr %hc_ent, i32 0, i32 1
+  %hc_v = load ptr, ptr %hc_vp, align 8
+  %hc_eq = call i32 @val_eq(ptr %hc_k, ptr %hc_v)
+  %hc_match = icmp ne i32 %hc_eq, 0
+  br i1 %hc_match, label %hdr_cmp_next, label %row_push
+
+hdr_cmp_next:
+  %hcni = add i64 %hci, 1
+  br label %hdr_cmp_loop
+
+row_push:
+  %rec = call ptr @val_make_record(ptr %arena, ptr %kvs, i64 %nhdr)
+  call void @ptrvec_push(ptr %arena, ptr %pvec, ptr %rec)
+  br label %row_advance
+
+row_advance:
+  %next_row_pos = add i64 %ep, 1
+  %next_row_idx = add i64 %row_idx, 1
+  br label %row_loop
+
+finish:
+  %items = load ptr, ptr %pvec, align 8
+  %len = load i64, ptr %pv_l, align 8
+  %rv = call ptr @val_make_seq(ptr %arena, ptr %items, i64 %len)
+  ret ptr %rv
+}
+
 define internal ptr @eval_builtin_call(ptr %arena, ptr %env, i32 %sym_id, ptr %args, i64 %argc, i32 %line, ptr %out_handled, i32 %hint_id) {
 entry:
   store i32 0, ptr %out_handled, align 4
@@ -3170,6 +4437,21 @@ fast_sw:
     i32 46, label %bi_is_refl
     i32 47, label %bi_is_sym
     i32 48, label %bi_is_trans
+    i32 49, label %bi_band
+    i32 50, label %bi_band
+    i32 51, label %bi_bor
+    i32 52, label %bi_bor
+    i32 53, label %bi_bxor
+    i32 54, label %bi_bxor
+    i32 55, label %bi_shl
+    i32 56, label %bi_shr
+    i32 57, label %bi_jser
+    i32 58, label %bi_jdeser
+    i32 59, label %bi_ndjdeser
+    i32 60, label %bi_csvread
+    i32 61, label %bi_tlcdefer
+    i32 62, label %bi_asserterr
+    i32 63, label %bi_picksucc
   ]
 
   ; --- Sequences: Len(s) ---
@@ -5175,6 +6457,218 @@ bi_tr_inext:
   %trni = add i64 %tri, 1
   br label %bi_tr_i
 
+  ; --- Bitwise: BitwiseAnd(a, b) / a & b ---
+bi_band:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bwa = load ptr, ptr %args, align 8
+  %v0_bwa = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bwa)
+  %e0_bwa = icmp eq ptr %v0_bwa, null
+  br i1 %e0_bwa, label %ret_null, label %bi_bwa_1
+bi_bwa_1:
+  %ap1_bwa = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bwa = load ptr, ptr %ap1_bwa, align 8
+  %v1_bwa = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bwa)
+  %e1_bwa = icmp eq ptr %v1_bwa, null
+  br i1 %e1_bwa, label %ret_null, label %bi_bwa_do
+bi_bwa_do:
+  %p0_bwa = getelementptr inbounds %Val, ptr %v0_bwa, i32 0, i32 3
+  %i0_bwa = load i64, ptr %p0_bwa, align 8
+  %p1_bwa = getelementptr inbounds %Val, ptr %v1_bwa, i32 0, i32 3
+  %i1_bwa = load i64, ptr %p1_bwa, align 8
+  %res_bwa = and i64 %i0_bwa, %i1_bwa
+  %rv_bwa = call ptr @val_make_int(ptr %arena, i64 %res_bwa)
+  ret ptr %rv_bwa
+
+  ; --- Bitwise: BitwiseOr(a, b) / a | b ---
+bi_bor:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bo = load ptr, ptr %args, align 8
+  %v0_bo = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bo)
+  %e0_bo = icmp eq ptr %v0_bo, null
+  br i1 %e0_bo, label %ret_null, label %bi_bo_1
+bi_bo_1:
+  %ap1_bo = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bo = load ptr, ptr %ap1_bo, align 8
+  %v1_bo = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bo)
+  %e1_bo = icmp eq ptr %v1_bo, null
+  br i1 %e1_bo, label %ret_null, label %bi_bo_do
+bi_bo_do:
+  %p0_bo = getelementptr inbounds %Val, ptr %v0_bo, i32 0, i32 3
+  %i0_bo = load i64, ptr %p0_bo, align 8
+  %p1_bo = getelementptr inbounds %Val, ptr %v1_bo, i32 0, i32 3
+  %i1_bo = load i64, ptr %p1_bo, align 8
+  %res_bo = or i64 %i0_bo, %i1_bo
+  %rv_bo = call ptr @val_make_int(ptr %arena, i64 %res_bo)
+  ret ptr %rv_bo
+
+  ; --- Bitwise: BitwiseXor(a, b) / a ^^ b ---
+bi_bxor:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bx = load ptr, ptr %args, align 8
+  %v0_bx = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bx)
+  %e0_bx = icmp eq ptr %v0_bx, null
+  br i1 %e0_bx, label %ret_null, label %bi_bx_1
+bi_bx_1:
+  %ap1_bx = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bx = load ptr, ptr %ap1_bx, align 8
+  %v1_bx = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bx)
+  %e1_bx = icmp eq ptr %v1_bx, null
+  br i1 %e1_bx, label %ret_null, label %bi_bx_do
+bi_bx_do:
+  %p0_bx = getelementptr inbounds %Val, ptr %v0_bx, i32 0, i32 3
+  %i0_bx = load i64, ptr %p0_bx, align 8
+  %p1_bx = getelementptr inbounds %Val, ptr %v1_bx, i32 0, i32 3
+  %i1_bx = load i64, ptr %p1_bx, align 8
+  %res_bx = xor i64 %i0_bx, %i1_bx
+  %rv_bx = call ptr @val_make_int(ptr %arena, i64 %res_bx)
+  ret ptr %rv_bx
+
+  ; --- Bitwise: ShiftLeft(a, b) ---
+bi_shl:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bshl = load ptr, ptr %args, align 8
+  %v0_bshl = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bshl)
+  %e0_bshl = icmp eq ptr %v0_bshl, null
+  br i1 %e0_bshl, label %ret_null, label %bi_bshl_1
+bi_bshl_1:
+  %ap1_bshl = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bshl = load ptr, ptr %ap1_bshl, align 8
+  %v1_bshl = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bshl)
+  %e1_bshl = icmp eq ptr %v1_bshl, null
+  br i1 %e1_bshl, label %ret_null, label %bi_bshl_do
+bi_bshl_do:
+  %p0_bshl = getelementptr inbounds %Val, ptr %v0_bshl, i32 0, i32 3
+  %i0_bshl = load i64, ptr %p0_bshl, align 8
+  %p1_bshl = getelementptr inbounds %Val, ptr %v1_bshl, i32 0, i32 3
+  %i1_bshl = load i64, ptr %p1_bshl, align 8
+  %bshl_ok1 = icmp sge i64 %i1_bshl, 0
+  %bshl_ok2 = icmp slt i64 %i1_bshl, 64
+  %bshl_ok  = and i1 %bshl_ok1, %bshl_ok2
+  %bshl_amt = select i1 %bshl_ok, i64 %i1_bshl, i64 0
+  %bshl_raw = shl i64 %i0_bshl, %bshl_amt
+  %res_bshl = select i1 %bshl_ok, i64 %bshl_raw, i64 0
+  %rv_bshl = call ptr @val_make_int(ptr %arena, i64 %res_bshl)
+  ret ptr %rv_bshl
+
+  ; --- Bitwise: ShiftRight(a, b) ---
+bi_shr:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bshr = load ptr, ptr %args, align 8
+  %v0_bshr = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bshr)
+  %e0_bshr = icmp eq ptr %v0_bshr, null
+  br i1 %e0_bshr, label %ret_null, label %bi_bshr_1
+bi_bshr_1:
+  %ap1_bshr = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bshr = load ptr, ptr %ap1_bshr, align 8
+  %v1_bshr = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bshr)
+  %e1_bshr = icmp eq ptr %v1_bshr, null
+  br i1 %e1_bshr, label %ret_null, label %bi_bshr_do
+bi_bshr_do:
+  %p0_bshr = getelementptr inbounds %Val, ptr %v0_bshr, i32 0, i32 3
+  %i0_bshr = load i64, ptr %p0_bshr, align 8
+  %p1_bshr = getelementptr inbounds %Val, ptr %v1_bshr, i32 0, i32 3
+  %i1_bshr = load i64, ptr %p1_bshr, align 8
+  %bshr_ok1 = icmp sge i64 %i1_bshr, 0
+  %bshr_ok2 = icmp slt i64 %i1_bshr, 64
+  %bshr_ok  = and i1 %bshr_ok1, %bshr_ok2
+  %bshr_amt = select i1 %bshr_ok, i64 %i1_bshr, i64 0
+  %bshr_raw = ashr i64 %i0_bshr, %bshr_amt
+  %bshr_hi  = ashr i64 %i0_bshr, 63
+  %bshr_oob = select i1 %bshr_ok1, i64 %bshr_hi, i64 0
+  %res_bshr = select i1 %bshr_ok, i64 %bshr_raw, i64 %bshr_oob
+  %rv_bshr = call ptr @val_make_int(ptr %arena, i64 %res_bshr)
+  ret ptr %rv_bshr
+
+  ; --- Json: JsonSerialize(v) ---
+bi_jser:
+  store i32 1, ptr %out_handled, align 4
+  %a0_js = load ptr, ptr %args, align 8
+  %v0_js = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_js)
+  %e0_js = icmp eq ptr %v0_js, null
+  br i1 %e0_js, label %ret_null, label %bi_js_do
+bi_js_do:
+  %rv_js = call ptr @eval_json_serialize(ptr %arena, ptr %v0_js)
+  ret ptr %rv_js
+
+  ; --- Json: JsonDeserialize(s_or_path) ---
+bi_jdeser:
+  store i32 1, ptr %out_handled, align 4
+  %a0_jd = load ptr, ptr %args, align 8
+  %v0_jd = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_jd)
+  %e0_jd = icmp eq ptr %v0_jd, null
+  br i1 %e0_jd, label %ret_null, label %bi_jd_do
+bi_jd_do:
+  %rv_jd = call ptr @eval_json_deserialize(ptr %arena, ptr %v0_jd)
+  ret ptr %rv_jd
+
+  ; --- Json: ndJsonDeserialize(path) ---
+bi_ndjdeser:
+  store i32 1, ptr %out_handled, align 4
+  %a0_nd = load ptr, ptr %args, align 8
+  %v0_nd = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_nd)
+  %e0_nd = icmp eq ptr %v0_nd, null
+  br i1 %e0_nd, label %ret_null, label %bi_nd_do
+bi_nd_do:
+  %rv_nd = call ptr @eval_ndjson_deserialize(ptr %arena, ptr %v0_nd)
+  ret ptr %rv_nd
+
+  ; --- CSV: CSVRead(headers, delim, path) ---
+bi_csvread:
+  store i32 1, ptr %out_handled, align 4
+  %a0_cr = load ptr, ptr %args, align 8
+  %v0_cr = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_cr)
+  %e0_cr = icmp eq ptr %v0_cr, null
+  br i1 %e0_cr, label %ret_null, label %bi_cr_1
+bi_cr_1:
+  %ap1_cr = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_cr = load ptr, ptr %ap1_cr, align 8
+  %v1_cr = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_cr)
+  %e1_cr = icmp eq ptr %v1_cr, null
+  br i1 %e1_cr, label %ret_null, label %bi_cr_2
+bi_cr_2:
+  %ap2_cr = getelementptr inbounds ptr, ptr %args, i64 2
+  %a2_cr = load ptr, ptr %ap2_cr, align 8
+  %v2_cr = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a2_cr)
+  %e2_cr = icmp eq ptr %v2_cr, null
+  br i1 %e2_cr, label %ret_null, label %bi_cr_do
+bi_cr_do:
+  %rv_cr = call ptr @eval_csv_read(ptr %arena, ptr %v0_cr, ptr %v1_cr, ptr %v2_cr)
+  ret ptr %rv_cr
+
+  ; --- TLCExt: TLCDefer(x) ---
+bi_tlcdefer:
+  store i32 1, ptr %out_handled, align 4
+  %a0_td = load ptr, ptr %args, align 8
+  %v0_td = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_td)
+  ret ptr %v0_td
+
+  ; --- TLCExt: AssertError(msg, expr) ---
+bi_asserterr:
+  store i32 1, ptr %out_handled, align 4
+  %a0_ae = load ptr, ptr %args, align 8
+  %v0_ae = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_ae)
+  %e0_ae = icmp eq ptr %v0_ae, null
+  br i1 %e0_ae, label %ret_null, label %bi_ae_run
+bi_ae_run:
+  %ap1_ae = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_ae = load ptr, ptr %ap1_ae, align 8
+  %old_sup = load i32, ptr @g_suppress_err, align 4
+  %new_sup = add i32 %old_sup, 1
+  store i32 %new_sup, ptr @g_suppress_err, align 4
+  %v1_ae = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_ae)
+  store i32 %old_sup, ptr @g_suppress_err, align 4
+  %did_err = icmp eq ptr %v1_ae, null
+  %ae_b = zext i1 %did_err to i64
+  %rv_ae = call ptr @val_make_bool(ptr %arena, i64 %ae_b)
+  ret ptr %rv_ae
+
+  ; --- TLCExt: PickSuccessor(expr) ---
+bi_picksucc:
+  store i32 1, ptr %out_handled, align 4
+  %a0_ps = load ptr, ptr %args, align 8
+  %v0_ps = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_ps)
+  ret ptr %v0_ps
+
 not_builtin:
   ret ptr null
 
@@ -5223,7 +6717,10 @@ chk_id_jt:
   %jts = load i32, ptr %p_jts, align 4
   %s_jt = load i32, ptr @g_sym_JavaTime, align 4
   %is_jt = icmp eq i32 %jts, %s_jt
-  br i1 %is_jt, label %ret_1, label %ret_0
+  %s_tr = load i32, ptr @g_sym_Trace, align 4
+  %is_tr = icmp eq i32 %jts, %s_tr
+  %is_jtr = or i1 %is_jt, %is_tr
+  br i1 %is_jtr, label %ret_1, label %ret_0
 
 chk_call_se:
   %p_cs = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
@@ -5681,7 +7178,7 @@ push_one:
   ret ptr %r
 }
 
-; Check if sym is one of the 6 standard modules
+; Check if sym is one of the standard/community modules
 define internal i32 @is_std_module(i32 %sym) {
 entry:
   %s1 = load i32, ptr @g_sym_Naturals, align 4
@@ -5696,12 +7193,30 @@ entry:
   %c5 = icmp eq i32 %sym, %s5
   %s6 = load i32, ptr @g_sym_Bags, align 4
   %c6 = icmp eq i32 %sym, %s6
+  %s7 = load i32, ptr @g_sym_Bitwise, align 4
+  %c7 = icmp eq i32 %sym, %s7
+  %s8 = load i32, ptr @g_sym_Json, align 4
+  %c8 = icmp eq i32 %sym, %s8
+  %s9 = load i32, ptr @g_sym_CSV, align 4
+  %c9 = icmp eq i32 %sym, %s9
+  %s10 = load i32, ptr @g_sym_TLCExt, align 4
+  %c10 = icmp eq i32 %sym, %s10
+  %s11 = load i32, ptr @g_sym_IOUtils, align 4
+  %c11 = icmp eq i32 %sym, %s11
+  %s12 = load i32, ptr @g_sym_Reals, align 4
+  %c12 = icmp eq i32 %sym, %s12
   %a1 = or i1 %c1, %c2
   %a2 = or i1 %c3, %c4
   %a3 = or i1 %c5, %c6
+  %a4 = or i1 %c7, %c8
+  %a5 = or i1 %c9, %c10
+  %a6 = or i1 %c11, %c12
   %b1 = or i1 %a1, %a2
-  %b2 = or i1 %b1, %a3
-  %res = zext i1 %b2 to i32
+  %b2 = or i1 %a3, %a4
+  %b3 = or i1 %a5, %a6
+  %b12 = or i1 %b1, %b2
+  %b123 = or i1 %b12, %b3
+  %res = zext i1 %b123 to i32
   ret i32 %res
 }
 
@@ -6268,7 +7783,79 @@ id_ret_ebag:
 id_chk_jt:
   %s_jt = load i32, ptr @g_sym_JavaTime, align 4
   %is_jt = icmp eq i32 %isym, %s_jt
-  br i1 %is_jt, label %id_ret_jt, label %id_chk_var
+  br i1 %is_jt, label %id_ret_jt, label %id_chk_ioenv
+
+id_chk_ioenv:
+  %s_ioenv = load i32, ptr @g_sym_IOEnv, align 4
+  %is_ioenv = icmp eq i32 %isym, %s_ioenv
+  br i1 %is_ioenv, label %id_ret_ioenv, label %id_chk_trace
+
+id_ret_ioenv:
+  %rv_ioenv = call ptr @val_make_record(ptr %arena, ptr null, i64 0)
+  ret ptr %rv_ioenv
+
+id_chk_trace:
+  %s_trace = load i32, ptr @g_sym_Trace, align 4
+  %is_trace = icmp eq i32 %isym, %s_trace
+  br i1 %is_trace, label %id_ret_trace, label %id_chk_var
+
+id_ret_trace:
+  %p_tr_st = getelementptr inbounds %Env, ptr %env, i32 0, i32 1
+  %tr_st = load ptr, ptr %p_tr_st, align 8
+  %tr_st_null = icmp eq ptr %tr_st, null
+  br i1 %tr_st_null, label %id_trace_empty, label %id_trace_build
+
+id_trace_empty:
+  %rv_tr_emp = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  ret ptr %rv_tr_emp
+
+id_trace_build:
+  %tr_rmod = call ptr @env_root_module(ptr %env)
+  %p_tr_nv = getelementptr inbounds %Module, ptr %tr_rmod, i32 0, i32 1
+  %tr_nv32 = load i32, ptr %p_tr_nv, align 4
+  %tr_nv = sext i32 %tr_nv32 to i64
+  %p_tr_vsyms = getelementptr inbounds %Module, ptr %tr_rmod, i32 0, i32 2
+  %tr_vsyms = load ptr, ptr %p_tr_vsyms, align 8
+  %p_tr_vals = getelementptr inbounds %State, ptr %tr_st, i32 0, i32 0
+  %tr_vals = load ptr, ptr %p_tr_vals, align 8
+  %tr_kv = alloca %KVVec, align 8
+  store ptr null, ptr %tr_kv, align 8
+  %tr_kvl = getelementptr inbounds %KVVec, ptr %tr_kv, i32 0, i32 1
+  store i64 0, ptr %tr_kvl, align 8
+  %tr_kvc = getelementptr inbounds %KVVec, ptr %tr_kv, i32 0, i32 2
+  store i64 0, ptr %tr_kvc, align 8
+  br label %id_trace_loop
+
+id_trace_loop:
+  %tr_i = phi i64 [ 0, %id_trace_build ], [ %tr_ni, %id_trace_next ]
+  %tr_done = icmp sge i64 %tr_i, %tr_nv
+  br i1 %tr_done, label %id_trace_done, label %id_trace_step
+
+id_trace_step:
+  %tr_vp = getelementptr inbounds ptr, ptr %tr_vals, i64 %tr_i
+  %tr_val = load ptr, ptr %tr_vp, align 8
+  %tr_vn = icmp eq ptr %tr_val, null
+  br i1 %tr_vn, label %id_trace_next, label %id_trace_push
+
+id_trace_push:
+  %tr_sp = getelementptr inbounds i32, ptr %tr_vsyms, i64 %tr_i
+  %tr_vsym = load i32, ptr %tr_sp, align 4
+  %tr_kval = call ptr @val_make_str(ptr %arena, i32 %tr_vsym)
+  call void @kvvec_push(ptr %arena, ptr %tr_kv, ptr %tr_kval, ptr %tr_val)
+  br label %id_trace_next
+
+id_trace_next:
+  %tr_ni = add i64 %tr_i, 1
+  br label %id_trace_loop
+
+id_trace_done:
+  %tr_items = load ptr, ptr %tr_kv, align 8
+  %tr_len = load i64, ptr %tr_kvl, align 8
+  %tr_rec = call ptr @val_make_record(ptr %arena, ptr %tr_items, i64 %tr_len)
+  %tr_arr = alloca ptr, align 8
+  store ptr %tr_rec, ptr %tr_arr, align 8
+  %rv_trace = call ptr @val_make_seq(ptr %arena, ptr %tr_arr, i64 1)
+  ret ptr %rv_trace
 
 id_ret_jt:
   %rv_jt = call ptr @val_make_int(ptr %arena, i64 0)

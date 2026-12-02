@@ -124,7 +124,7 @@ verify-ir:
 
 check-nostd: $(TARGET_BIN)
 	@if [ "$(TARGET)" = "x86_64-windows" ]; then \
-	  BAD=$$($(NM_CMD) $(TARGET_BIN) | awk '{print $$NF}' | grep -Ev '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA)$$' || true); \
+	  BAD=$$($(NM_CMD) $(TARGET_BIN) | awk '{print $$NF}' | grep -Ev '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent)$$' || true); \
 	  if [ -n "$$BAD" ]; then \
 	    echo "Disallowed CRT/libc symbols in $(TARGET_BIN):"; \
 	    echo "$$BAD"; \

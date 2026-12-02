@@ -24,11 +24,20 @@ declare void @ExitProcess(i32) noreturn
 declare void @GetSystemInfo(ptr)
 declare i32  @SwitchToThread()
 declare ptr  @GetCommandLineA()
+declare ptr  @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
+declare i32  @WaitForSingleObject(ptr, i32)
+declare ptr  @CreateEventA(ptr, i32, i32, ptr)
+declare i32  @SetEvent(ptr)
+declare i32  @ResetEvent(ptr)
 
 ; File descriptor table mapping POSIX-style fd (3..63) -> Win32 HANDLE
 @g_win_fds = internal global [64 x ptr] zeroinitializer, align 8
 @g_win_argv = internal global [64 x ptr] zeroinitializer, align 8
 @g_win_cmdbuf = internal global [4096 x i8] zeroinitializer, align 8
+; Hash-indexed Win32 manual-reset Event handles backing @sys_ulock_wait/@sys_ulock_wake_all
+@g_win_events = internal global [64 x ptr] zeroinitializer, align 8
+
+@llvm.used = appending global [4 x ptr] [ptr @sys_thread_spawn, ptr @sys_thread_join, ptr @sys_ulock_wait, ptr @sys_ulock_wake_all], section "llvm.metadata"
 
 define internal ptr @win_fd_to_handle(i32 %fd) {
 entry:
@@ -299,13 +308,90 @@ entry:
   ret void
 }
 
+; Native Win32 multi-core thread spawn & join via kernel32.dll (zero CRT)
+define ptr @sys_thread_spawn(ptr %fn, ptr %arg) {
+entry:
+  %h = call ptr @CreateThread(ptr null, i64 0, ptr %fn, ptr %arg, i32 0, ptr null)
+  ret ptr %h
+}
+
+define i32 @sys_thread_join(ptr %handle) {
+entry:
+  %is_null = icmp eq ptr %handle, null
+  br i1 %is_null, label %fail, label %do_wait
+do_wait:
+  ; INFINITE = 0xFFFFFFFF (-1)
+  %w = call i32 @WaitForSingleObject(ptr %handle, i32 -1)
+  %c = call i32 @CloseHandle(ptr %handle)
+  %ok = icmp eq i32 %w, 0
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
+fail:
+  ret i32 -1
+}
+
+; Lazily allocate a Win32 manual-reset Event for wait-address %addr
+define internal ptr @win_get_event(ptr %addr) {
+entry:
+  %pi = ptrtoint ptr %addr to i64
+  %sh = lshr i64 %pi, 3
+  %idx = and i64 %sh, 63
+  %slot = getelementptr inbounds [64 x ptr], ptr @g_win_events, i64 0, i64 %idx
+  %cur = load atomic ptr, ptr %slot acquire, align 8
+  %has = icmp ne ptr %cur, null
+  br i1 %has, label %ret_cur, label %mk_ev
+ret_cur:
+  ret ptr %cur
+mk_ev:
+  ; bManualReset = 1, bInitialState = 0
+  %ev = call ptr @CreateEventA(ptr null, i32 1, i32 0, ptr null)
+  %ev_null = icmp eq ptr %ev, null
+  br i1 %ev_null, label %ret_null, label %install
+install:
+  %cx = cmpxchg ptr %slot, ptr null, ptr %ev acq_rel acquire
+  %won = extractvalue { ptr, i1 } %cx, 1
+  br i1 %won, label %ret_ev, label %lost
+ret_ev:
+  ret ptr %ev
+lost:
+  %existing = extractvalue { ptr, i1 } %cx, 0
+  %cc = call i32 @CloseHandle(ptr %ev)
+  ret ptr %existing
+ret_null:
+  ret ptr null
+}
+
+; Win32 futex-equivalent wait/wake_all backed by manual-reset Events (zero CRT)
 define i32 @sys_ulock_wait(ptr %addr, i32 %val) {
 entry:
+  %ev = call ptr @win_get_event(ptr %addr)
+  %ev_null = icmp eq ptr %ev, null
+  br i1 %ev_null, label %fallback, label %check_val
+check_val:
+  %r = call i32 @ResetEvent(ptr %ev)
+  %cur = load atomic i32, ptr %addr seq_cst, align 4
+  %still_eq = icmp eq i32 %cur, %val
+  br i1 %still_eq, label %do_wait, label %done
+do_wait:
+  ; Bounded 10ms wait prevents any ResetEvent/SetEvent lost-wakeup race
+  %w = call i32 @WaitForSingleObject(ptr %ev, i32 10)
+  br label %done
+fallback:
+  call void @sys_sched_yield()
+  br label %done
+done:
   ret i32 0
 }
 
 define i32 @sys_ulock_wake_all(ptr %addr) {
 entry:
+  %ev = call ptr @win_get_event(ptr %addr)
+  %ev_null = icmp eq ptr %ev, null
+  br i1 %ev_null, label %done, label %do_wake
+do_wake:
+  %s = call i32 @SetEvent(ptr %ev)
+  br label %done
+done:
   ret i32 0
 }
 

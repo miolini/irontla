@@ -44,8 +44,14 @@
 ; 12: procs ([16 x %PcalProc])
 ; 13: num_macros (i32)
 ; 14: macros ([16 x %PcalMacro])
+; Procedure entry mapping: { proc_name_ptr, proc_name_len, entry_lbl_ptr, entry_lbl_len }
+%PcalPrd   = type { ptr, i64, ptr, i64 }
+
 ; 15: cur_proc (i32)  ; -1 for single-process, >=0 for multi-process
-%PcalState = type { ptr, i64, i64, i32, i32, [32 x %PcalVar], ptr, i64, i32, [64 x %PcalBlock], ptr, i32, [16 x %PcalProc], i32, [16 x %PcalMacro], i32 }
+; 16: main_first_blk (i32)
+; 17: num_prds (i32)
+; 18: prds ([8 x %PcalPrd])
+%PcalState = type { ptr, i64, i64, i32, i32, [32 x %PcalVar], ptr, i64, i32, [64 x %PcalBlock], ptr, i32, [16 x %PcalProc], i32, [16 x %PcalMacro], i32, i32, i32, [8 x %PcalPrd] }
 
 declare ptr  @arena_alloc(ptr, i64)
 declare i32  @buf_init(ptr, i64)
@@ -68,6 +74,15 @@ declare void @io_write_cstr(i32, ptr)
 @.k_define    = private unnamed_addr constant [6 x i8]  c"define"
 @.k_macro     = private unnamed_addr constant [5 x i8]  c"macro"
 @.k_process   = private unnamed_addr constant [7 x i8]  c"process"
+@.k_procedure = private unnamed_addr constant [9 x i8]  c"procedure"
+@.k_call      = private unnamed_addr constant [4 x i8]  c"call"
+@.k_return    = private unnamed_addr constant [6 x i8]  c"return"
+@.s_stack     = private unnamed_addr constant [5 x i8]  c"stack"
+@.s_empty_seq = private unnamed_addr constant [5 x i8]  c"<< >>"
+@.t_call1     = private unnamed_addr constant [29 x i8] c"stack' = << [procedure |-> \22\00"
+@.t_call2     = private unnamed_addr constant [12 x i8] c"\22, pc |-> \22\00"
+@.t_call3     = private unnamed_addr constant [26 x i8] c"\22] >> \5Co stack /\5C pc' = \22\00"
+@.t_ret_s     = private unnamed_addr constant [45 x i8] c"pc' = Head(stack).pc /\5C stack' = Tail(stack)\00"
 @.k_begin     = private unnamed_addr constant [5 x i8]  c"begin"
 @.k_end       = private unnamed_addr constant [3 x i8]  c"end"
 @.k_if        = private unnamed_addr constant [2 x i8]  c"if"
@@ -487,7 +502,11 @@ sm_switch:
 sm_semi:
   %is_sc = icmp eq i8 %c0, 59 ; ';'
   %is_rb = icmp eq i8 %c0, 125 ; '}'
-  %sc_rb = or i1 %is_sc, %is_rb
+  %p1_bar = icmp eq i8 %c0, 124 ; '|'
+  %p2_bar = icmp eq i8 %c1, 124 ; '|'
+  %is_par = and i1 %p1_bar, %p2_bar
+  %sc_rb0 = or i1 %is_sc, %is_rb
+  %sc_rb = or i1 %sc_rb0, %is_par
   br i1 %sc_rb, label %finish, label %chk_kw_end
 chk_kw_end:
   %kw_e = call i1 @pc_match_kw_noskip(ptr %st, ptr @.k_end, i64 3)
@@ -832,10 +851,19 @@ chk_stop:
 
 chk_semi:
   %is_sc = icmp eq i8 %c0, 59 ; ';'
-  br i1 %is_sc, label %eat_sc, label %chk_kws
+  br i1 %is_sc, label %eat_sc, label %chk_par_bar
 eat_sc:
   %ps1 = add i64 %pos, 1
   store i64 %ps1, ptr %p_pos, align 8
+  br label %loop
+chk_par_bar:
+  %pb1 = icmp eq i8 %c0, 124
+  %pb2 = icmp eq i8 %c1, 124
+  %is_pb = and i1 %pb1, %pb2
+  br i1 %is_pb, label %eat_pb, label %chk_kws
+eat_pb:
+  %ps2 = add i64 %pos, 2
+  store i64 %ps2, ptr %p_pos, align 8
   br label %loop
 
 chk_kws:
@@ -920,7 +948,101 @@ s_print:
 
 chk_goto:
   %e_gt = call i1 @pc_eat_kw(ptr %st, ptr @.k_goto, i64 4)
-  br i1 %e_gt, label %s_goto, label %chk_if
+  br i1 %e_gt, label %s_goto, label %chk_call
+
+chk_call:
+  %e_cl = call i1 @pc_eat_kw(ptr %st, ptr @.k_call, i64 4)
+  br i1 %e_cl, label %s_call, label %chk_ret
+
+s_call:
+  %clp = alloca ptr, align 8
+  %cll = alloca i64, align 8
+  call i1 @pc_read_ident(ptr %st, ptr %clp, ptr %cll)
+  ; Skip optional `(args...)`
+  %cl_lp = call i1 @pc_eat_ch(ptr %st, i8 40)
+  br i1 %cl_lp, label %cl_skip_args, label %cl_emit
+cl_skip_args:
+  %cla_p = alloca ptr, align 8
+  %cla_l = alloca i64, align 8
+  call void @pc_read_expr(ptr %st, i32 4, ptr %cla_p, ptr %cla_l)
+  %cl_more = call i1 @pc_eat_ch(ptr %st, i8 44)
+  br i1 %cl_more, label %cl_skip_args, label %cl_eat_rp
+cl_eat_rp:
+  call i1 @pc_eat_ch(ptr %st, i8 41)
+  br label %cl_emit
+cl_emit:
+  %cl_ptr = load ptr, ptr %clp, align 8
+  %cl_len = load i64, ptr %cll, align 8
+  ; Look up procedure's actual first label (e.g. Swap -> S1)
+  %p_nprd = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 17
+  %nprd = load i32, ptr %p_nprd, align 4
+  br label %cl_find
+cl_find:
+  %cfi = phi i32 [ 0, %cl_emit ], [ %cfin, %cl_fnext ]
+  %cfd = icmp sge i32 %cfi, %nprd
+  br i1 %cfd, label %cl_use_name, label %cl_fchk
+cl_fchk:
+  %cfi64 = sext i32 %cfi to i64
+  %cfp = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %cfi64, i32 0
+  %cfl = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %cfi64, i32 1
+  %cpv = load ptr, ptr %cfp, align 8
+  %clv = load i64, ptr %cfl, align 8
+  %cfeq = call i1 @rt_streq(ptr %cpv, i64 %clv, ptr %cl_ptr, i64 %cl_len)
+  br i1 %cfeq, label %cl_found, label %cl_fnext
+cl_fnext:
+  %cfin = add i32 %cfi, 1
+  br label %cl_find
+cl_found:
+  %cep = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %cfi64, i32 2
+  %cel = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %cfi64, i32 3
+  %tgt_p1 = load ptr, ptr %cep, align 8
+  %tgt_l1 = load i64, ptr %cel, align 8
+  br label %cl_do_emit
+cl_use_name:
+  br label %cl_do_emit
+cl_do_emit:
+  %tgt_p = phi ptr [ %tgt_p1, %cl_found ], [ %cl_ptr, %cl_use_name ]
+  %tgt_l = phi i64 [ %tgt_l1, %cl_found ], [ %cl_len, %cl_use_name ]
+  call void @pc_cstr(ptr %buf, ptr @.t_call1)
+  call void @pc_puts(ptr %buf, ptr %cl_ptr, i64 %cl_len)
+  call void @pc_cstr(ptr %buf, ptr @.t_call2)
+  call void @pc_puts(ptr %buf, ptr %next_lbl_p, i64 %next_lbl_l)
+  call void @pc_cstr(ptr %buf, ptr @.t_call3)
+  call void @pc_puts(ptr %buf, ptr %tgt_p, i64 %tgt_l)
+  call void @pc_cstr(ptr %buf, ptr @.t_q)
+  %st_idx = call i32 @pc_find_var(ptr %st, ptr @.s_stack, i64 5)
+  %has_stv = icmp sge i32 %st_idx, 0
+  br i1 %has_stv, label %cl_mark_st, label %cl_done
+cl_mark_st:
+  %sti64 = zext i32 %st_idx to i64
+  %stbit = shl i64 1, %sti64
+  %cl_om = load i64, ptr %io_mask, align 8
+  %cl_nm = or i64 %cl_om, %stbit
+  store i64 %cl_nm, ptr %io_mask, align 8
+  br label %cl_done
+cl_done:
+  store i32 1, ptr %io_sets_pc, align 4
+  br label %loop
+
+chk_ret:
+  %e_rt = call i1 @pc_eat_kw(ptr %st, ptr @.k_return, i64 6)
+  br i1 %e_rt, label %s_ret, label %chk_if
+
+s_ret:
+  call void @pc_cstr(ptr %buf, ptr @.t_ret_s)
+  %rt_idx = call i32 @pc_find_var(ptr %st, ptr @.s_stack, i64 5)
+  %has_rtv = icmp sge i32 %rt_idx, 0
+  br i1 %has_rtv, label %rt_mark_st, label %rt_done
+rt_mark_st:
+  %rti64 = zext i32 %rt_idx to i64
+  %rtbit = shl i64 1, %rti64
+  %rt_om = load i64, ptr %io_mask, align 8
+  %rt_nm = or i64 %rt_om, %rtbit
+  store i64 %rt_nm, ptr %io_mask, align 8
+  br label %rt_done
+rt_done:
+  store i32 1, ptr %io_sets_pc, align 4
+  br label %loop
 
 s_goto:
   %gp = alloca ptr, align 8
@@ -1439,6 +1561,10 @@ entry:
   store i32 0, ptr %p_np, align 4
   store i32 0, ptr %p_nm, align 4
   store i32 -1, ptr %p_cp, align 4
+  %p_mfb = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 16
+  %p_nprd0 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 17
+  store i32 0, ptr %p_mfb, align 4
+  store i32 0, ptr %p_nprd0, align 4
 
   ; 1. Locate `--fair algorithm` or `--algorithm`
   %fair_pos = call i64 @pc_find_substr(ptr %src, i64 %len, i64 0, ptr @.k_fair, i64 6)
@@ -1500,6 +1626,7 @@ var_loop:
   call void @pc_skip_ws(ptr %st)
   %v_def = call i1 @pc_match_kw(ptr %st, ptr @.k_define, i64 6)
   %v_mac = call i1 @pc_match_kw(ptr %st, ptr @.k_macro, i64 5)
+  %v_prd = call i1 @pc_match_kw(ptr %st, ptr @.k_procedure, i64 9)
   %v_prc = call i1 @pc_match_kw(ptr %st, ptr @.k_process, i64 7)
   %v_fr  = call i1 @pc_match_kw(ptr %st, ptr @.k_fair_kw, i64 4)
   %v_beg = call i1 @pc_match_kw(ptr %st, ptr @.k_begin, i64 5)
@@ -1508,7 +1635,8 @@ var_loop:
   %vs34 = or i1 %v_prc, %v_fr
   %vs56 = or i1 %v_beg, %v_lb
   %vs14 = or i1 %vs12, %vs34
-  %vstop = or i1 %vs14, %vs56
+  %vs15 = or i1 %vs14, %v_prd
+  %vstop = or i1 %vs15, %vs56
   br i1 %vstop, label %decl_loop, label %read_var
 read_var:
   %vn_p = alloca ptr, align 8
@@ -1701,6 +1829,113 @@ mac_eat_em:
   br label %decl_loop
 
 chk_proc_kw:
+  %hprd = call i1 @pc_eat_kw(ptr %st, ptr @.k_procedure, i64 9)
+  br i1 %hprd, label %read_procedure, label %chk_real_proc
+
+read_procedure:
+  ; Register `stack = << >>` variable if not already present
+  %has_stk = call i32 @pc_find_var(ptr %st, ptr @.s_stack, i64 5)
+  %need_stk = icmp slt i32 %has_stk, 0
+  br i1 %need_stk, label %add_stk, label %prd_name
+add_stk:
+  %snv = load i32, ptr %p_nv, align 4
+  %snv_ok = icmp slt i32 %snv, 32
+  br i1 %snv_ok, label %do_add_stk, label %prd_name
+do_add_stk:
+  %snv64 = sext i32 %snv to i64
+  %ss0 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 5, i64 %snv64, i32 0
+  %ss1 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 5, i64 %snv64, i32 1
+  %ss2 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 5, i64 %snv64, i32 2
+  %ss3 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 5, i64 %snv64, i32 3
+  %ss4 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 5, i64 %snv64, i32 4
+  store ptr @.s_stack,     ptr %ss0, align 8
+  store i64 5,             ptr %ss1, align 8
+  store ptr @.s_empty_seq, ptr %ss2, align 8
+  store i64 5,             ptr %ss3, align 8
+  store i32 0,             ptr %ss4, align 4
+  %snv1 = add i32 %snv, 1
+  store i32 %snv1, ptr %p_nv, align 4
+  br label %prd_name
+prd_name:
+  %prd_np = alloca ptr, align 8
+  %prd_nl = alloca i64, align 8
+  call i1 @pc_read_ident(ptr %st, ptr %prd_np, ptr %prd_nl)
+  ; Skip optional `(params...)`
+  %prd_lp = call i1 @pc_eat_ch(ptr %st, i8 40)
+  br i1 %prd_lp, label %prd_ploop, label %prd_open
+prd_ploop:
+  %prd_rp = call i1 @pc_eat_ch(ptr %st, i8 41)
+  br i1 %prd_rp, label %prd_open, label %prd_parg
+prd_parg:
+  %prd_pp = alloca ptr, align 8
+  %prd_pl = alloca i64, align 8
+  call i1 @pc_read_ident(ptr %st, ptr %prd_pp, ptr %prd_pl)
+  call i1 @pc_eat_ch(ptr %st, i8 44)
+  br label %prd_ploop
+prd_open:
+  %prd_cs = call i1 @pc_eat_ch(ptr %st, i8 123)
+  br i1 %prd_cs, label %prd_parse, label %prd_eat_beg
+prd_eat_beg:
+  call i1 @pc_eat_kw(ptr %st, ptr @.k_begin, i64 5)
+  br label %prd_parse
+prd_parse:
+  %prd_b0 = load i32, ptr %p_nb, align 4
+  call void @pc_parse_blocks(ptr %st, i32 -1)
+  ; Rename first block of procedure from Lbl_1 to procedure name if unlabeled
+  %prd_b1 = load i32, ptr %p_nb, align 4
+  %prd_has_b = icmp sgt i32 %prd_b1, %prd_b0
+  br i1 %prd_has_b, label %prd_chk_lbl, label %prd_close
+prd_chk_lbl:
+  %pb064 = sext i32 %prd_b0 to i64
+  %pb0p = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 %pb064, i32 0
+  %pb0l = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 %pb064, i32 1
+  %b0p = load ptr, ptr %pb0p, align 8
+  %b0l = load i64, ptr %pb0l, align 8
+  %is_auto = call i1 @rt_streq(ptr %b0p, i64 %b0l, ptr @.s_lbl1, i64 5)
+  br i1 %is_auto, label %prd_ren, label %prd_close_chk
+prd_ren:
+  %pnpv = load ptr, ptr %prd_np, align 8
+  %pnlv = load i64, ptr %prd_nl, align 8
+  store ptr %pnpv, ptr %pb0p, align 8
+  store i64 %pnlv, ptr %pb0l, align 8
+  br label %prd_reg_entry
+prd_close_chk:
+  br label %prd_reg_entry
+prd_reg_entry:
+  %e_p = load ptr, ptr %pb0p, align 8
+  %e_l = load i64, ptr %pb0l, align 8
+  %p_npr = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 17
+  %npr = load i32, ptr %p_npr, align 4
+  %npr_ok = icmp slt i32 %npr, 8
+  br i1 %npr_ok, label %prd_st_ref, label %prd_close
+prd_st_ref:
+  %npr64 = sext i32 %npr to i64
+  %pnpv2 = load ptr, ptr %prd_np, align 8
+  %pnlv2 = load i64, ptr %prd_nl, align 8
+  %r0 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %npr64, i32 0
+  %r1 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %npr64, i32 1
+  %r2 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %npr64, i32 2
+  %r3 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 18, i64 %npr64, i32 3
+  store ptr %pnpv2, ptr %r0, align 8
+  store i64 %pnlv2, ptr %r1, align 8
+  store ptr %e_p,   ptr %r2, align 8
+  store i64 %e_l,   ptr %r3, align 8
+  %npr1 = add i32 %npr, 1
+  store i32 %npr1, ptr %p_npr, align 4
+  br label %prd_close
+prd_close:
+  br i1 %prd_cs, label %prd_rb, label %prd_end
+prd_rb:
+  call i1 @pc_eat_ch(ptr %st, i8 125)
+  call i1 @pc_eat_ch(ptr %st, i8 59)
+  br label %decl_loop
+prd_end:
+  call i1 @pc_eat_kw(ptr %st, ptr @.k_end, i64 3)
+  call i1 @pc_eat_kw(ptr %st, ptr @.k_procedure, i64 9)
+  call i1 @pc_eat_ch(ptr %st, i8 59)
+  br label %decl_loop
+
+chk_real_proc:
   %p_is_fair = call i1 @pc_eat_kw(ptr %st, ptr @.k_fair_kw, i64 4)
   %hproc = call i1 @pc_eat_kw(ptr %st, ptr @.k_process, i64 7)
   br i1 %hproc, label %read_proc, label %chk_begin_kw
@@ -1782,6 +2017,8 @@ p_eat_ep:
 chk_begin_kw:
   %hbeg = call i1 @pc_eat_kw(ptr %st, ptr @.k_begin, i64 5)
   %hcs_b = call i1 @pc_eat_ch(ptr %st, i8 123)
+  %mfb_cur = load i32, ptr %p_nb, align 4
+  store i32 %mfb_cur, ptr %p_mfb, align 4
   call void @pc_parse_blocks(ptr %st, i32 -1)
   br label %emit_tla
 
@@ -1983,8 +2220,12 @@ in_pc_single:
   call void @pc_cstr(ptr %tla, ptr @.t_pc_eq_q)
   br i1 %has_blks, label %in_pc_first, label %in_pc_done
 in_pc_first:
-  %f0p_p = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 0, i32 0
-  %f0l_p = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 0, i32 1
+  %mfb_v = load i32, ptr %p_mfb, align 4
+  %mfb_ok = icmp slt i32 %mfb_v, %n_blks
+  %mfb_idx = select i1 %mfb_ok, i32 %mfb_v, i32 0
+  %mfb64 = sext i32 %mfb_idx to i64
+  %f0p_p = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 %mfb64, i32 0
+  %f0l_p = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 9, i64 %mfb64, i32 1
   %f0p = load ptr, ptr %f0p_p, align 8
   %f0l = load i64, ptr %f0l_p, align 8
   call void @pc_puts(ptr %tla, ptr %f0p, i64 %f0l)

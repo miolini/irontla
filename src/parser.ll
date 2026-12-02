@@ -82,6 +82,14 @@ declare ptr  @intern_get_str(i32, ptr)
 @.str_LAMBDA     = private unnamed_addr constant [6 x i8]  c"LAMBDA"
 @.str_PROOF      = private unnamed_addr constant [5 x i8]  c"PROOF"
 @.str_QED        = private unnamed_addr constant [3 x i8]  c"QED"
+@.str_OBVIOUS    = private unnamed_addr constant [7 x i8]  c"OBVIOUS"
+@.str_OMITTED    = private unnamed_addr constant [7 x i8]  c"OMITTED"
+@.str_BY         = private unnamed_addr constant [2 x i8]  c"BY"
+@.str_USE        = private unnamed_addr constant [3 x i8]  c"USE"
+@.str_HIDE       = private unnamed_addr constant [4 x i8]  c"HIDE"
+@.str_SUFFICES   = private unnamed_addr constant [8 x i8]  c"SUFFICES"
+@.str_PICK       = private unnamed_addr constant [4 x i8]  c"PICK"
+@.str_WITNESS    = private unnamed_addr constant [7 x i8]  c"WITNESS"
 
 @.cfg_SPEC       = private unnamed_addr constant [13 x i8] c"SPECIFICATION"
 @.cfg_INIT       = private unnamed_addr constant [4 x i8]  c"INIT"
@@ -1469,11 +1477,26 @@ loop:
 
 chk_post:
   switch i32 %k, label %done [
-    i32 70, label %do_dot    ; '.'
-    i32 62, label %do_app    ; '['
-    i32 73, label %do_prime  ; '''
-    i32 71, label %do_bang   ; '!'
+    i32 70,  label %do_dot    ; '.'
+    i32 62,  label %do_app    ; '['
+    i32 73,  label %do_prime  ; '''
+    i32 71,  label %do_bang   ; '!'
+    i32 121, label %do_postop ; '^+'
+    i32 122, label %do_postop ; '^*'
   ]
+
+do_postop:
+  %poline = call i32 @ps_line(ptr %ps, i64 0)
+  %posym  = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  %poargs = call ptr @arena_alloc(ptr %arena, i64 8)
+  store ptr %cur, ptr %poargs, align 8
+  %po_n = call ptr @ast_new(ptr %arena, i32 40, i32 %posym, i32 %poline) ; AST_CALL
+  %p_poit = getelementptr inbounds %AstNode, ptr %po_n, i32 0, i32 8
+  %p_pocn = getelementptr inbounds %AstNode, ptr %po_n, i32 0, i32 9
+  store ptr %poargs, ptr %p_poit, align 8
+  store i64 1, ptr %p_pocn, align 8
+  br label %cont
 
 do_dot:
   %dline = call i32 @ps_line(ptr %ps, i64 0)
@@ -1591,7 +1614,7 @@ mk_bang:
   br label %cont
 
 cont:
-  %next_node = phi ptr [ %dot_n, %mk_dot ], [ %app_n, %mk_app ], [ %pr_n, %do_prime ], [ %mr_n, %mk_bang ]
+  %next_node = phi ptr [ %dot_n, %mk_dot ], [ %app_n, %mk_app ], [ %pr_n, %do_prime ], [ %mr_n, %mk_bang ], [ %po_n, %do_postop ]
   br label %loop
 
 done:
@@ -2745,16 +2768,40 @@ parse_texpr:
   %tn = icmp eq ptr %texpr, null
   br i1 %tn, label %fail, label %chk_proof
 chk_proof:
-  ; If followed by PROOF, skip until QED
+  ; Handle TLAPS proof blocks: PROOF ... QED, OBVIOUS, OMITTED, BY ..., USE ..., HIDE ..., SUFFICES ..., PICK ..., WITNESS ...
+  %is_obv = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_OBVIOUS, i64 7)
+  %is_omt = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_OMITTED, i64 7)
+  %is_one = or i1 %is_obv, %is_omt
+  br i1 %is_one, label %eat_one_prf, label %chk_prf_blk
+eat_one_prf:
+  call void @ps_adv(ptr %ps)
+  br label %unit_loop
+chk_prf_blk:
   %is_prf = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_PROOF, i64 5)
-  br i1 %is_prf, label %skip_proof, label %unit_loop
+  %is_by  = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_BY, i64 2)
+  %is_use = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_USE, i64 3)
+  %is_hid = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_HIDE, i64 4)
+  %is_suf = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_SUFFICES, i64 8)
+  %is_pck = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_PICK, i64 4)
+  %is_wit = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_WITNESS, i64 7)
+  %p1 = or i1 %is_prf, %is_by
+  %p2 = or i1 %is_use, %is_hid
+  %p3 = or i1 %is_suf, %is_pck
+  %p4 = or i1 %p1, %p2
+  %p5 = or i1 %p3, %is_wit
+  %any_prf = or i1 %p4, %p5
+  br i1 %any_prf, label %skip_proof, label %unit_loop
 skip_proof:
   call void @ps_adv(ptr %ps)
   %pk = call i32 @ps_kind(ptr %ps, i64 0)
   %p_eof = icmp eq i32 %pk, 0
   %p_end = icmp eq i32 %pk, 3
+  %p_div = icmp eq i32 %pk, 2
+  %p_thm = icmp eq i32 %pk, 25
   %p_qed = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_QED, i64 3)
-  %p_stop1 = or i1 %p_eof, %p_end
+  %ps1 = or i1 %p_eof, %p_end
+  %ps2 = or i1 %p_div, %p_thm
+  %p_stop1 = or i1 %ps1, %ps2
   br i1 %p_qed, label %eat_qed, label %chk_pstop
 eat_qed:
   call void @ps_adv(ptr %ps)
@@ -3817,8 +3864,40 @@ entry:
 chk:
   %pk = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
   %k = load i32, ptr %pk, align 4
-  %is_pr = icmp eq i32 %k, 5 ; AST_PRIME
-  br i1 %is_pr, label %on_prime, label %rec_kids
+  switch i32 %k, label %ok [
+    i32 5,  label %on_prime       ; AST_PRIME
+    i32 10, label %on_unary       ; AST_UNARY
+    i32 11, label %k_c01          ; AST_BINARY
+    i32 12, label %k_items        ; AST_AND_LIST
+    i32 13, label %k_items        ; AST_OR_LIST
+    i32 14, label %k_c012         ; AST_IF
+    i32 15, label %k_c2_items     ; AST_CASE
+    i32 16, label %k_c01          ; AST_CASE_ARM
+    i32 17, label %k_c0_items     ; AST_LET
+    i32 18, label %on_unchanged   ; AST_UNCHANGED
+    i32 20, label %k_c0_items     ; AST_QUANT
+    i32 21, label %k_c01          ; AST_CHOOSE
+    i32 22, label %k_c0           ; AST_BOUND (items is i32[], only child0 is domain!)
+    i32 23, label %k_items        ; AST_SET_ENUM
+    i32 24, label %k_c01          ; AST_SET_FILTER
+    i32 25, label %k_c0_items     ; AST_SET_MAP
+    i32 26, label %k_items        ; AST_TUPLE
+    i32 30, label %k_items        ; AST_RECORD
+    i32 31, label %k_items        ; AST_RECORD_SET
+    i32 32, label %k_c0           ; AST_FIELD
+    i32 33, label %k_c0           ; AST_FIELD_ACCESS
+    i32 34, label %k_c0_items     ; AST_FUNC_DEF
+    i32 35, label %k_c01          ; AST_FUNC_SET
+    i32 36, label %k_c0_items     ; AST_FUNC_APP
+    i32 37, label %k_c0_items     ; AST_EXCEPT
+    i32 38, label %k_c0_items     ; AST_EXCEPT_SPEC
+    i32 40, label %k_items        ; AST_CALL
+    i32 41, label %k_items        ; AST_MODULE_REF
+    i32 42, label %k_c0           ; AST_OP_DEF (items is i32[], only child0 is body!)
+    i32 45, label %k_c01          ; AST_STUTTER
+    i32 46, label %k_c01          ; AST_TEMPORAL
+  ]
+
 on_prime:
   br i1 %in_prime, label %err_dbl, label %chk_forb
 err_dbl:
@@ -3835,23 +3914,62 @@ rec_prime:
   %ep = call i32 @sany_check_levels(ptr %pc0v, i1 true, i1 %forbid_prime)
   ret i32 %ep
 
-rec_kids:
-  %pc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
-  %pc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
-  %pc2 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
-  %c0 = load ptr, ptr %pc0, align 8
-  %c1 = load ptr, ptr %pc1, align 8
-  %c2 = load ptr, ptr %pc2, align 8
-  %e0 = call i32 @sany_check_levels(ptr %c0, i1 %in_prime, i1 %forbid_prime)
-  %e1 = call i32 @sany_check_levels(ptr %c1, i1 %in_prime, i1 %forbid_prime)
-  %e2 = call i32 @sany_check_levels(ptr %c2, i1 %in_prime, i1 %forbid_prime)
-  %s01 = add i32 %e0, %e1
-  %s0  = add i32 %s01, %e2
-  %is_bnd = icmp eq i32 %k, 22
-  %is_opd = icmp eq i32 %k, 42
-  %skip = or i1 %is_bnd, %is_opd
-  br i1 %skip, label %ret_s0, label %walk_it
+on_unchanged:
+  br i1 %forbid_prime, label %err_forb, label %k_c0
+
+on_unary:
+  %puop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %uop = load i32, ptr %puop, align 4
+  %is_en = icmp eq i32 %uop, 6 ; UOP_ENABLED is state-level!
+  br i1 %is_en, label %ok, label %k_c0
+
+k_c0:
+  %p0a = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %v0a = load ptr, ptr %p0a, align 8
+  %r0a = call i32 @sany_check_levels(ptr %v0a, i1 %in_prime, i1 %forbid_prime)
+  ret i32 %r0a
+
+k_c01:
+  %p0b = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %p1b = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %v0b = load ptr, ptr %p0b, align 8
+  %v1b = load ptr, ptr %p1b, align 8
+  %r0b = call i32 @sany_check_levels(ptr %v0b, i1 %in_prime, i1 %forbid_prime)
+  %r1b = call i32 @sany_check_levels(ptr %v1b, i1 %in_prime, i1 %forbid_prime)
+  %s01b = add i32 %r0b, %r1b
+  ret i32 %s01b
+
+k_c012:
+  %p0c = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %p1c = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %p2c = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %v0c = load ptr, ptr %p0c, align 8
+  %v1c = load ptr, ptr %p1c, align 8
+  %v2c = load ptr, ptr %p2c, align 8
+  %r0c = call i32 @sany_check_levels(ptr %v0c, i1 %in_prime, i1 %forbid_prime)
+  %r1c = call i32 @sany_check_levels(ptr %v1c, i1 %in_prime, i1 %forbid_prime)
+  %r2c = call i32 @sany_check_levels(ptr %v2c, i1 %in_prime, i1 %forbid_prime)
+  %s01c = add i32 %r0c, %r1c
+  %s012c = add i32 %s01c, %r2c
+  ret i32 %s012c
+
+k_c0_items:
+  %p0d = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %v0d = load ptr, ptr %p0d, align 8
+  %r0d = call i32 @sany_check_levels(ptr %v0d, i1 %in_prime, i1 %forbid_prime)
+  br label %walk_it
+
+k_c2_items:
+  %p2e = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %v2e = load ptr, ptr %p2e, align 8
+  %r2e = call i32 @sany_check_levels(ptr %v2e, i1 %in_prime, i1 %forbid_prime)
+  br label %walk_it
+
+k_items:
+  br label %walk_it
+
 walk_it:
+  %base_e = phi i32 [ %r0d, %k_c0_items ], [ %r2e, %k_c2_items ], [ 0, %k_items ]
   %pit = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
   %pcn = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
   %its = load ptr, ptr %pit, align 8
@@ -3860,7 +3978,7 @@ walk_it:
   br i1 %inull, label %ret_s0, label %iloop
 iloop:
   %i = phi i64 [ 0, %walk_it ], [ %in, %istep ]
-  %acc = phi i32 [ %s0, %walk_it ], [ %accn, %istep ]
+  %acc = phi i32 [ %base_e, %walk_it ], [ %accn, %istep ]
   %done = icmp sge i64 %i, %cnt
   br i1 %done, label %ret_acc, label %istep
 istep:
@@ -3873,7 +3991,7 @@ istep:
 ret_acc:
   ret i32 %acc
 ret_s0:
-  ret i32 %s0
+  ret i32 %base_e
 ok:
   ret i32 0
 }
@@ -4046,6 +4164,52 @@ finish:
   br i1 %has_err, label %fail, label %ok
 ok:
   call void @io_write_cstr(i32 1, ptr @.sany_ok)
+  ret i32 0
+fail:
+  ret i32 150
+}
+
+; Exported: @sany_check_invariants(ptr %mod, ptr %cfg) -> i32
+; Rejects action-level (primed) expressions in INVARIANT definitions (returns 150).
+define i32 @sany_check_invariants(ptr %mod, ptr %cfg) #0 {
+entry:
+  %mnull = icmp eq ptr %mod, null
+  %cnull = icmp eq ptr %cfg, null
+  %any_n = or i1 %mnull, %cnull
+  br i1 %any_n, label %ok, label %init
+init:
+  %p_is = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 4
+  %p_ni = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
+  %is = load ptr, ptr %p_is, align 8
+  %ni = load i64, ptr %p_ni, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %init ], [ %in, %next ]
+  %errs = phi i32 [ 0, %init ], [ %errn, %next ]
+  %done = icmp sge i64 %i, %ni
+  br i1 %done, label %finish, label %body
+body:
+  %sl = getelementptr inbounds i32, ptr %is, i64 %i
+  %sym = load i32, ptr %sl, align 4
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %onull = icmp eq ptr %op, null
+  br i1 %onull, label %next_zero, label %chk_op
+chk_op:
+  %p_b = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %b = load ptr, ptr %p_b, align 8
+  %e = call i32 @sany_check_levels(ptr %b, i1 false, i1 true)
+  %e2 = add i32 %errs, %e
+  br label %next
+next_zero:
+  br label %next
+next:
+  %errn = phi i32 [ %e2, %chk_op ], [ %errs, %next_zero ]
+  %in = add i64 %i, 1
+  br label %loop
+finish:
+  %bad = icmp ne i32 %errs, 0
+  br i1 %bad, label %fail, label %ok
+ok:
   ret i32 0
 fail:
   ret i32 150

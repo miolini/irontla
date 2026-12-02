@@ -122,7 +122,7 @@ fi
 
 WIN_OBJ="build/irontla-x86_64-windows.obj"
 if [[ -f "$WIN_OBJ" ]]; then
-  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|UnmapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|WaitOnAddress|WakeByAddressAll|GetCommandLineA|__chkstk)$' || true)
+  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|UnmapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|WaitOnAddress|WakeByAddressAll|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|__chkstk)$' || true)
   if [[ -z "$CRT_SYMS" ]]; then
     pass "windows_x86_64_obj (0 CRT/libc symbols, Win32 kernel32 only)"
   else

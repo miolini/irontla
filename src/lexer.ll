@@ -1453,7 +1453,8 @@ punct_switch:
     i8 61,  label %tok_eq        ; '=', '==', '=>', '=<', '===='
     i8 60,  label %tok_lt        ; '<', '<=', '<=>', '<-', '<<', '<>'
     i8 62,  label %tok_gt        ; '>', '>=', '>>'
-    i8 124, label %tok_pipe      ; '|->'
+    i8 124, label %tok_pipe      ; '|->' or '|'
+    i8 38,  label %tok_amp       ; '&'
   ]
 
 tok_lparen:
@@ -1576,6 +1577,30 @@ tok_mod:
   br label %main_loop
 
 tok_pow:
+  %is_pplus = icmp eq i8 %c1, 43 ; '+'
+  br i1 %is_pplus, label %do_pplus, label %chk_pstar
+do_pplus:
+  call void @lex_adv(ptr %ls, i64 2)
+  %pp_s = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 121, i32 %pp_s, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+chk_pstar:
+  %is_pstar = icmp eq i8 %c1, 42 ; '*'
+  br i1 %is_pstar, label %do_pstar, label %chk_pxor
+do_pstar:
+  call void @lex_adv(ptr %ls, i64 2)
+  %ps_s = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 122, i32 %ps_s, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+chk_pxor:
+  %is_pxor = icmp eq i8 %c1, 94 ; '^'
+  br i1 %is_pxor, label %do_pxor, label %do_pow1
+do_pxor:
+  call void @lex_adv(ptr %ls, i64 2)
+  %px_s = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %px_s, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+do_pow1:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 97, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
@@ -1783,10 +1808,21 @@ tok_pipe:
   %p1 = icmp eq i8 %c1, 45 ; '-'
   %p2 = icmp eq i8 %c2, 62 ; '>'
   %is_mapsto = and i1 %p1, %p2
-  br i1 %is_mapsto, label %do_mapsto, label %bad_char
+  br i1 %is_mapsto, label %do_mapsto, label %do_pipe1
 do_mapsto:
   call void @lex_adv(ptr %ls, i64 3)
   call void @lex_emit(ptr %ls, i32 107, i32 0, i64 0, ptr %text_ptr, i32 3, i32 %line, i32 %col)
+  br label %main_loop
+do_pipe1:
+  call void @lex_adv(ptr %ls, i64 1)
+  %pi_s = call i32 @intern_str(ptr %text_ptr, i64 1)
+  call void @lex_emit(ptr %ls, i32 120, i32 %pi_s, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
+  br label %main_loop
+
+tok_amp:
+  call void @lex_adv(ptr %ls, i64 1)
+  %am_s = call i32 @intern_str(ptr %text_ptr, i64 1)
+  call void @lex_emit(ptr %ls, i32 120, i32 %am_s, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
 
 bad_char:

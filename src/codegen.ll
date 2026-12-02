@@ -97,6 +97,20 @@ declare void @io_write_nl(i32)
 @.s_all_n2   = private unnamed_addr constant [3 x i8]  c":\0A\00"
 @.s_all_r     = private unnamed_addr constant [3 x i8]  c"%r\00"
 @.s_all_ok   = private unnamed_addr constant [16 x i8] c"  ret i32 0\0A}\0A\0A\00"
+@.s_init_n1  = private unnamed_addr constant [56 x i8] c"define i32 @aot_init_native(ptr %out_vals) #0 {\0Aentry:\0A\00"
+@.s_init_st1 = private unnamed_addr constant [5 x i8] c"  %s\00"
+@.s_init_st2 = private unnamed_addr constant [51 x i8] c" = getelementptr inbounds i64, ptr %out_vals, i64 \00"
+@.s_init_st3 = private unnamed_addr constant [14 x i8] c"\0A  store i64 \00"
+@.s_init_st4 = private unnamed_addr constant [9 x i8] c", ptr %s\00"
+@.s_init_st5 = private unnamed_addr constant [11 x i8] c", align 8\0A\00"
+@.s_init_r1  = private unnamed_addr constant [16 x i8] c"  ret i32 1\0A}\0A\0A\00"
+@.s_init_fb  = private unnamed_addr constant [72 x i8] c"define i32 @aot_init_native(ptr %out_vals) #0 {\0Aentry:\0A  ret i32 -1\0A}\0A\0A\00"
+@.s_next_n1  = private unnamed_addr constant [76 x i8] c"define i32 @aot_next_native(ptr %cur_vals, ptr %out_next_vals) #0 {\0Aentry:\0A\00"
+@.s_next_fb  = private unnamed_addr constant [92 x i8] c"define i32 @aot_next_native(ptr %cur_vals, ptr %out_next_vals) #0 {\0Aentry:\0A  ret i32 -1\0A}\0A\0A\00"
+@.s_nv_gep   = private unnamed_addr constant [51 x i8] c" = getelementptr inbounds i64, ptr %cur_vals, i64 \00"
+@.s_nv_out1  = private unnamed_addr constant [67 x i8] c"  %out_slot = getelementptr inbounds i64, ptr %out_next_vals, i64 \00"
+@.s_nv_out2  = private unnamed_addr constant [15 x i8] c"\0A  store i64 %\00"
+@.s_nv_out3  = private unnamed_addr constant [41 x i8] c", ptr %out_slot, align 8\0A  ret i32 1\0A}\0A\0A\00"
 
 @.s_attrs    = private unnamed_addr constant [35 x i8] c"attributes #0 = { \22no-builtins\22 }\0A\00"
 
@@ -916,6 +930,7 @@ all_body:
 
 all_done:
   call void @cg_cstr(ptr %cg, ptr @.s_all_ok)
+  call void @cg_emit_native_init_next(ptr %cg, ptr %mod, ptr %cfg)
   call void @cg_cstr(ptr %cg, ptr @.s_attrs)
 
   ; Write buffer to %out_path via raw macOS syscalls
@@ -962,6 +977,296 @@ err_open:
   call void @io_write_nl(i32 2)
   call void @buf_free(ptr %p_buf)
   ret i32 1
+}
+
+; Helper: compile scalar i64 expr reading flat i64 array `%cur_vals[vidx]`
+define private i64 @cg_compile_flat_i64(ptr %cg, ptr %node) #0 {
+entry:
+  %is_null = icmp eq ptr %node, null
+  br i1 %is_null, label %unsup, label %disp
+disp:
+  %pk = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %k = load i32, ptr %pk, align 4
+  switch i32 %k, label %unsup [
+    i32 1,  label %k_int
+    i32 4,  label %k_id
+    i32 11, label %k_bin
+    i32 14, label %k_if
+  ]
+k_int:
+  %piv = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
+  %iv = load i64, ptr %piv, align 8
+  %ri = call i64 @cg_alloc_reg(ptr %cg)
+  call void @cg_cstr(ptr %cg, ptr @.s_ind)
+  call void @cg_i64(ptr %cg, i64 %ri)
+  call void @cg_cstr(ptr %cg, ptr @.s_add0)
+  call void @cg_i64(ptr %cg, i64 %iv)
+  call void @cg_cstr(ptr %cg, ptr @.s_nl)
+  ret i64 %ri
+k_id:
+  %psym = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %psym, align 4
+  %p_mod = getelementptr inbounds %CgState, ptr %cg, i32 0, i32 1
+  %mod = load ptr, ptr %p_mod, align 8
+  %vidx = call i32 @module_find_var(ptr %mod, i32 %sym)
+  %is_v = icmp sge i32 %vidx, 0
+  br i1 %is_v, label %ev, label %unsup
+ev:
+  %v64 = sext i32 %vidx to i64
+  %r1 = call i64 @cg_alloc_reg(ptr %cg)
+  call void @cg_cstr(ptr %cg, ptr @.s_ind)
+  call void @cg_i64(ptr %cg, i64 %r1)
+  call void @cg_cstr(ptr %cg, ptr @.s_nv_gep)
+  call void @cg_i64(ptr %cg, i64 %v64)
+  call void @cg_cstr(ptr %cg, ptr @.s_nl)
+  %r2 = call i64 @cg_alloc_reg(ptr %cg)
+  call void @cg_cstr(ptr %cg, ptr @.s_ind)
+  call void @cg_i64(ptr %cg, i64 %r2)
+  call void @cg_cstr(ptr %cg, ptr @.s_i64ld)
+  call void @cg_i64(ptr %cg, i64 %r1)
+  call void @cg_cstr(ptr %cg, ptr @.s_align8)
+  ret i64 %r2
+k_bin:
+  %pbop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %bop = load i32, ptr %pbop, align 4
+  %pc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %pc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c0 = load ptr, ptr %pc0, align 8
+  %c1 = load ptr, ptr %pc1, align 8
+  %ra = call i64 @cg_compile_flat_i64(ptr %cg, ptr %c0)
+  %fa = icmp slt i64 %ra, 0
+  br i1 %fa, label %unsup, label %kb2
+kb2:
+  %rb = call i64 @cg_compile_flat_i64(ptr %cg, ptr %c1)
+  %fb = icmp slt i64 %rb, 0
+  br i1 %fb, label %unsup, label %kb3
+kb3:
+  switch i32 %bop, label %unsup [
+    i32 11, label %ba
+    i32 12, label %bs
+    i32 13, label %bm
+  ]
+ba: %radd = call i64 @cg_emit_binop(ptr %cg, ptr @.s_op_add, i64 %ra, i64 %rb)
+    ret i64 %radd
+bs: %rsub = call i64 @cg_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %ra, i64 %rb)
+    ret i64 %rsub
+bm: %rmul = call i64 @cg_emit_binop(ptr %cg, ptr @.s_op_mul, i64 %ra, i64 %rb)
+    ret i64 %rmul
+k_if:
+  %ic0 = load ptr, ptr getelementptr inbounds (%AstNode, ptr null, i32 0, i32 5), align 8
+  br label %unsup
+unsup:
+  ret i64 -1
+}
+
+; Emit @aot_init_native and @aot_next_native (native LLVM IR for simple integer specs, -1 fallback otherwise)
+define private void @cg_emit_native_init_next(ptr %cg, ptr %mod, ptr %cfg) #0 {
+entry:
+  %p_buf = getelementptr inbounds %CgState, ptr %cg, i32 0, i32 0
+  %p_blen = getelementptr inbounds %Buf, ptr %p_buf, i32 0, i32 1
+  %p_reg  = getelementptr inbounds %CgState, ptr %cg, i32 0, i32 2
+
+  ; Find Init AST node (cfg->init_sym, or first conjunct of cfg->spec_sym)
+  %p_is = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 0
+  %p_ss = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  %isym = load i32, ptr %p_is, align 4
+  %ssym = load i32, ptr %p_ss, align 4
+  %has_i = icmp ne i32 %isym, 0
+  br i1 %has_i, label %ld_init_op, label %try_spec
+ld_init_op:
+  %iop1 = call ptr @module_find_op(ptr %mod, i32 %isym)
+  br label %got_init_op
+try_spec:
+  %has_s = icmp ne i32 %ssym, 0
+  br i1 %has_s, label %ld_spec, label %init_fb
+ld_spec:
+  %sop = call ptr @module_find_op(ptr %mod, i32 %ssym)
+  %snull = icmp eq ptr %sop, null
+  br i1 %snull, label %init_fb, label %spec_body
+spec_body:
+  %psb = getelementptr inbounds %AstNode, ptr %sop, i32 0, i32 5
+  %sb = load ptr, ptr %psb, align 8
+  %sb_n = icmp eq ptr %sb, null
+  br i1 %sb_n, label %init_fb, label %spec_chk
+spec_chk:
+  %psbk = getelementptr inbounds %AstNode, ptr %sb, i32 0, i32 0
+  %sbk = load i32, ptr %psbk, align 4
+  %is_bin = icmp eq i32 %sbk, 11
+  br i1 %is_bin, label %spec_c0, label %spec_al
+spec_c0:
+  %psc0 = getelementptr inbounds %AstNode, ptr %sb, i32 0, i32 5
+  %sc0 = load ptr, ptr %psc0, align 8
+  br label %spec_id
+spec_al:
+  %is_al = icmp eq i32 %sbk, 12
+  br i1 %is_al, label %spec_al0, label %init_fb
+spec_al0:
+  %psit = getelementptr inbounds %AstNode, ptr %sb, i32 0, i32 8
+  %sit = load ptr, ptr %psit, align 8
+  %sit_n = icmp eq ptr %sit, null
+  br i1 %sit_n, label %init_fb, label %spec_al1
+spec_al1:
+  %sa0 = load ptr, ptr %sit, align 8
+  br label %spec_id
+spec_id:
+  %cand = phi ptr [ %sc0, %spec_c0 ], [ %sa0, %spec_al1 ]
+  %cn = icmp eq ptr %cand, null
+  br i1 %cn, label %init_fb, label %spec_id2
+spec_id2:
+  %pck = getelementptr inbounds %AstNode, ptr %cand, i32 0, i32 0
+  %ck = load i32, ptr %pck, align 4
+  %is_id = icmp eq i32 %ck, 4
+  br i1 %is_id, label %spec_id3, label %init_fb
+spec_id3:
+  %pcs = getelementptr inbounds %AstNode, ptr %cand, i32 0, i32 1
+  %cs = load i32, ptr %pcs, align 4
+  %iop2 = call ptr @module_find_op(ptr %mod, i32 %cs)
+  br label %got_init_op
+
+got_init_op:
+  %iop = phi ptr [ %iop1, %ld_init_op ], [ %iop2, %spec_id3 ]
+  %inull = icmp eq ptr %iop, null
+  br i1 %inull, label %init_fb, label %try_init_ast
+try_init_ast:
+  %pib = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 5
+  %ib = load ptr, ptr %pib, align 8
+  %ibn = icmp eq ptr %ib, null
+  br i1 %ibn, label %init_fb, label %chk_init_list
+chk_init_list:
+  %ibk_p = getelementptr inbounds %AstNode, ptr %ib, i32 0, i32 0
+  %ibk = load i32, ptr %ibk_p, align 4
+  %is_ilist = icmp eq i32 %ibk, 12 ; AST_AND_LIST (e.g. DieHard Init: big = 0 /\ small = 0)
+  br i1 %is_ilist, label %emit_ilist, label %init_fb
+
+emit_ilist:
+  %saved_l = load i64, ptr %p_blen, align 8
+  call void @cg_cstr(ptr %cg, ptr @.s_init_n1)
+  %pit = getelementptr inbounds %AstNode, ptr %ib, i32 0, i32 8
+  %pcn = getelementptr inbounds %AstNode, ptr %ib, i32 0, i32 9
+  %its = load ptr, ptr %pit, align 8
+  %cnt = load i64, ptr %pcn, align 8
+  br label %il_loop
+il_loop:
+  %ii = phi i64 [ 0, %emit_ilist ], [ %iin, %il_ok ]
+  %idone = icmp sge i64 %ii, %cnt
+  br i1 %idone, label %il_finish, label %il_step
+il_step:
+  %sl = getelementptr inbounds ptr, ptr %its, i64 %ii
+  %it = load ptr, ptr %sl, align 8
+  %tk_p = getelementptr inbounds %AstNode, ptr %it, i32 0, i32 0
+  %to_p = getelementptr inbounds %AstNode, ptr %it, i32 0, i32 1
+  %tk = load i32, ptr %tk_p, align 4
+  %to = load i32, ptr %to_p, align 4
+  %ok_eq = icmp eq i32 %tk, 11
+  %ok_op = icmp eq i32 %to, 5 ; BOP_EQ
+  %ok1 = and i1 %ok_eq, %ok_op
+  br i1 %ok1, label %il_chk_lr, label %il_abort
+il_chk_lr:
+  %pl = getelementptr inbounds %AstNode, ptr %it, i32 0, i32 5
+  %pr = getelementptr inbounds %AstNode, ptr %it, i32 0, i32 6
+  %ln = load ptr, ptr %pl, align 8
+  %rn = load ptr, ptr %pr, align 8
+  %lk_p = getelementptr inbounds %AstNode, ptr %ln, i32 0, i32 0
+  %rk_p = getelementptr inbounds %AstNode, ptr %rn, i32 0, i32 0
+  %lk = load i32, ptr %lk_p, align 4
+  %rk = load i32, ptr %rk_p, align 4
+  %ok_l = icmp eq i32 %lk, 4 ; AST_IDENT
+  %ok_r = icmp eq i32 %rk, 1 ; AST_INT
+  %ok2 = and i1 %ok_l, %ok_r
+  br i1 %ok2, label %il_var, label %il_abort
+il_var:
+  %ls_p = getelementptr inbounds %AstNode, ptr %ln, i32 0, i32 1
+  %ls = load i32, ptr %ls_p, align 4
+  %vidx = call i32 @module_find_var(ptr %mod, i32 %ls)
+  %ok_v = icmp sge i32 %vidx, 0
+  br i1 %ok_v, label %il_ok, label %il_abort
+il_ok:
+  %v64 = sext i32 %vidx to i64
+  %rv_p = getelementptr inbounds %AstNode, ptr %rn, i32 0, i32 4
+  %rv = load i64, ptr %rv_p, align 8
+  call void @cg_cstr(ptr %cg, ptr @.s_init_st1)
+  call void @cg_i64(ptr %cg, i64 %ii)
+  call void @cg_cstr(ptr %cg, ptr @.s_init_st2)
+  call void @cg_i64(ptr %cg, i64 %v64)
+  call void @cg_cstr(ptr %cg, ptr @.s_init_st3)
+  call void @cg_i64(ptr %cg, i64 %rv)
+  call void @cg_cstr(ptr %cg, ptr @.s_init_st4)
+  call void @cg_i64(ptr %cg, i64 %ii)
+  call void @cg_cstr(ptr %cg, ptr @.s_init_st5)
+  %iin = add i64 %ii, 1
+  br label %il_loop
+il_finish:
+  call void @cg_cstr(ptr %cg, ptr @.s_init_r1)
+  br label %emit_next_native
+il_abort:
+  store i64 %saved_l, ptr %p_blen, align 8
+  br label %init_fb
+
+init_fb:
+  call void @cg_cstr(ptr %cg, ptr @.s_init_fb)
+  br label %emit_next_native
+
+emit_next_native:
+  store i64 1, ptr %p_reg, align 8
+  %p_ns = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 1
+  %nsym = load i32, ptr %p_ns, align 4
+  %has_n = icmp ne i32 %nsym, 0
+  br i1 %has_n, label %try_next, label %next_fb
+try_next:
+  %nop = call ptr @module_find_op(ptr %mod, i32 %nsym)
+  %nnull = icmp eq ptr %nop, null
+  br i1 %nnull, label %next_fb, label %chk_next_eq
+chk_next_eq:
+  %pnb = getelementptr inbounds %AstNode, ptr %nop, i32 0, i32 5
+  %nb = load ptr, ptr %pnb, align 8
+  %nbn = icmp eq ptr %nb, null
+  br i1 %nbn, label %next_fb, label %chk_nbin
+chk_nbin:
+  %nbk_p = getelementptr inbounds %AstNode, ptr %nb, i32 0, i32 0
+  %nbo_p = getelementptr inbounds %AstNode, ptr %nb, i32 0, i32 1
+  %nbk = load i32, ptr %nbk_p, align 4
+  %nbo = load i32, ptr %nbo_p, align 4
+  %n_ok1 = icmp eq i32 %nbk, 11
+  %n_ok2 = icmp eq i32 %nbo, 5 ; BOP_EQ
+  %n_ok = and i1 %n_ok1, %n_ok2
+  br i1 %n_ok, label %chk_nprime, label %next_fb
+chk_nprime:
+  %pnl = getelementptr inbounds %AstNode, ptr %nb, i32 0, i32 5
+  %pnr = getelementptr inbounds %AstNode, ptr %nb, i32 0, i32 6
+  %nln = load ptr, ptr %pnl, align 8
+  %nrn = load ptr, ptr %pnr, align 8
+  %nlk_p = getelementptr inbounds %AstNode, ptr %nln, i32 0, i32 0
+  %nlk = load i32, ptr %nlk_p, align 4
+  %is_pr = icmp eq i32 %nlk, 5 ; AST_PRIME
+  br i1 %is_pr, label %chk_nvar, label %next_fb
+chk_nvar:
+  %np0 = getelementptr inbounds %AstNode, ptr %nln, i32 0, i32 5
+  %nv_n = load ptr, ptr %np0, align 8
+  %nvs_p = getelementptr inbounds %AstNode, ptr %nv_n, i32 0, i32 1
+  %nvs = load i32, ptr %nvs_p, align 4
+  %nvidx = call i32 @module_find_var(ptr %mod, i32 %nvs)
+  %ok_nv = icmp sge i32 %nvidx, 0
+  br i1 %ok_nv, label %do_next_emit, label %next_fb
+do_next_emit:
+  %saved_nl = load i64, ptr %p_blen, align 8
+  call void @cg_cstr(ptr %cg, ptr @.s_next_n1)
+  %nr = call i64 @cg_compile_flat_i64(ptr %cg, ptr %nrn)
+  %nfail = icmp slt i64 %nr, 0
+  br i1 %nfail, label %next_abort, label %next_finish
+next_finish:
+  %nv64 = sext i32 %nvidx to i64
+  call void @cg_cstr(ptr %cg, ptr @.s_nv_out1)
+  call void @cg_i64(ptr %cg, i64 %nv64)
+  call void @cg_cstr(ptr %cg, ptr @.s_nv_out2)
+  call void @cg_i64(ptr %cg, i64 %nr)
+  call void @cg_cstr(ptr %cg, ptr @.s_nv_out3)
+  ret void
+next_abort:
+  store i64 %saved_nl, ptr %p_blen, align 8
+  br label %next_fb
+next_fb:
+  call void @cg_cstr(ptr %cg, ptr @.s_next_fb)
+  ret void
 }
 
 attributes #0 = { "no-builtins" }
