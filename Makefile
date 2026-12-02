@@ -8,6 +8,7 @@
 #   x86_64-linux               -> build/irontla-x86_64-linux  (static ELF, x86-64-v3 AVX2/BMI2/POPCNT)
 #   riscv64-linux              -> build/irontla-riscv64-linux (static ELF, RV64GC+Zba+Zbb+V)
 #   riscv64-linux-gc           -> build/irontla-riscv64-linux-gc (static ELF, RV64GC+Zba+Zbb, no RVV)
+#   x86_64-windows             -> build/irontla-x86_64-windows.obj (Win64 COFF, x86-64-v3 AVX2/BMI2/POPCNT, 0 CRT)
 
 TARGET     ?= arm64-darwin
 
@@ -20,7 +21,7 @@ LLC        ?= $(LLVM_BIN)/llc
 LD_LLD     ?= /opt/homebrew/bin/ld.lld
 LLVM_NM    ?= $(LLVM_BIN)/llvm-nm
 
-OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry -passes='internalize,default<O3>'
+OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>'
 LLVM_FLAGS := -O2 -fno-builtin -Wno-override-module
 
 BUILD_DIR  := build
@@ -62,8 +63,15 @@ else ifeq ($(TARGET),riscv64-linux-gc)
   TEST_BIN   := $(BUILD_DIR)/test_runtime-riscv64-linux-gc
   LINK_CMD    = $(LD_LLD) -static -nostdlib -e _start
   NM_CMD     := $(LLVM_NM) -u
+else ifeq ($(TARGET),x86_64-windows)
+  SYS_SRC    := runtime/sys_x86_64_windows.ll
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj -relocation-model=pic
+  TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-windows.obj
+  TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-windows.obj
+  LINK_CMD    = cp
+  NM_CMD     := $(LLVM_NM) -u
 else
-  $(error Unknown TARGET '$(TARGET)'. Supported: arm64-darwin, x86_64-darwin, x86_64-linux, riscv64-linux, riscv64-linux-gc)
+  $(error Unknown TARGET '$(TARGET)'. Supported: arm64-darwin, x86_64-darwin, x86_64-linux, riscv64-linux, riscv64-linux-gc, x86_64-windows)
 endif
 
 RT_SRCS    := $(SYS_SRC) $(RT_COMMON)
@@ -96,7 +104,7 @@ $(T_PREFIX).o: $(T_PREFIX).opt.bc
 
 $(TARGET_BIN): $(T_PREFIX).o
 	@mkdir -p $(BUILD_DIR)
-	$(LINK_CMD) $< -o $@
+	$(if $(filter x86_64-windows,$(TARGET)),cp $< $@,$(LINK_CMD) $< -o $@)
 
 # Whole-program LTO build for runtime self-test
 $(TEST_BIN): $(RT_SRCS) runtime/test_main.ll
@@ -104,7 +112,7 @@ $(TEST_BIN): $(RT_SRCS) runtime/test_main.ll
 	$(LLVM_LINK) $(RT_SRCS) runtime/test_main.ll -o $(T_PREFIX)_test.bc
 	$(OPT) $(OPT_FLAGS) $(T_PREFIX)_test.bc -o $(T_PREFIX)_test.opt.bc
 	$(LLC) $(LLC_FLAGS) $(T_PREFIX)_test.opt.bc -o $(T_PREFIX)_test.o
-	$(LINK_CMD) $(T_PREFIX)_test.o -o $@
+	$(if $(filter x86_64-windows,$(TARGET)),cp $(T_PREFIX)_test.o $@,$(LINK_CMD) $(T_PREFIX)_test.o -o $@)
 
 verify-ir:
 	@if [ -x "$(LLVM_AS)" ]; then \
@@ -115,11 +123,21 @@ verify-ir:
 	fi
 
 check-nostd: $(TARGET_BIN)
-	@UNDEF=$$($(NM_CMD) $(TARGET_BIN) | wc -l | tr -d ' '); \
-	echo "Undefined symbols in $(TARGET_BIN): $$UNDEF"; \
-	if [ "$$UNDEF" != "0" ]; then \
-	  $(NM_CMD) $(TARGET_BIN); \
-	  exit 1; \
+	@if [ "$(TARGET)" = "x86_64-windows" ]; then \
+	  BAD=$$($(NM_CMD) $(TARGET_BIN) | awk '{print $$NF}' | grep -Ev '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA)$$' || true); \
+	  if [ -n "$$BAD" ]; then \
+	    echo "Disallowed CRT/libc symbols in $(TARGET_BIN):"; \
+	    echo "$$BAD"; \
+	    exit 1; \
+	  fi; \
+	  echo "Verified $(TARGET_BIN): 0 CRT/libc symbols (Win32 kernel32-only)"; \
+	else \
+	  UNDEF=$$($(NM_CMD) $(TARGET_BIN) | wc -l | tr -d ' '); \
+	  echo "Undefined symbols in $(TARGET_BIN): $$UNDEF"; \
+	  if [ "$$UNDEF" != "0" ]; then \
+	    $(NM_CMD) $(TARGET_BIN); \
+	    exit 1; \
+	  fi; \
 	fi
 
 test-runtime: $(TEST_BIN)
@@ -137,6 +155,7 @@ all-targets: verify-ir
 	$(MAKE) TARGET=x86_64-linux     check-nostd
 	$(MAKE) TARGET=riscv64-linux    check-nostd
 	$(MAKE) TARGET=riscv64-linux-gc check-nostd
+	$(MAKE) TARGET=x86_64-windows   check-nostd
 
 clean:
 	rm -rf $(BUILD_DIR)

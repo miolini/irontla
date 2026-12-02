@@ -25,15 +25,17 @@ This document is the single source of truth for:
 
 | File | Owner Role | Responsibility |
 |---|---|---|
-| `runtime/sys.ll`, `mem.ll`, `io.ll`, `hash.ll` | `@toolchain` | `no_std` macOS syscalls, `_start` -> `@irontla_main`, arenas, `rt_mem*`, buffered I/O, FNV-1a/mix64, open-addressing 64-bit fingerprint set, string interner. |
+| `runtime/sys_*.ll`, `mem.ll`, `io.ll`, `hash.ll` | `@arch` / `@toolchain` | `no_std` OS backends (`sys_arm64_darwin.ll`, `sys_x86_64_darwin.ll`, `sys_x86_64_linux.ll`, `sys_riscv64_linux.ll`, `sys_x86_64_windows.ll`), `_start` -> `@irontla_main`, arenas, `rt_mem*`, buffered I/O, FNV-1a/mix64, 16-way SIMD SwissTable & disk-backed `%FpSet`, string interner. |
 | `src/abi.ll` | `@arch` | Canonical LLVM IR struct definitions, exported struct-size constants, enum/tag constants, and ABI sanity helpers. |
-| `src/lexer.ll` | Phase 2: Lexer | TLA+ and `.cfg` tokenizer (line/block comments, module header/footer, multi-char TLA+ operators, 1-based line & column tracking, string interning). |
-| `src/parser.ll` | Phase 2: Parser | Recursive-descent + precedence-climbing TLA+ module parser (including indentation-sensitive `/\` and `\/` bulleted lists) and `.cfg` parser producing arena-allocated `%Module` / `%Config` / `%AstNode`. |
-| `src/value.ll` | Phase 2: Value | Canonical TLA+ `%Val` constructors, total structural ordering (`@val_cmp`), structural equality (`@val_eq`), canonical 64-bit fingerprinting (`@val_hash`, `@state_fp`), set/record/function canonicalization, and TLC-style pretty-printing (`@val_print`, `@state_print`). |
-| `src/eval.ll` | Phase 2: Eval | Pure expression evaluator (`@eval_expr`), standard library operators (`Naturals`, `Integers`, `Sequences`, `FiniteSets`, `TLC`, `Bags`), and nondeterministic state/action enumerator (`@eval_init`, `@eval_next`). |
-| `src/checker.ll` | Phase 2: Checker | Zero-copy streaming BFS explorer, factored product-group symmetry + NEON orbit cache + canonical fallback (`|G| > 256`), persistent futex-synchronized `-workers N`/`auto` pool, `-noTrace` ping-pong arenas, invariant & deadlock checking, TLC-compatible reporting. |
-| `src/codegen.ll` | Phase 2: AOT | AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting standalone specialized `.ll` modules directly via raw syscalls. |
-| `src/main.ll` | Phase 2: CLI | `@irontla_main(i32 %argc, ptr %argv)` CLI flag parsing matching `tlc2.TLC` (plus `-noTrace`, `--aot <out.ll>`, `-workers auto`), `.tla`/`.cfg` discovery & loading, `EXTENDS`/`INSTANCE` resolution, `CONSTANT` binding, invoking `@checker_run` or `@codegen_emit_ll`, and returning exact TLC exit codes. |
+| `src/lexer.ll` | Phase 2: Lexer | TLA+ and `.cfg` tokenizer (line/block comments, module header/footer, multi-char TLA+ operators, user-defined infix `TOK_USER_INFIX (120)`, 1-based line & column tracking, string interning). |
+| `src/parser.ll` | Phase 2: Parser | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (layout-sensitive `/\` and `\/`, user-defined infix defs/calls, `ACTION_CONSTRAINT`/`VIEW`/`ALIAS`/`POSTCONDITION`, nested modules) + `@sany_check_module` with level checking (`EC=150`). |
+| `src/pcal.ll` | Phase 2: PlusCal | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair process`, `macro` expansion) emitting model-checkable TLA+. |
+| `src/tlatex.ll` | Phase 2: TLATeX | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` via raw syscalls. |
+| `src/value.ll` | Phase 2: Value | Canonical TLA+ `%Val` constructors, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, total ordering (`@val_cmp`), structural equality (`@val_eq`), 64-bit fingerprinting (`@val_hash`, `@state_fp`), and pretty-printing. |
+| `src/eval.ll` | Phase 2: Eval | Pure expression & action-property evaluator (`@eval_expr`, `@eval_action_prop`), `RECURSIVE` ops, tuple-domain functions & multi-arg `EXCEPT`, `M!Spec` refinement resolution, standard & `CommunityModules` (`TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), bytecode VM, streaming `@eval_next_cb`, and `@eval_repl`. |
+| `src/checker.ll` | Phase 2: Checker | Zero-copy streaming BFS, `-dfid <N>`, Tarjan SCC nested LTL & action liveness (`(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, `[]<><<A>>_v`, `<>[] [A]_v`, `WF`/`SF`, `EC=13`), refinement mapping (`PROPERTY M!Spec`), `-checkpoint`/`-recover`, `-coverage <N>`, factored symmetry + SIMD orbit cache, persistent futex worker pool (with `PROPERTY`), `-simulate`, `-difftrace`, `-continue`, `-dump dot`, authentic `MP.java` `-tool` codes, `-diskfp`, `-noTrace`. |
+| `src/codegen.ll` | Phase 2: AOT | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting standalone target-agnostic specialized `.ll` modules directly via raw syscalls. |
+| `src/main.ll` | Phase 2: CLI | `@irontla_main(i32 %argc, ptr %argv)` CLI flag parsing matching `tlc2.TLC` plus companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `.tla`/`.cfg` loading, `EXTENDS`/`INSTANCE` resolution, and exact TLC exit codes. |
 
 ---
 

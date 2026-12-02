@@ -15,7 +15,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554436, i64 %fd64, ptr %buf, i64 %len)
   %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
@@ -27,7 +27,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554435, i64 %fd64, ptr %buf, i64 %len)
   %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
@@ -40,7 +40,7 @@ entry:
   %mode64 = zext i32 %mode to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554437, ptr %path, i64 %flags64, i64 %mode64)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -53,7 +53,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554438, i64 %fd64)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -66,7 +66,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554771, i64 %fd64, ptr %statbuf)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -97,7 +97,7 @@ entry:
   %w64 = sext i32 %whence to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554631, i64 %fd64, i64 %offset, i64 %w64)
   %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
@@ -111,7 +111,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { ptr, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Axorl %eax, %eax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554629, ptr %addr, i64 %len, i64 %prot64, i64 %flags64, i64 %fd64, i64 %offset)
   %ret = extractvalue { ptr, i64 } %res, 0
   ret ptr %ret
@@ -133,7 +133,7 @@ define i32 @sys_munmap(ptr %addr, i64 %len) {
 entry:
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554505, ptr %addr, i64 %len)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -146,7 +146,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554633, i64 %fd64, i64 %len)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -165,7 +165,7 @@ define i32 @sys_fork() {
 entry:
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajc 1f\0Atestq %rdx, %rdx\0Ajz 2f\0Axorl %eax, %eax\0Ajmp 2f\0A1:\0Anegq %rax\0A2:",
-    "={rax},={rdx},{rax},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554434)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -178,7 +178,7 @@ entry:
   %pid64 = sext i32 %pid to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554439, i64 %pid64, ptr %status, i64 0, ptr null)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -198,7 +198,7 @@ entry:
   %val64 = zext i32 %val to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554947, i64 3, ptr %addr, i64 %val64, i64 0)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -210,7 +210,7 @@ define i32 @sys_ulock_wake_all(ptr %addr) {
 entry:
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554948, i64 259, ptr %addr, i64 0)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
@@ -223,7 +223,7 @@ entry:
   %nlen64 = zext i32 %namelen to i64
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
-    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 33554634, ptr %mib, i64 %nlen64, ptr %oldp, ptr %oldlenp, ptr null, i64 0)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32

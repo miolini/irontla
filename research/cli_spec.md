@@ -176,14 +176,14 @@ Finished in 00s at (<YYYY-MM-DD HH:MM:SS>)
 
 ---
 
-## 6. IronTLA v7 CLI Extensions
+## 6. IronTLA CLI Extensions & Drop-In Parity
 
-In addition to full TLC v1.7.4 flag compatibility, IronTLA (`src/main.ll`) provides:
+In addition to full TLC v1.7.4 flag compatibility (including `-dfid <N>`, `-checkpoint <path>`, `-recover <path>`, `-coverage <N>`, `-workers N` with `PROPERTY`, and authentic `MP.java` `-tool` codes `2185`/`2186`/`2189`/`2190`/`2193`/`2199`/`2110`/`2114`/`2116`/`2121`/`2217`), IronTLA (`src/main.ll`) provides:
 
 | Flag | Argument | Semantics |
 | :--- | :--- | :--- |
-| `-workers auto` | *(keyword)* | Queries available CPU cores via `@sys_ncpu()` (Darwin `SYS_sysctl`), clamped to `min(ncpu, 8)`, and runs the persistent futex-synchronized parallel BFS worker pool. |
+| `-workers auto` | *(keyword)* | Queries available CPU cores via `@sys_ncpu()` (Darwin `SYS_sysctl` / Linux `sched_getaffinity` / Win32 `GetSystemInfo`), clamped to `min(ncpu, 8)`, and runs the persistent futex-synchronized parallel BFS worker pool (supporting `PROPERTY` liveness). |
 | `-noTrace` | *(none)* | Enables frontier-only ping-pong state arenas (`ping_arena` / `pong_arena`), reclaiming explored BFS levels immediately after each depth completes for minimal peak RSS (counterexample trace reconstruction is disabled). |
 | `--aot` | `<out.ll>` | Invokes IronTLA's AOT spec-to-LLVM-IR compiler (`@codegen_emit_ll` in `src/codegen.ll`) to emit a standalone compilable LLVM IR module for the loaded spec & config, exiting `0` on success. |
 | `-diskfp` | `<path>` | Uses a file-backed `mmap` SwissTable fingerprint set (`@fp_set_init_file`) for multi-GB state spaces. |
-| `tlc2.TLC` / `sany` / `pcal` / `repl` | *(subcommand)* | Drop-in companion subcommand dispatch: `tlc2.TLC` (strip prefix), `sany`/`tla2sany.SANY` (`@sany_check_module`), `pcal`/`pcal.trans` (`@pcal_transpile`), and `repl`/`tlc2.REPL` (`@eval_repl`). |
+| `tlc2.TLC` / `sany` / `pcal` / `tlatex` / `repl` | *(subcommand)* | Drop-in companion subcommand dispatch: `tlc2.TLC` (strip prefix), `sany`/`tla2sany.SANY` (`@sany_check_module` with level checking), `pcal`/`pcal.trans` (`@pcal_transpile`, multi-process + macro + C-syntax), `tlatex`/`tla2tex.TLA` (`@tlatex_render`), and `repl`/`tlc2.REPL` (`@eval_repl`). |

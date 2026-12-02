@@ -165,23 +165,25 @@ declare ptr  @intern_get_str(i32 %id, ptr %out_len)     ; returns NUL-terminated
 
 ---
 
-## 6. Multi-Architecture Backends (`x86_64-darwin`, `x86_64-linux`, `riscv64-linux`)
+## 6. Multi-Architecture Backends (`x86_64-darwin`, `x86_64-linux`, `riscv64-linux`, `x86_64-windows`)
 
-All 12 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.ll`, `runtime/test_main.ll`, and `src/*.ll`) omit hardcoded `target datalayout`/`target triple` directives and inherit target metadata from the selected syscall backend during `llvm-link`:
+All 14 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.ll`, `runtime/test_main.ll`, and all 10 `src/*.ll` modules) omit hardcoded `target datalayout`/`target triple` directives and inherit target metadata from the selected OS backend during `llvm-link`:
 
-| `TARGET` | Backend File | Triple | Syscall ABI & Entry | Linux Flag Translation |
+| `TARGET` | Backend File | Triple | Syscall / OS ABI & Entry | Flag / API Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `arm64-darwin` | `runtime/sys_arm64_darwin.ll` | `arm64-apple-macosx14.0.0` | `svc #0x80` (`x16`), `LC_MAIN` `@start(argc, argv)` | Native Darwin |
-| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `x86_64-apple-macosx14.0.0` | `syscall` (`rax = 0x2000000 + nr`, `rdx != 0` child fork, `pause`), `LC_MAIN` `@start` | Native Darwin |
-| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `x86_64-unknown-linux-gnu` | `syscall` (`read=0`, `write=1`, `close=3`, `fstat=5` [off 48], `lseek=8`, `mmap=9`, `munmap=11`, `fork=57`, `wait4=61`, `futex=202`, `sched_getaffinity=204`, `exit_group=231`, `openat=257`, `pause`), ELF `_start` -> `@irontla_entry` | `O_CREAT`/`O_TRUNC` (`0x200->0x40`, `0x400->0x200`), `MAP_ANON` (`0x1000->0x20`) |
-| `riscv64-linux` / `riscv64-linux-gc` | `runtime/sys_riscv64_linux.ll` | `riscv64-unknown-linux-gnu` | `ecall` (`a7`: `openat=56`, `close=57`, `lseek=62`, `read=63`, `write=64`, `fstat=80` [off 48], `exit_group=94`, `futex=98`, `sched_getaffinity=123`, `munmap=215`, `clone(SIGCHLD)=220`, `mmap=222`, `wait4=260`, Zihintpause `.insn 0x0100000f`), ELF `_start` -> `@irontla_entry` | Same Darwin->Linux translation |
+| `arm64-darwin` | `runtime/sys_arm64_darwin.ll` | `arm64-apple-macosx14.0.0` | `svc #0x80` (`x16`), `LC_MAIN` `@start(argc, argv)` | Native Darwin (`~{cc},~{memory}`) |
+| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `x86_64-apple-macosx14.0.0` | `syscall` (`rax = 0x2000000 + nr`, `rdx != 0` child fork, `pause`), `LC_MAIN` `@start` | Native Darwin (`~{dirflag},~{fpsr},~{flags},~{memory}`) |
+| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `x86_64-unknown-linux-gnu` | `syscall` (`read=0`, `write=1`, `close=3`, `fstat=5` [off 48], `lseek=8`, `mmap=9`, `munmap=11`, `fork=57`, `wait4=61`, `ftruncate=77`, `futex=202`, `sched_getaffinity=204`, `exit_group=231`, `openat=257`, `pause`), ELF `_start` -> `@irontla_entry` | `O_CREAT`/`O_TRUNC` (`0x200->0x40`, `0x400->0x200`), `MAP_ANON` (`0x1000->0x20`), `~{dirflag},~{fpsr},~{flags}` |
+| `riscv64-linux` / `riscv64-linux-gc` | `runtime/sys_riscv64_linux.ll` | `riscv64-unknown-linux-gnu` | `ecall` (`a7`: `ftruncate=46`, `openat=56`, `close=57`, `lseek=62`, `read=63`, `write=64`, `fstat=80` [off 48], `exit_group=94`, `futex=98`, `sched_getaffinity=123`, `munmap=215`, `clone(SIGCHLD)=220`, `mmap=222`, `wait4=260`, Zihintpause `.insn 0x0100000f`), ELF `_start` -> `@irontla_entry` | Same Darwin->Linux translation |
+| `x86_64-windows` | `runtime/sys_x86_64_windows.ll` | `x86_64-pc-windows-msvc` | Win64 ABI calling strictly 16 `kernel32.dll` APIs (`CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetFileSizeEx`, `SetFilePointerEx`, `SetEndOfFile`, `VirtualAlloc`, `VirtualFree`, `CreateFileMappingA`, `MapViewOfFile`, `GetSystemInfo`, `SwitchToThread`, `GetCommandLineA`, `GetStdHandle`, `ExitProcess`), `@start` CLI parser, native `@__chkstk` | 0 CRT/libc symbols; 64-entry FD->HANDLE table |
 
 ### Verified Cross-Target Linking & Codegen (`make all-targets`)
-- All 5 targets link with **0 undefined libc symbols** (`nm -u` / `llvm-nm -u`).
-- `x86_64-darwin`: **12/12 golden benchmarks PASS live** (via Rosetta 2, incl. `-workers 4`) and `make test-runtime TARGET=x86_64-darwin` passes 100%.
-- `x86_64-linux` (`-mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt`): static ELF via `ld.lld -static -nostdlib -e _start`; disassembly confirms `49` AVX2 `vpaddq`, `6` `vpmovmskb`, `6` `tzcntl`, `1` `popcntl`, `2` `pause`.
-- `riscv64-linux` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v`): static ELF via `ld.lld`; disassembly confirms `49` `vset*vli`, `30` `vle64.v`, `2` `vmseq.vx`, `vadd.vv`, `1,040` `sh*add`, `ctz`/`cpop`.
-- `riscv64-linux-gc` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb`): static ELF via `ld.lld`; disassembly confirms `1,080` `sh*add`, `ctz`/`cpop`, and **0 RVV instructions**.
+- All 6 targets build cleanly across all 19 `.ll` modules (`verify-ir` OK) with **0 undefined libc/CRT symbols** (`nm -u` / `llvm-nm -u`).
+- `arm64-darwin` & `x86_64-darwin` (Rosetta 2): **53/53 PASS live** (`verify.sh` 12/12 + `test_dropin.sh` 22/22 + `test_all_gaps.sh` 19/19).
+- `x86_64-linux` (`-mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt`): static ELF via `ld.lld -static -nostdlib -e _start`; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`.
+- `riscv64-linux` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v`): static ELF via `ld.lld`; RVV `vset*vli`/`vle64.v`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`.
+- `riscv64-linux-gc` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb`): static ELF via `ld.lld`; `sh*add`, `ctz`/`cpop`, and **0 RVV instructions**.
+- `x86_64-windows` (`-mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj`): Win64 COFF `build/irontla-x86_64-windows.obj`; strictly 16 `kernel32.dll` imports, 0 CRT/libc symbols, native `@__chkstk` stack probe, AVX2/BMI2 SIMD verified via `llvm-objdump`.
 
 ### Disk-Backed Fingerprint Set Syscalls & Exports (All 4 Backends)
 - `SYS_ftruncate`: Darwin `201` (`0x20000c9` on x86_64), x86_64-linux `77`, riscv64-linux `46`.

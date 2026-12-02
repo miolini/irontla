@@ -77,6 +77,11 @@ declare void @checker_set_continue(i32)
 declare void @checker_set_tool(i32)
 declare void @checker_set_dump_dot(ptr)
 declare void @checker_set_diskfp(ptr)
+declare void @checker_set_checkpoint(ptr)
+declare void @checker_set_recover(ptr)
+declare void @checker_set_coverage(i64)
+declare void @checker_set_dfid(i64)
+declare i32  @tlatex_render(ptr, ptr, i64, ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 
@@ -154,6 +159,12 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.std_SequencesExt  = private unnamed_addr constant [13 x i8] c"SequencesExt\00"
 @.std_FiniteSetsExt = private unnamed_addr constant [14 x i8] c"FiniteSetsExt\00"
 @.std_Functions     = private unnamed_addr constant [10 x i8] c"Functions\00"
+@.std_BagsExt       = private unnamed_addr constant [8 x i8] c"BagsExt\00"
+@.std_Graphs        = private unnamed_addr constant [7 x i8] c"Graphs\00"
+@.std_Relations     = private unnamed_addr constant [10 x i8] c"Relations\00"
+@.sub_tex1          = private unnamed_addr constant [7 x i8] c"tlatex\00"
+@.sub_tex2          = private unnamed_addr constant [12 x i8] c"tla2tex.TLA\00"
+@.str_ext_tex       = private unnamed_addr constant [5 x i8] c".tex\00"
 
 ; Error messages
 @.err_unknown_opt  = private unnamed_addr constant [29 x i8] c"Error: Unrecognized option: \00"
@@ -360,7 +371,16 @@ t12:
   br i1 %c12, label %yes, label %t13
 t13:
   %c13 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Functions, i64 9)
-  ret i1 %c13
+  br i1 %c13, label %yes, label %t14
+t14:
+  %c14 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_BagsExt, i64 7)
+  br i1 %c14, label %yes, label %t15
+t15:
+  %c15 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Graphs, i64 6)
+  br i1 %c15, label %yes, label %t16
+t16:
+  %c16 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Relations, i64 9)
+  ret i1 %c16
 yes:
   ret i1 true
 }
@@ -828,6 +848,11 @@ entry:
   %cli_flags_p  = alloca i32, align 4
   %arg_idx_p    = alloca i32, align 4
   %ok_p         = alloca i1, align 1
+  %tex_out_p    = alloca ptr, align 8
+  %ckpt_p       = alloca ptr, align 8
+  %recover_p    = alloca ptr, align 8
+  %coverage_p   = alloca i64, align 8
+  %dfid_p       = alloca i64, align 8
 
   %src_len_p    = alloca i64, align 8
   %ntok_p       = alloca i64, align 8
@@ -854,6 +879,11 @@ entry:
   store i64 0, ptr %max_depth_p, align 8
   store i32 0, ptr %cli_flags_p, align 4
   store i32 1, ptr %arg_idx_p, align 4
+  store ptr null, ptr %tex_out_p, align 8
+  store ptr null, ptr %ckpt_p, align 8
+  store ptr null, ptr %recover_p, align 8
+  store i64 0, ptr %coverage_p, align 8
+  store i64 0, ptr %dfid_p, align 8
 
   ; --- Check companion subcommand in argv[1] ---
   %has_a1 = icmp sgt i32 %argc, 1
@@ -895,10 +925,21 @@ chk_sub_repl:
   %is_repl1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_repl1)
   %is_repl2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_repl2)
   %is_repl = or i1 %is_repl1, %is_repl2
-  br i1 %is_repl, label %set_sub_repl, label %arg_loop
+  br i1 %is_repl, label %set_sub_repl, label %chk_sub_tex
 
 set_sub_repl:
   store i32 3, ptr %subcmd_p, align 4
+  store i32 2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_sub_tex:
+  %is_tex1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_tex1)
+  %is_tex2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_tex2)
+  %is_tex = or i1 %is_tex1, %is_tex2
+  br i1 %is_tex, label %set_sub_tex, label %arg_loop
+
+set_sub_tex:
+  store i32 4, ptr %subcmd_p, align 4
   store i32 2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
@@ -918,7 +959,18 @@ arg_body:
 parse_pos:
   %cur_spec = load ptr, ptr %spec_arg_p, align 8
   %has_spec = icmp ne ptr %cur_spec, null
-  br i1 %has_spec, label %err_multi_spec, label %set_spec
+  br i1 %has_spec, label %pos_second, label %set_spec
+
+pos_second:
+  %pos_sc = load i32, ptr %subcmd_p, align 4
+  %pos_is_tex = icmp eq i32 %pos_sc, 4
+  br i1 %pos_is_tex, label %set_tex_out, label %err_multi_spec
+
+set_tex_out:
+  store ptr %arg, ptr %tex_out_p, align 8
+  %idx_tx1 = add i32 %idx, 1
+  store i32 %idx_tx1, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 err_multi_spec:
   call void @io_write_cstr(i32 2, ptr @.err_multi_spec)
@@ -1153,7 +1205,7 @@ dump_take_1:
 
 chk_diskfp:
   %is_dfp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_diskfp)
-  br i1 %is_dfp, label %do_diskfp, label %chk_noop_flag
+  br i1 %is_dfp, label %do_diskfp, label %chk_ckpt
 
 do_diskfp:
   %dfp_n = add i32 %idx, 1
@@ -1167,6 +1219,93 @@ read_diskfp:
   store ptr %df_val, ptr %diskfp_p, align 8
   %idx_df2 = add i32 %idx, 2
   store i32 %idx_df2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_ckpt:
+  %is_ckp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_checkpoint)
+  br i1 %is_ckp, label %do_ckpt, label %chk_recover
+
+do_ckpt:
+  %ck_n = add i32 %idx, 1
+  %ck_oob = icmp sge i32 %ck_n, %argc
+  br i1 %ck_oob, label %err_missing_arg, label %read_ckpt
+
+read_ckpt:
+  %ck64 = sext i32 %ck_n to i64
+  %ck_slot = getelementptr inbounds ptr, ptr %argv, i64 %ck64
+  %ck_val = load ptr, ptr %ck_slot, align 8
+  store ptr %ck_val, ptr %ckpt_p, align 8
+  %idx_ck2 = add i32 %idx, 2
+  store i32 %idx_ck2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_recover:
+  %is_rcv = call i1 @rt_cstreq(ptr %arg, ptr @.fl_recover)
+  br i1 %is_rcv, label %do_recover, label %chk_coverage
+
+do_recover:
+  %rc_n = add i32 %idx, 1
+  %rc_oob = icmp sge i32 %rc_n, %argc
+  br i1 %rc_oob, label %err_missing_arg, label %read_recover
+
+read_recover:
+  %rc64 = sext i32 %rc_n to i64
+  %rc_slot = getelementptr inbounds ptr, ptr %argv, i64 %rc64
+  %rc_val = load ptr, ptr %rc_slot, align 8
+  store ptr %rc_val, ptr %recover_p, align 8
+  %idx_rc2 = add i32 %idx, 2
+  store i32 %idx_rc2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_coverage:
+  %is_cov = call i1 @rt_cstreq(ptr %arg, ptr @.fl_coverage)
+  br i1 %is_cov, label %do_coverage, label %chk_dfid
+
+do_coverage:
+  %cv_n = add i32 %idx, 1
+  %cv_oob = icmp sge i32 %cv_n, %argc
+  br i1 %cv_oob, label %err_missing_arg, label %read_coverage
+
+read_coverage:
+  %cv64 = sext i32 %cv_n to i64
+  %cv_slot = getelementptr inbounds ptr, ptr %argv, i64 %cv64
+  %cv_str = load ptr, ptr %cv_slot, align 8
+  %cv_len = call i64 @rt_strlen(ptr %cv_str)
+  store i1 false, ptr %ok_p, align 1
+  %cv_val = call i64 @str_to_i64(ptr %cv_str, i64 %cv_len, ptr %ok_p)
+  %cv_ok = load i1, ptr %ok_p, align 1
+  %cv_pos = icmp sge i64 %cv_val, 0
+  %cv_valid = and i1 %cv_ok, %cv_pos
+  %cv_m = select i1 %cv_valid, i64 %cv_val, i64 0
+  %cv_enc = add i64 %cv_m, 1
+  store i64 %cv_enc, ptr %coverage_p, align 8
+  %idx_cv2 = add i32 %idx, 2
+  store i32 %idx_cv2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_dfid:
+  %is_dfi = call i1 @rt_cstreq(ptr %arg, ptr @.fl_dfid)
+  br i1 %is_dfi, label %do_dfid, label %chk_noop_flag
+
+do_dfid:
+  %df_n = add i32 %idx, 1
+  %df_oob = icmp sge i32 %df_n, %argc
+  br i1 %df_oob, label %err_missing_arg, label %read_dfid
+
+read_dfid:
+  %dfi64 = sext i32 %df_n to i64
+  %dfi_slot = getelementptr inbounds ptr, ptr %argv, i64 %dfi64
+  %dfi_str = load ptr, ptr %dfi_slot, align 8
+  %dfi_len = call i64 @rt_strlen(ptr %dfi_str)
+  store i1 false, ptr %ok_p, align 1
+  %dfi_val = call i64 @str_to_i64(ptr %dfi_str, i64 %dfi_len, ptr %ok_p)
+  %dfi_ok = load i1, ptr %ok_p, align 1
+  %dfi_pos = icmp sge i64 %dfi_val, 1
+  %dfi_valid = and i1 %dfi_ok, %dfi_pos
+  %dfi_m = select i1 %dfi_valid, i64 %dfi_val, i64 100
+  store i64 %dfi_m, ptr %dfid_p, align 8
+  %idx_dfi2 = add i32 %idx, 2
+  store i32 %idx_dfi2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 do_aot:
@@ -1375,7 +1514,29 @@ paths_merged:
 
 chk_pcal_subcmd:
   %is_pcal_cmd = icmp eq i32 %subcmd, 2
-  br i1 %is_pcal_cmd, label %do_pcal_subcmd, label %lex_main
+  br i1 %is_pcal_cmd, label %do_pcal_subcmd, label %chk_tex_subcmd
+
+chk_tex_subcmd:
+  %is_tex_cmd = icmp eq i32 %subcmd, 4
+  br i1 %is_tex_cmd, label %do_tex_subcmd, label %lex_main
+
+do_tex_subcmd:
+  %tex_slen = load i64, ptr %src_len_p, align 8
+  %tex_out0 = load ptr, ptr %tex_out_p, align 8
+  %tex_has_out = icmp ne ptr %tex_out0, null
+  br i1 %tex_has_out, label %tex_run, label %tex_default_out
+
+tex_default_out:
+  %tex_dflt = call ptr @str_concat2(ptr %perm_arena, ptr %spec_raw, i64 %spec_base_len, ptr @.str_ext_tex, i64 4)
+  br label %tex_run
+
+tex_run:
+  %tex_out = phi ptr [ %tex_out0, %do_tex_subcmd ], [ %tex_dflt, %tex_default_out ]
+  %tex_rc = call i32 @tlatex_render(ptr %perm_arena, ptr %src_buf, i64 %tex_slen, ptr %tex_out)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %tex_rc
 
 do_pcal_subcmd:
   %pcal_slen = load i64, ptr %src_len_p, align 8
@@ -1617,6 +1778,14 @@ after_seed:
   call void @checker_set_dump_dot(ptr %dd_v)
   %df_v = load ptr, ptr %diskfp_p, align 8
   call void @checker_set_diskfp(ptr %df_v)
+  %ckp_v = load ptr, ptr %ckpt_p, align 8
+  call void @checker_set_checkpoint(ptr %ckp_v)
+  %rcv_v = load ptr, ptr %recover_p, align 8
+  call void @checker_set_recover(ptr %rcv_v)
+  %cov_v = load i64, ptr %coverage_p, align 8
+  call void @checker_set_coverage(i64 %cov_v)
+  %dfi_v2 = load i64, ptr %dfid_p, align 8
+  call void @checker_set_dfid(i64 %dfi_v2)
   %chk_rc = call i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)

@@ -35,7 +35,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 1, i64 %fd64, ptr %buf, i64 %len)
   ret i64 %ret
 }
@@ -46,7 +46,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 0, i64 %fd64, ptr %buf, i64 %len)
   ret i64 %ret
 }
@@ -68,7 +68,7 @@ entry:
   %mode64 = zext i32 %mode to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 257, i64 -100, ptr %path, i64 %flags64, i64 %mode64)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -80,7 +80,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 3, i64 %fd64)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -92,7 +92,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 5, i64 %fd64, ptr %statbuf)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -122,7 +122,7 @@ entry:
   %w64 = sext i32 %whence to i64
   %ret = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 8, i64 %fd64, i64 %offset, i64 %w64)
   ret i64 %ret
 }
@@ -140,7 +140,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %raw = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 9, ptr %addr, i64 %len, i64 %prot64, i64 %flags64, i64 %fd64, i64 %offset)
   %is_err = icmp ugt i64 %raw, -4096
   %ok_raw = select i1 %is_err, i64 0, i64 %raw
@@ -163,7 +163,7 @@ define i32 @sys_munmap(ptr %addr, i64 %len) {
 entry:
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 11, ptr %addr, i64 %len)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -175,7 +175,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 77, i64 %fd64, i64 %len)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -193,7 +193,7 @@ define i32 @sys_fork() {
 entry:
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 57)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -205,7 +205,7 @@ entry:
   %pid64 = sext i32 %pid to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 61, i64 %pid64, ptr %status, i64 0, ptr null)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -224,7 +224,7 @@ entry:
   %val64 = zext i32 %val to i64
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 202, ptr %addr, i64 0, i64 %val64, ptr null, ptr null, i64 0)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -235,7 +235,7 @@ define i32 @sys_ulock_wake_all(ptr %addr) {
 entry:
   %ret64 = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 202, ptr %addr, i64 1, i64 2147483647, ptr null, ptr null, i64 0)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -251,7 +251,7 @@ entry:
   store i64 0, ptr %p1, align 8
   %rc = call i64 asm sideeffect
     "syscall",
-    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{cc},~{memory}"
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 204, i64 0, i64 16, ptr %mask)
   %ok = icmp sgt i64 %rc, 0
   br i1 %ok, label %count_bits, label %fallback

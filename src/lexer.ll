@@ -113,6 +113,12 @@ declare void @io_write_nl(i32)
 @.bs_leq         = private unnamed_addr constant [3 x i8] c"leq"
 @.bs_geq         = private unnamed_addr constant [3 x i8] c"geq"
 @.bs_equiv       = private unnamed_addr constant [5 x i8] c"equiv"
+@.bs_prec        = private unnamed_addr constant [4 x i8] c"prec"
+@.bs_succ        = private unnamed_addr constant [4 x i8] c"succ"
+@.bs_oplus       = private unnamed_addr constant [5 x i8] c"oplus"
+@.bs_sqcap       = private unnamed_addr constant [5 x i8] c"sqcap"
+@.bs_sqcup       = private unnamed_addr constant [5 x i8] c"sqcup"
+@.bs_otimes      = private unnamed_addr constant [6 x i8] c"otimes"
 
 @.err_lex_prefix = private unnamed_addr constant [20 x i8] c"Lexer error at line\00"
 @.err_lex_col    = private unnamed_addr constant [7 x i8]  c", col \00"
@@ -612,6 +618,7 @@ entry:
     i64 3, label %len3
     i64 4, label %len4
     i64 5, label %len5
+    i64 6, label %len6
     i64 8, label %len8
     i64 9, label %len9
   ]
@@ -689,9 +696,17 @@ c_lnot:
   br i1 %b_lnot, label %r_NOT, label %c_land
 c_land:
   %b_land = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_land, i64 4)
-  br i1 %b_land, label %r_AND, label %unknown
+  br i1 %b_land, label %r_AND, label %c_prec
+c_prec:
+  %b_prec = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_prec, i64 4)
+  br i1 %b_prec, label %r_UINFIX, label %c_succ
+c_succ:
+  %b_succ = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_succ, i64 4)
+  br i1 %b_succ, label %r_UINFIX, label %unknown
 r_AND:
   ret i32 81
+r_UINFIX:
+  ret i32 120
 
 len5:
   %b_notin = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_notin, i64 5)
@@ -706,9 +721,22 @@ c_times:
   br i1 %b_times, label %r_CROSS, label %c_equiv
 c_equiv:
   %b_equiv = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_equiv, i64 5)
-  br i1 %b_equiv, label %r_IFF, label %unknown
+  br i1 %b_equiv, label %r_IFF, label %c_oplus
+c_oplus:
+  %b_oplus = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_oplus, i64 5)
+  br i1 %b_oplus, label %r_UINFIX, label %c_sqcap
+c_sqcap:
+  %b_sqcap = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_sqcap, i64 5)
+  br i1 %b_sqcap, label %r_UINFIX, label %c_sqcup
+c_sqcup:
+  %b_sqcup = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_sqcup, i64 5)
+  br i1 %b_sqcup, label %r_UINFIX, label %unknown
 r_IFF:
   ret i32 85
+
+len6:
+  %b_otimes = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_otimes, i64 6)
+  br i1 %b_otimes, label %r_UINFIX, label %unknown
 
 len8:
   %b_subseteq = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_subseteq, i64 8)
@@ -1297,6 +1325,13 @@ bad_bs:
 emit_bs:
   %full_len64 = sub i64 %wend, %start_pos
   %full_len32 = trunc i64 %full_len64 to i32
+  %is_ui = icmp eq i32 %tok_kind, 120
+  br i1 %is_ui, label %bs_intern, label %bs_no_intern
+bs_intern:
+  %bs_sym = call i32 @intern_str(ptr %text_ptr, i64 %full_len64)
+  call void @lex_emit(ptr %ls, i32 120, i32 %bs_sym, i64 0, ptr %text_ptr, i32 %full_len32, i32 %start_line, i32 %start_col)
+  ret void
+bs_no_intern:
   call void @lex_emit(ptr %ls, i32 %tok_kind, i32 0, i64 0, ptr %text_ptr, i32 %full_len32, i32 %start_line, i32 %start_col)
   ret void
 }
@@ -1510,11 +1545,27 @@ tok_prime:
   br label %main_loop
 
 tok_plus:
+  %is_pp = icmp eq i8 %c1, 43 ; '+'
+  br i1 %is_pp, label %do_pp, label %do_plus
+do_pp:
+  call void @lex_adv(ptr %ls, i64 2)
+  %pp_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %pp_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+do_plus:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 92, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
 
 tok_star:
+  %is_ss = icmp eq i8 %c1, 42 ; '*'
+  br i1 %is_ss, label %do_ss, label %do_star
+do_ss:
+  call void @lex_adv(ptr %ls, i64 2)
+  %ss_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %ss_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+do_star:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 94, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
@@ -1555,7 +1606,15 @@ do_and:
   br label %main_loop
 chk_neq:
   %is_neq = icmp eq i8 %c1, 61 ; '='
-  br i1 %is_neq, label %do_neq, label %bad_char
+  br i1 %is_neq, label %do_neq, label %chk_ss2
+chk_ss2:
+  %is_sl2 = icmp eq i8 %c1, 47 ; '/'
+  br i1 %is_sl2, label %do_sl2, label %bad_char
+do_sl2:
+  call void @lex_adv(ptr %ls, i64 2)
+  %sl_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %sl_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
 do_neq:
   call void @lex_adv(ptr %ls, i64 2)
   call void @lex_emit(ptr %ls, i32 87, i32 0, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
@@ -1592,6 +1651,14 @@ dash_emit:
   call void @lex_emit(ptr %ls, i32 2, i32 0, i64 0, ptr %text_ptr, i32 %dlen32, i32 %line, i32 %col)
   br label %main_loop
 do_minus:
+  %is_mm = icmp eq i8 %c1, 45 ; '-'
+  br i1 %is_mm, label %do_mm, label %do_m1
+do_mm:
+  call void @lex_adv(ptr %ls, i64 2)
+  %mm_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %mm_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+do_m1:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 93, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
