@@ -31,8 +31,9 @@ This document is the single source of truth for:
 | `src/parser.ll` | Phase 2: Parser | Recursive-descent + precedence-climbing TLA+ module parser (including indentation-sensitive `/\` and `\/` bulleted lists) and `.cfg` parser producing arena-allocated `%Module` / `%Config` / `%AstNode`. |
 | `src/value.ll` | Phase 2: Value | Canonical TLA+ `%Val` constructors, total structural ordering (`@val_cmp`), structural equality (`@val_eq`), canonical 64-bit fingerprinting (`@val_hash`, `@state_fp`), set/record/function canonicalization, and TLC-style pretty-printing (`@val_print`, `@state_print`). |
 | `src/eval.ll` | Phase 2: Eval | Pure expression evaluator (`@eval_expr`), standard library operators (`Naturals`, `Integers`, `Sequences`, `FiniteSets`, `TLC`, `Bags`), and nondeterministic state/action enumerator (`@eval_init`, `@eval_next`). |
-| `src/checker.ll` | Phase 2: Checker | BFS state-space explorer, 64-bit fingerprint deduplication, parent-index trace reconstruction, `CONSTRAINT` filtering, invariant & deadlock checking, TLC-compatible output reporting. |
-| `src/main.ll` | Phase 2: CLI | `@irontla_main(i32 %argc, ptr %argv)` CLI flag parsing matching `tlc2.TLC`, `.tla`/`.cfg` file discovery & loading, `EXTENDS`/`INSTANCE` resolution, `CONSTANT` binding, invoking `@checker_run`, and returning exact TLC exit codes. |
+| `src/checker.ll` | Phase 2: Checker | Zero-copy streaming BFS explorer, factored product-group symmetry + NEON orbit cache + canonical fallback (`|G| > 256`), persistent futex-synchronized `-workers N`/`auto` pool, `-noTrace` ping-pong arenas, invariant & deadlock checking, TLC-compatible reporting. |
+| `src/codegen.ll` | Phase 2: AOT | AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting standalone specialized `.ll` modules directly via raw syscalls. |
+| `src/main.ll` | Phase 2: CLI | `@irontla_main(i32 %argc, ptr %argv)` CLI flag parsing matching `tlc2.TLC` (plus `-noTrace`, `--aot <out.ll>`, `-workers auto`), `.tla`/`.cfg` discovery & loading, `EXTENDS`/`INSTANCE` resolution, `CONSTANT` binding, invoking `@checker_run` or `@codegen_emit_ll`, and returning exact TLC exit codes. |
 
 ---
 
@@ -231,10 +232,20 @@ Parsed `.cfg` configuration merged with CLI flags.
 | 30..39 | `AST_RECORD = 30`, `AST_RECORD_SET = 31`, `AST_FIELD = 32`, `AST_FIELD_ACCESS = 33`, `AST_FUNC_DEF = 34`, `AST_FUNC_SET = 35`, `AST_FUNC_APP = 36`, `AST_EXCEPT = 37`, `AST_EXCEPT_SPEC = 38` |
 | 40..49 | `AST_CALL = 40`, `AST_MODULE_REF = 41`, `AST_OP_DEF = 42`, `AST_INSTANCE = 43`, `AST_SUBST = 44`, `AST_STUTTER = 45` (`[A]_v` / `<<A>>_v`), `AST_TEMPORAL = 46` (`[]P`, `<>P`) |
 
-### 4.4 Unary & Binary Operator Sub-kinds (`UOP_*`, `BOP_*`)
+### 4.4 Unary & Binary Operator Sub-kinds (`UOP_*`, `BOP_*`) & `%AstNode.flags`
 - `UOP_NOT = 1`, `UOP_NEG = 2`, `UOP_SUBSET = 3`, `UOP_UNION = 4`, `UOP_DOMAIN = 5`, `UOP_ENABLED = 6`, `UOP_UNCHANGED = 7`, `UOP_BOX = 8`, `UOP_DIAMOND = 9`
 - `BOP_AND = 1`, `BOP_OR = 2`, `BOP_IMPLIES = 3`, `BOP_IFF = 4`, `BOP_EQ = 5`, `BOP_NEQ = 6`, `BOP_LT = 7`, `BOP_LE = 8`, `BOP_GT = 9`, `BOP_GE = 10`, `BOP_ADD = 11`, `BOP_SUB = 12`, `BOP_MUL = 13`, `BOP_DIV = 14`, `BOP_MOD = 15`, `BOP_POW = 16`, `BOP_DOTDOT = 17`, `BOP_IN = 18`, `BOP_NOTIN = 19`, `BOP_SUBSETEQ = 20`, `BOP_CUP = 21`, `BOP_CAP = 22`, `BOP_SETMINUS = 23`, `BOP_CROSS = 24`, `BOP_CONCAT = 25`, `BOP_COLONGT = 26`, `BOP_ATAT = 27`, `BOP_LEADSTO = 28`
 - `QUANT_FORALL = 1`, `QUANT_EXISTS = 2`
+- **`%AstNode.flags` bits**:
+  - `AST_FLAG_LOCAL = 1`, `AST_FLAG_RECURSIVE = 2`, `AST_FLAG_CFG_OVERRIDE = 4`, `AST_FLAG_TUPLE_BOUND = 8`, `AST_FLAG_ASSUME = 16`
+  - Load-time resolution & bytecode flags (set by `@eval_resolve_module`):
+    - `AST_FLAG_RES_VAR = 64` (`int_val` = state var index)
+    - `AST_FLAG_RES_CONST = 128` (`child2` = `%Val*`)
+    - `AST_FLAG_RES_OP = 256` (`child2` = 0-arg `%AstNode*`)
+    - `AST_FLAG_RES_CALL = 512` (`child2` = target `%AstNode*`)
+    - `AST_FLAG_RES_BUILTIN = 1024` (`int_val` = builtin ID `1..25`)
+    - `AST_FLAG_RES_LOCAL = 2048` (shadowed local variable -> O(1) `@g_loc_vals[sym_id]` load)
+    - `AST_FLAG_HAS_BC = 4096` (compiled bytecode chunk in `@g_bc_keys`/`@g_bc_chunks` side-table)
 
 ### 4.5 TLC Exit Codes (`EC_*`)
 *(To be cross-checked against `@researcher`'s `research/cli_spec.md` once posted.)*
@@ -360,16 +371,30 @@ declare i32 @eval_init(ptr %arena, ptr %mod, ptr %init_node, ptr %out_list)
 ; Returns 0 on success, non-zero on runtime error.
 declare i32 @eval_next(ptr %arena, ptr %mod, ptr %cur_state, ptr %next_node, ptr %out_list)
 
+; Zero-copy streaming next-state enumeration: invokes %cb_fn(%cb_ctx, %cand_state) -> i32
+; directly on a stack-allocated mutable %State (with %cand_state->fp precomputed).
+; Returns >= 0 (number of successors streamed; 0 = deadlock), or < 0 on eval error.
+declare i64 @eval_next_cb(ptr %arena, ptr %mod, ptr %next_node, ptr %cur_state, ptr %cb_fn, ptr %cb_ctx)
+
+; Invalidate the per-state 0-arg operator cache (called before resetting scratch_arena).
+declare void @eval_clear_state_cache()
+
 ; Resolve SPECIFICATION Spec == Init /\ [][Next]_vars into out_init_node and out_next_node.
 ; Returns 0 on success, non-zero on error.
 declare i32 @eval_resolve_spec(ptr %mod, i32 %spec_sym, ptr %out_init_node, ptr %out_next_node)
 
-; Populate %Module.const_vals from %Config.const_assigns. Returns 0 on success, non-zero on error.
+; Populate %Module.const_vals from %Config.const_assigns and run load-time AST resolution + bytecode compilation.
 declare i32 @eval_bind_constants(ptr %arena, ptr %mod, ptr %cfg)
 ```
 
 ### 5.5 `src/checker.ll`
 ```llvm
+; Configure worker count (1 = single-process fast path, 2..16 = persistent parallel worker pool).
+declare void @checker_set_workers(i32 %n)
+
+; Enable/disable frontier-only ping-pong state arenas (-noTrace).
+declare void @checker_set_no_trace(i32 %enabled)
+
 ; Run BFS model checking on %mod with %cfg.
 ; Prints TLC-compatible progress, counterexample trace (if any), and summary statistics.
 ; Returns TLC exit code (0 = success, 11 = deadlock, 12 = invariant violation, 10 = eval error).
@@ -380,6 +405,13 @@ declare i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
 ```llvm
 ; Entrypoint called by runtime/sys.ll `_start`.
 declare i32 @irontla_main(i32 %argc, ptr %argv)
+```
+
+### 5.7 `src/codegen.ll`
+```llvm
+; Emit a standalone, compilable specialized LLVM IR (.ll) file for %mod / %cfg to %out_path.
+; Returns 0 on success, non-zero on I/O error.
+declare i32 @codegen_emit_ll(ptr %arena, ptr %mod, ptr %cfg, ptr %out_path)
 ```
 
 ---
@@ -393,16 +425,17 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
 target triple = "arm64-apple-macosx14.0.0"
 ```
 
-Compilation and linking (handled by root `Makefile`):
-- Compile each `.ll`: `clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o`
+Compilation and linking (handled by root `Makefile`, whole-program LLVM IR LTO):
 - Verify IR syntax: `/opt/homebrew/opt/llvm/bin/llvm-as <file>.ll -o /dev/null`
-- Link: `clang -nostdlib -lSystem -e _start <objs...> -o build/irontla`
+- Whole-program LTO link & optimize: `llvm-link runtime/*.ll src/*.ll -o build/irontla.bc` -> `opt --disable-simplify-libcalls --internalize-public-api-list=start -passes='internalize,default<O3>'` -> `llc -O3 -mcpu=native -filetype=obj -relocation-model=pic`
+- Final link: `clang -nostdlib -lSystem -e _start build/irontla.o -o build/irontla` (0 undefined libc symbols)
+- Per-module compile check: `clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o`
 
 ### Runtime Structs (included in `src/abi.ll`)
 ```llvm
 %Arena = type { ptr, i64, i64 }       ; 24 bytes: { base, used, cap }
 %Buf   = type { ptr, i64, i64 }       ; 24 bytes: { data, len, cap }
-%FpSet = type { ptr, i64, i64, i1 }   ; 32 bytes: { table, cap, count, has_zero }
+%FpSet = type { ptr, i64, i64, i1 }   ; 32 bytes: { table, cap, count, has_zero } (tail byte 25 = is_swiss)
 ```
 
 ### Exported Runtime Functions (`runtime/*.ll`)
@@ -416,7 +449,14 @@ declare i32  @sys_fstat(i32 %fd, ptr %statbuf)
 declare i64  @sys_file_size(i32 %fd)
 declare i64  @sys_lseek(i32 %fd, i64 %offset, i32 %whence)
 declare ptr  @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
+declare ptr  @sys_mmap_shared(i64 %len)
 declare i32  @sys_munmap(ptr %addr, i64 %len)
+declare i32  @sys_fork()
+declare i32  @sys_wait4(i32 %pid, ptr %status)
+declare void @sys_sched_yield()
+declare i32  @sys_ncpu()
+declare i32  @sys_ulock_wait(ptr %addr, i32 %val)
+declare i32  @sys_ulock_wake_all(ptr %addr)
 declare void @sys_exit(i32 %code) noreturn
 
 ; runtime/mem.ll
@@ -456,9 +496,14 @@ declare i64  @fnv1a_64(ptr %data, i64 %len)
 declare i64  @hash_mix64(i64 %x)
 declare i64  @hash_bytes(ptr %data, i64 %len)
 declare i64  @hash_combine(i64 %h1, i64 %h2)
-declare i32  @fp_set_init(ptr %set, i64 %init_cap)
+declare i32  @fp_set_init(ptr %set, i64 %init_cap)      ; NEON 16-way SwissTable (87.5% load)
+declare i32  @fp_set_init_shared(ptr %set, i64 %cap_pow2) ; lock-free MAP_SHARED atomic table
 declare i32  @fp_set_insert(ptr %set, i64 %fp)          ; 1 if new, 0 if already present
+declare i32  @fp_set_insert_atomic(ptr %set, i64 %fp)   ; lock-free cmpxchg insert
+declare void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n) ; prefetch-pipelined batch insert
+declare void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n)
 declare i32  @fp_set_contains(ptr %set, i64 %fp)        ; 1 if present, 0 if not
+declare i32  @fp_set_contains_atomic(ptr %set, i64 %fp)
 declare i64  @fp_set_count(ptr %set)
 declare void @fp_set_free(ptr %set)
 declare i32  @intern_str(ptr %buf, i64 %len)            ; returns unique i32 symbol ID >= 1
@@ -507,3 +552,30 @@ declare i32  @abi_verify_sizes()
    - Store discovered `%State*` pointers in a contiguous growable array `states[]` (index `0..distinct-1`).
    - BFS queue head is simply an integer index `head` advancing from `0` to `distinct` — no separate queue structure needed!
    - When a state violates an invariant or deadlocks, walk `idx -> states[idx]->parent_idx` until `-1`, reverse the path, and print `State 1: <Initial predicate>`, `State 2: <Action>`, ..., with `/\ var = val` lines matching TLC's output format.
+
+---
+
+## 8. v1–v7 High-Performance Runtime Subsystems
+
+1. **Canonical Static Scalar Pools & Lock-Free `MAP_SHARED` Record Hash-Consing (`src/value.ll`)**:
+   - `@G_VAL_FALSE`, `@G_VAL_TRUE`, `@G_SMALL_INTS[144]` (`-16..127`), `@G_STR_VALS[1024]`, and `@G_MODEL_VALS[1024]` are static writable globals (so `@val_hash` lazily caches their 64-bit hashes once in place). Every canonical scalar has a unique pointer (`0` arena allocs, 1-cycle pointer equality in `@val_eq`, `0` copy in `@val_deep_copy_shared`).
+   - Canonical-scalar `VAL_RECORD`s (`len <= 8`, canonical `VAL_STR` keys and static scalar values) are interned in a lock-free 4096-slot direct-mapped table + 4 MB `MAP_SHARED` bump pool (`@G_REC_POOL`, pre-initialized before any `fork()` via `@rec_pool_ensure` in `@state_fp`).
+   - `@val_set_insert_one` and `@val_func_except` update commutative hash sums (`%Val.b`) and cached hashes in **O(1)**; `@val_set_contains`, `@val_func_apply`, and `@val_func_except` use direct `i64` scalar fast-paths; `@val_set_subseteq` and `@val_set_intersect` use 64-bit bitmasks for small (`<= 64`) homogeneous `VAL_INT`/`VAL_MODEL` sets (`a < 64`).
+
+2. **Load-Time Resolution, Bytecode VM & Zero-Copy Streaming Evaluation (`src/eval.ll`)**:
+   - `@eval_resolve_module` annotates ASTs with `AST_FLAG_RES_*` and `AST_FLAG_RES_LOCAL` (indexed into a flat `@g_loc_vals[1024]` register file) and compiles hot predicates, guards, `AST_SET_FILTER` bodies, and single-bound `\A`/`\E` quantifiers into linear 16-byte `%BcInst` bytecode (`BC_LOAD_LOCAL_FIELD`, `BC_FORALL`, `BC_EXISTS`, etc.) stored in `@g_bc_keys`/`@g_bc_chunks` (`AST_FLAG_HAS_BC = 4096`).
+   - `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save (`alloca [32 x ptr]`) and streams candidates directly into `%cb_fn` with zero `%StateList` allocations and zero cloning on duplicate/pruned branches.
+   - Pure 0-arg module operators are memoized in `perm_arena`; state-dependent pure 0-arg operators are cached per `cur_state` and invalidated via `@eval_clear_state_cache()`.
+
+3. **Factored Product-Group Symmetry, NEON Orbit Cache & Canonical Fallback (`src/checker.ll`)**:
+   - `@checker_build_sym_factor` detects 2 disjoint-domain model-only factor groups `G = G0 × G1` (`|G| <= 256`). Using `@val_sym_mask`, variables with mask `0`/`1`/`2` hash `1`/`|G0|`/`|G1|` times respectively; `VAL_SET` variables with mask `3` partition elements by mask and cache per-element `mask == 3` orbit vectors in a 512-entry direct-mapped cache accumulated via `<2 x i64>` NEON SIMD.
+   - For `|G| > 256`, `@checker_canon_relabel_fp` falls back to O(`|state|`) canonical first-appearance relabeling (1 fingerprint per state).
+   - Orbit fingerprints are inserted via prefetch-pipelined `@fp_set_insert_batch` / `@fp_set_insert_batch_atomic`.
+
+4. **Persistent Multi-Core Worker Pool & `-noTrace` Ping-Pong Arenas (`src/checker.ll`, `runtime/sys.ll`, `runtime/hash.ll`)**:
+   - When `-workers N` (`N > 1`) or `-workers auto` (`@sys_ncpu()` clamped to `1..8`) is active, `@checker_run` lazily forks `W - 1` persistent workers on the first BFS level with `frontier >= 64`.
+   - Workers synchronize via Darwin raw futexes (`@sys_ulock_wait` / `@sys_ulock_wake_all` on `MAP_SHARED` `level_gen`), dynamically cap active workers to `W_eff = clamp(front_len / 16, 2, W)`, claim work with guided self-scheduling (`batch = clamp(rem / (4*W), 1, 16)`), and deduplicate into a lock-free `MAP_SHARED` `%FpSet`.
+   - With `-noTrace`, single-worker BFS alternates two dedicated ping-pong arenas (`ping_arena` / `pong_arena`) at each depth boundary, resetting the previous level's arena immediately while keeping `state_arena` (constants & pure op cache) intact.
+
+5. **AOT Spec-to-LLVM-IR Compiler (`src/codegen.ll`)**:
+   - `--aot <out.ll>` invokes `@codegen_emit_ll` to emit a standalone compilable LLVM IR module containing constant-folded spec metadata (`@aot_spec_info`) and direct native LLVM IR invariant checkers (`@aot_check_inv_0..K`), written via raw macOS syscalls.

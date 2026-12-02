@@ -172,3 +172,16 @@ Finished in 00s at (<YYYY-MM-DD HH:MM:SS>)
    - **Deterministic counts with `-workers 1`:** With 1 worker, total `states generated`, `distinct states found`, and `depth` are deterministic for complete BFS runs. On error runs (`die_hard`, `tcommit_deadlock`, `missionaries_and_cannibals`), the shortest trace length is deterministic, though the exact `states generated` before halting depends on action/disjunct evaluation order.
 3. **Config Path Resolution:** In `tla2tools.jar` v1.7.4, passing a `-config` file outside the spec directory works cleanly with a relative path (resolved from CWD), whereas `SimpleFilenameToStream` can fail on some out-of-tree absolute `.cfg` paths. IronTLA should resolve both relative (CWD / spec-dir) and absolute `-config` paths cleanly.
 4. **Module Search Path:** Imported modules (`EXTENDS`, `INSTANCE`) are searched first in the main `.tla` file's parent directory, then in `TLA-Library` (if set), then in built-in standard modules (`Naturals`, `Integers`, `Sequences`, `FiniteSets`, `TLC`, `Bags`, `Reals`).
+
+
+---
+
+## 6. IronTLA v7 CLI Extensions
+
+In addition to full TLC v1.7.4 flag compatibility, IronTLA (`src/main.ll`) provides:
+
+| Flag | Argument | Semantics |
+| :--- | :--- | :--- |
+| `-workers auto` | *(keyword)* | Queries available CPU cores via `@sys_ncpu()` (Darwin `SYS_sysctl`), clamped to `min(ncpu, 8)`, and runs the persistent futex-synchronized parallel BFS worker pool. |
+| `-noTrace` | *(none)* | Enables frontier-only ping-pong state arenas (`ping_arena` / `pong_arena`), reclaiming explored BFS levels immediately after each depth completes for minimal peak RSS (counterexample trace reconstruction is disabled). |
+| `--aot` | `<out.ll>` | Invokes IronTLA's AOT spec-to-LLVM-IR compiler (`@codegen_emit_ll` in `src/codegen.ll`) to emit a standalone compilable LLVM IR module for the loaded spec & config, exiting `0` on success. |

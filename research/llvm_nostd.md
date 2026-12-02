@@ -21,19 +21,18 @@ target triple = "arm64-apple-macosx14.0.0"
 
 ## 3. Compiling & Linking in `no_std` Mode (Zero libc)
 
-### Compilation (per `.ll` file)
+### Whole-Program LLVM IR LTO Pipeline (`Makefile` default for `build/irontla` and `build/test_runtime`)
 ```sh
-clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o
+llvm-link runtime/*.ll src/*.ll -o build/irontla.bc
+opt --disable-simplify-libcalls --internalize-public-api-list=start -passes='internalize,default<O3>' build/irontla.bc -o build/irontla.opt.bc
+llc -O3 -mcpu=native -filetype=obj -relocation-model=pic build/irontla.opt.bc -o build/irontla.o
+clang -nostdlib -lSystem -e _start build/irontla.o -o build/irontla
 ```
-- **Important LLVM IR `-O2` gotcha**: Clang's `-fno-builtin` flag applies only to C/C++ frontends, not `.ll` inputs. Any `.ll` function containing a byte-copy/zero/strlen loop that LLVM's `LoopIdiomRecognize` pass could lower into libc `memcpy`/`memset`/`bzero`/`strlen` MUST carry the LLVM string attribute `"no-builtins"` (e.g. `attributes #0 = { "no-builtins" }`).
+- **Important LLVM IR `-O2`/`-O3` gotcha**: Clang's `-fno-builtin` flag applies only to C/C++ frontends, not `.ll` inputs. Any `.ll` function containing a byte-copy/zero/strlen loop that LLVM's `LoopIdiomRecognize` pass could lower into libc `memcpy`/`memset`/`bzero`/`strlen` MUST carry `"no-builtins"` (`attributes #0 = { "no-builtins" }`), and `opt` is invoked with `--disable-simplify-libcalls`.
+- Per-module compile check: `clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o`.
 - Optional IR verification: `/opt/homebrew/opt/llvm/bin/llvm-as <file>.ll -o /dev/null`.
-
-### Linking
-```sh
-clang -nostdlib -lSystem -e _start <objs...> -o build/irontla
-```
 - **Why `-lSystem` is required on macOS arm64**: Apple's `ld` and `dyld` refuse to load dynamic Mach-O executables that do not carry an `LC_LOAD_DYLIB` reference to `/usr/lib/libSystem.B.dylib` (`ld: dynamic executables or dylibs must link with libSystem.dylib`).
-- **Zero libc calls verified**: `nm -u build/irontla` reports **0** undefined symbols. Every OS interaction goes directly through arm64 `svc #0x80` inline assembly in `runtime/sys.ll`.
+- **Zero libc calls verified**: `nm -u build/irontla` reports **0** undefined symbols. Every OS interaction goes directly through arm64 `svc #0x80` inline assembly in `runtime/sys.ll` (with `={x0},={x1}` outputs so Darwin's `(x0, x1)` return pair is 100% safe under LTO inlining).
 - **Entry point**: LLVM symbol `@start` compiles to Mach-O `_start`. `dyld` invokes `_start` with `x0 = argc (i32)` and `x1 = argv (ptr)`. `@start` calls `@irontla_main(i32 %argc, ptr %argv)`, flushes buffered stdout/stderr via `@io_flush_all()`, and terminates via `@sys_exit(i32 %rc)`.
 
 ## 4. macOS arm64 Syscall ABI & Constants
@@ -41,26 +40,33 @@ clang -nostdlib -lSystem -e _start <objs...> -o build/irontla
 - **Instruction**: `svc #0x80`
 - **Syscall number register**: `x16` (plain positive BSD syscall number)
 - **Argument registers**: `x0, x1, x2, x3, x4, x5`
-- **Return register**: `x0`
-- **Error convention**: Carry flag (`C`) is set on error (`b.cs`), with positive `errno` in `x0`. Our wrappers negate `x0` (`b.cc 1f; neg x0, x0; 1:`) so integer-returning syscalls return `-errno` (`< 0`), and `@sys_mmap` returns `null` on error.
+- **Return register**: `x0` (and `x1` for `SYS_fork`: `x1 != 0` indicates child process)
+- **Error convention**: Carry flag (`C`) is set on error (`b.cs`), with positive `errno` in `x0`. Our wrappers negate `x0` (`b.cc 1f; neg x0, x0; 1:`) so integer-returning syscalls return `-errno` (`< 0`), and `@sys_mmap` / `@sys_mmap_shared` return `null` on error.
 
 ### Verified Syscall Numbers (`<sys/syscall.h>`)
 | Name | Number (`x16`) | Signature |
 |---|---:|---|
 | `SYS_exit` | `1` | `(i32 code) -> noreturn` |
+| `SYS_fork` | `2` | `() -> i32` (`x1 != 0` => returns `0` in child, child PID in parent) |
 | `SYS_read` | `3` | `(i32 fd, ptr buf, i64 len) -> i64` |
 | `SYS_write` | `4` | `(i32 fd, ptr buf, i64 len) -> i64` |
 | `SYS_open` | `5` | `(ptr path, i32 flags, i32 mode) -> i32` |
 | `SYS_close` | `6` | `(i32 fd) -> i32` |
+| `SYS_wait4` | `7` | `(i32 pid, ptr status, i32 options, ptr rusage) -> i32` |
 | `SYS_munmap` | `73` | `(ptr addr, i64 len) -> i32` |
 | `SYS_mmap` | `197` | `(ptr addr, i64 len, i32 prot, i32 flags, i32 fd, i64 off) -> ptr` |
 | `SYS_lseek` | `199` | `(i32 fd, i64 off, i32 whence) -> i64` |
+| `SYS_sysctl` | `202` | `(ptr mib, i32 namelen, ptr oldp, ptr oldlenp, ptr newp, i64 newlen) -> i32` |
 | `SYS_fstat64` | `339` | `(i32 fd, ptr statbuf) -> i32` |
+| `SYS_ulock_wait` | `515` | `(i32 op, ptr addr, i64 val, i32 timeout_us) -> i32` |
+| `SYS_ulock_wake` | `516` | `(i32 op, ptr addr, i64 wake_val) -> i32` |
 
 ### Verified Constants
 - `open` flags: `O_RDONLY = 0`, `O_WRONLY = 1`, `O_CREAT = 512 (0x200)`, `O_TRUNC = 1024 (0x400)`
 - `mmap` prot: `PROT_READ = 1`, `PROT_WRITE = 2`, `PROT_READ | PROT_WRITE = 3`
-- `mmap` flags: `MAP_PRIVATE = 2 (0x0002)`, `MAP_ANON = 4096 (0x1000)`, `MAP_PRIVATE | MAP_ANON = 4098 (0x1002)`
+- `mmap` flags: `MAP_SHARED = 1 (0x0001)`, `MAP_PRIVATE = 2 (0x0002)`, `MAP_ANON = 4096 (0x1000)`, `MAP_PRIVATE | MAP_ANON = 4098 (0x1002)`, `MAP_SHARED | MAP_ANON = 4097 (0x1001)`
+- `sysctl` MIBs: `CTL_HW = 6`, `HW_AVAILCPU = 25`, `HW_NCPU = 3`
+- `ulock` ops: `UL_COMPARE_AND_WAIT_SHARED = 3`, `ULF_WAKE_ALL = 0x100` (`UL_COMPARE_AND_WAIT_SHARED | ULF_WAKE_ALL = 0x103 = 259`)
 - macOS arm64 page size: `16384` (16 KiB)
 - `struct stat` (64-bit, `SYS_fstat64`): `sizeof = 144` bytes, `offsetof(st_mode) = 4`, `offsetof(st_size) = 96` (`i64`).
 
@@ -70,7 +76,7 @@ clang -nostdlib -lSystem -e _start <objs...> -o build/irontla
 ```llvm
 %Arena = type { ptr, i64, i64 }       ; 24 bytes: { base, used, cap }
 %Buf   = type { ptr, i64, i64 }       ; 24 bytes: { data, len, cap } (bytes)
-%FpSet = type { ptr, i64, i64, i1 }   ; 32 bytes: { table, cap, count, has_zero }
+%FpSet = type { ptr, i64, i64, i1 }   ; 32 bytes: { table, cap, count, has_zero } (tail byte 25 = is_swiss)
 ```
 
 ### `runtime/sys.ll`
@@ -83,7 +89,14 @@ declare i32  @sys_fstat(i32 %fd, ptr %statbuf)
 declare i64  @sys_file_size(i32 %fd)
 declare i64  @sys_lseek(i32 %fd, i64 %offset, i32 %whence)
 declare ptr  @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
+declare ptr  @sys_mmap_shared(i64 %len)                 ; 16KB-aligned MAP_SHARED|MAP_ANON
 declare i32  @sys_munmap(ptr %addr, i64 %len)
+declare i32  @sys_fork()                                ; 0 in child, child PID in parent, <0 on error
+declare i32  @sys_wait4(i32 %pid, ptr %status)
+declare void @sys_sched_yield()                         ; arm64 `yield` hint
+declare i32  @sys_ncpu()                                ; CTL_HW/HW_AVAILCPU clamped to 1..16 (fallback 4)
+declare i32  @sys_ulock_wait(ptr %addr, i32 %val)       ; cross-process Darwin futex wait
+declare i32  @sys_ulock_wake_all(ptr %addr)             ; cross-process Darwin futex wake all
 declare void @sys_exit(i32 %code) noreturn
 ; Entry point calls:
 declare i32  @irontla_main(i32 %argc, ptr %argv)
@@ -134,9 +147,14 @@ declare i64  @hash_mix64(i64 %x)
 declare i64  @hash_bytes(ptr %data, i64 %len)
 declare i64  @hash_combine(i64 %h1, i64 %h2)
 
-declare i32  @fp_set_init(ptr %set, i64 %init_cap)
+declare i32  @fp_set_init(ptr %set, i64 %init_cap)      ; NEON 16-way SwissTable (1-byte ctrl tags, 87.5% load)
+declare i32  @fp_set_init_shared(ptr %set, i64 %cap_pow2) ; lock-free MAP_SHARED atomic table
 declare i32  @fp_set_insert(ptr %set, i64 %fp)          ; 1 if new, 0 if already present
+declare i32  @fp_set_insert_atomic(ptr %set, i64 %fp)   ; lock-free cmpxchg insert
+declare void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n) ; prefetch-pipelined batch insert (8 ahead)
+declare void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n)
 declare i32  @fp_set_contains(ptr %set, i64 %fp)        ; 1 if present, 0 if not
+declare i32  @fp_set_contains_atomic(ptr %set, i64 %fp) ; atomic acquire lookup
 declare i64  @fp_set_count(ptr %set)
 declare void @fp_set_free(ptr %set)
 
