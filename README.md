@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="IronTLA — 100% Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
+<img src="docs/assets/banner.png" alt="IronTLA — 100% Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <br />
 
@@ -35,7 +35,7 @@
 ## Live Demo
 
 <div align="center">
-  <img src="docs/assets/terminal_demo.svg" alt="IronTLA Terminal Demo — SimplifiedFastPaxos, DieHard Trace, and AOT Emission" width="100%" />
+  <img src="docs/assets/terminal_demo.png" alt="IronTLA Terminal Demo — SimplifiedFastPaxos, DieHard Trace, and AOT Emission" width="100%" />
 </div>
 
 ---
@@ -45,7 +45,7 @@
 All benchmarks run head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples) on Apple Silicon (`arm64`), verifying **100% exact exit codes, state counts, depths, and shortest BFS counterexample traces**.
 
 <div align="center">
-  <img src="docs/assets/benchmarks.svg" alt="IronTLA vs Java TLC Wall-Clock Time and Peak RSS Benchmarks" width="100%" />
+  <img src="docs/assets/benchmarks.png" alt="IronTLA vs Java TLC Wall-Clock Time and Peak RSS Benchmarks" width="100%" />
 </div>
 
 ### Single-Worker Results (`-workers 1 -cleanup`, median of 3 runs)
