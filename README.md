@@ -27,7 +27,7 @@ An end-to-end, drop-in replacement for **TLA+ / TLC** implemented **100% in `no_
 | [`src/main.ll`](src/main.ll) | 1,335 | TLC-compatible CLI (`-config`, `-deadlock`, `-workers N|auto`, `-noTrace`, `--aot <out.ll>`, `-nowarning`, `-terse`, `-depth`, `-cleanup`, `-metadir`) and exit codes (`0`, `1`, `10`, `11`, `12`, `14`, `75–77`, `150–151`) |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 572 | Self-contained `no_std` runtime test suite (syscalls, arenas, SwissTable, 4× fork atomics, batch prefetch, Darwin `ulock`, `sys_ncpu`) |
 
-### Key v1–v7 Performance Highlights
+### Key Performance Highlights
 
 - **Whole-Program LLVM IR LTO**: `llvm-link` -> `opt -passes='internalize,default<O3>'` -> `llc -O3 -mcpu=native` -> `clang -nostdlib -lSystem -e _start`.
 - **NEON 16-Way SwissTable & Prefetch-Pipelined Batch `%FpSet`**: 1-byte control tags probed 16-wide via `<16 x i8>` SIMD with `@llvm.prefetch.p0` 8 entries ahead.
@@ -82,25 +82,25 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 
 ### Single-Worker Benchmark Results (`-workers 1 -cleanup`, Apple Silicon arm64, median of 3 runs)
 
-| Benchmark | Exit | Distinct | Java TLC (ms) | IronTLA v0 (ms) | **IronTLA v7 (ms)** | **Speedup vs Java** | Java RSS (MB) | **v7 RSS (MB)** | **RSS Ratio** |
-| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `hour_clock` | `0` | 12 | 657.3 | 5.77 | **6.88** | **95.6×** | 118.1 | **1.80** | **65.7×** |
-| `cigarette_smokers` | `0` | 6 | 684.8 | 6.26 | **6.05** | **113.2×** | 125.0 | **1.88** | **66.7×** |
-| `asynch_interface` | `0` | 12 | 637.8 | 5.77 | **5.74** | **111.2×** | 119.0 | **1.83** | **65.1×** |
-| `die_hard` | `12` | 14 | 645.2 | 5.71 | **6.45** | **100.1×** | 119.6 | **1.84** | **64.9×** |
-| `tcommit` | `0` | 34 | 643.4 | 6.74 | **5.98** | **107.6×** | 123.5 | **1.84** | **67.0×** |
-| `tcommit_deadlock` | `11` | 30 | 642.2 | 6.73 | **6.38** | **100.7×** | 123.7 | **1.86** | **66.5×** |
-| `dining_philosophers` | `0` | 58 | 736.8 | 6.94 | **7.15** | **103.1×** | 139.8 | **1.84** | **75.8×** |
-| `missionaries_and_cannibals` | `12` | 61 | 698.2 | 7.31 | **7.65** | **91.3×** | 130.7 | **1.89** | **69.1×** |
-| `echo` | `0` | 75 | 767.9 | 8.22 | **7.35** | **104.5×** | 150.7 | **1.98** | **75.9×** |
-| `two_phase` | `0` | 288 | 670.0 | 8.52 | **7.59** | **88.2×** | 128.1 | **1.95** | **65.6×** |
-| `simplified_paxos` | `0` | 1,207 | 1,649.9 | 7,868.81 | **49.53** | **33.3×** | 440.7 | **5.53** | **79.7×** |
-| `inner_fifo` | `0` | 3,864 | 740.2 | 17.94 | **11.68** | **63.4×** | 144.7 | **2.56** | **56.5×** |
-| **Total (all 12)** | — | — | **9,173.9** | 7,954.7 | **128.4** | **71.4×** | — | — | — |
+| Benchmark | Exit | Distinct | Java TLC (ms) | **IronTLA (ms)** | **Speedup vs Java** | Java RSS (MB) | **IronTLA RSS (MB)** | **RSS Ratio** |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `hour_clock` | `0` | 12 | 657.3 | **6.88** | **95.6×** | 118.1 | **1.80** | **65.7×** |
+| `cigarette_smokers` | `0` | 6 | 684.8 | **6.05** | **113.2×** | 125.0 | **1.88** | **66.7×** |
+| `asynch_interface` | `0` | 12 | 637.8 | **5.74** | **111.2×** | 119.0 | **1.83** | **65.1×** |
+| `die_hard` | `12` | 14 | 645.2 | **6.45** | **100.1×** | 119.6 | **1.84** | **64.9×** |
+| `tcommit` | `0` | 34 | 643.4 | **5.98** | **107.6×** | 123.5 | **1.84** | **67.0×** |
+| `tcommit_deadlock` | `11` | 30 | 642.2 | **6.38** | **100.7×** | 123.7 | **1.86** | **66.5×** |
+| `dining_philosophers` | `0` | 58 | 736.8 | **7.15** | **103.1×** | 139.8 | **1.84** | **75.8×** |
+| `missionaries_and_cannibals` | `12` | 61 | 698.2 | **7.65** | **91.3×** | 130.7 | **1.89** | **69.1×** |
+| `echo` | `0` | 75 | 767.9 | **7.35** | **104.5×** | 150.7 | **1.98** | **75.9×** |
+| `two_phase` | `0` | 288 | 670.0 | **7.59** | **88.2×** | 128.1 | **1.95** | **65.6×** |
+| `simplified_paxos` | `0` | 1,207 | 1,649.9 | **49.53** | **33.3×** | 440.7 | **5.53** | **79.7×** |
+| `inner_fifo` | `0` | 3,864 | 740.2 | **11.68** | **63.4×** | 144.7 | **2.56** | **56.5×** |
+| **Total (all 12)** | — | — | **9,173.9** | **128.4** | **71.4×** | — | — | — |
 
 ### Multi-Core (`-workers 4`, `-workers auto`) & `-noTrace` Results
 
-| Benchmark | Mode | Java TLC (ms) | **IronTLA v7 (ms)** | **Speedup vs Java** | Java RSS (MB) | **v7 RSS (MB)** | **RSS Ratio** |
+| Benchmark | Mode | Java TLC (ms) | **IronTLA (ms)** | **Speedup vs Java** | Java RSS (MB) | **IronTLA RSS (MB)** | **RSS Ratio** |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `simplified_paxos` | `-workers 4` | 1,275.4 | **31.81** | **40.1×** | 440.3 | **12.95** | **34.0×** |
 | `inner_fifo` | `-workers 4` | 739.3 | **10.40** | **71.1×** | 145.8 | **10.34** | **14.1×** |
@@ -109,4 +109,4 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 | `simplified_paxos` | `-noTrace` | — | **51.96** | — | 440.7 | **5.44** | **81.0×** |
 | `inner_fifo` | `-noTrace` | — | **11.88** | — | 144.7 | **2.47** | **58.6×** |
 
-Full v0 → v7 progression, methodology, and details are recorded in [`tests/bench_results.md`](tests/bench_results.md).
+Full methodology and details are recorded in [`tests/bench_results.md`](tests/bench_results.md).
