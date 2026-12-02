@@ -416,20 +416,22 @@ declare i32 @codegen_emit_ll(ptr %arena, ptr %mod, ptr %cfg, ptr %out_path)
 
 ---
 
-## 6. Runtime Interface (`runtime/*.ll`) & Build Header
+## 6. Runtime Interface (`runtime/*.ll`) & Multi-Architecture Build
 
-All `.ll` files in `src/` MUST begin with the exact verified header from [`research/llvm_nostd.md`](../research/llvm_nostd.md):
+All 12 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.ll`, `runtime/test_main.ll`, and `src/*.ll`) omit hardcoded `target datalayout` and `target triple` lines so `llvm-link` inherits the target from the selected OS/ISA backend (`runtime/sys_<target>.ll`):
 
-```llvm
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
-```
+| `TARGET` | Syscall Backend | `llc` Optimization Flags | Output Binary |
+| :--- | :--- | :--- | :--- |
+| `arm64-darwin` *(default)* | `runtime/sys_arm64_darwin.ll` | `-O3 -mcpu=native -relocation-model=pic` | `build/irontla` (Mach-O arm64, NEON) |
+| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `-O3 -march=x86-64 -mattr=+avx2,+sse4.2,+popcnt,+bmi2 -relocation-model=pic` | `build/irontla-x86_64-darwin` (Mach-O x86_64) |
+| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `-O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -relocation-model=static` | `build/irontla-x86_64-linux` (static ELF via `ld.lld`) |
+| `riscv64-linux` | `runtime/sys_riscv64_linux.ll` | `-O3 -march=riscv64 -mcpu=generic-rv64 -mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v -relocation-model=static` | `build/irontla-riscv64-linux` (static ELF RV64GC+Zba+Zbb+V) |
+| `riscv64-linux-gc` | `runtime/sys_riscv64_linux.ll` | `-O3 -march=riscv64 -mcpu=generic-rv64 -mattr=+m,+a,+f,+d,+c,+zba,+zbb -relocation-model=static` | `build/irontla-riscv64-linux-gc` (static ELF RV64GC+Zba+Zbb) |
 
-Compilation and linking (handled by root `Makefile`, whole-program LLVM IR LTO):
-- Verify IR syntax: `/opt/homebrew/opt/llvm/bin/llvm-as <file>.ll -o /dev/null`
-- Whole-program LTO link & optimize: `llvm-link runtime/*.ll src/*.ll -o build/irontla.bc` -> `opt --disable-simplify-libcalls --internalize-public-api-list=start -passes='internalize,default<O3>'` -> `llc -O3 -mcpu=native -filetype=obj -relocation-model=pic`
-- Final link: `clang -nostdlib -lSystem -e _start build/irontla.o -o build/irontla` (0 undefined libc symbols)
-- Per-module compile check: `clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o`
+Whole-program LTO pipeline (`Makefile`, `make all-targets` builds & checks all 5):
+- `llvm-link $(RT_SRCS) $(SRC_SRCS) -o build/$(TARGET).bc`
+- `opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry -passes='internalize,default<O3>'`
+- `llc $(LLC_FLAGS)` -> Darwin `clang -nostdlib -lSystem -e _start` or Linux `ld.lld -static -nostdlib -e _start` (**0 undefined libc symbols**).
 
 ### Runtime Structs (included in `src/abi.ll`)
 ```llvm

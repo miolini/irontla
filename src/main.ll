@@ -10,8 +10,7 @@
 ;   - Constant binding and invoking @checker_run
 ; =============================================================================
 
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
+; Target-independent 64-bit LLVM IR (triple & datalayout provided by runtime/sys_<target>.ll)
 
 ; === BEGIN IRON_TLA_ABI_TYPES ===
 ; Runtime structs (from research/llvm_nostd.md)

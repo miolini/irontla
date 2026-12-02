@@ -1,7 +1,5 @@
 ; IronTLA no_std Runtime - 64-bit Hashing, Fingerprint Hash Set & String Interner
-
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
+; Target-independent 64-bit LLVM IR (inherits triple/datalayout from runtime/sys_*.ll).
 
 %Arena = type { ptr, i64, i64 }
 %FpSet = type { ptr, i64, i64, i1 }

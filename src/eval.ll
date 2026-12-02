@@ -10,9 +10,6 @@
 ;   - @eval_bind_constants(arena, mod, cfg) -> i32
 ; =============================================================================
 
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
-
 ; === BEGIN IRON_TLA_ABI_TYPES ===
 ; Runtime structs (from research/llvm_nostd.md)
 %Arena     = type { ptr, i64, i64 }                                                     ; 24B: { base, used, cap }

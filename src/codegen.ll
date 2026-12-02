@@ -13,8 +13,7 @@
 ; Written directly via raw macOS syscalls (@sys_open / @sys_write / @sys_close).
 ; =============================================================================
 
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
+; Target-independent 64-bit LLVM IR (datalayout & triple come from runtime/sys_<target>.ll)
 
 ; === BEGIN IRON_TLA_ABI_TYPES ===
 ; Runtime structs (from research/llvm_nostd.md)
@@ -60,7 +59,7 @@ declare void @io_write_nl(i32)
 @.s_banner1  = private unnamed_addr constant [61 x i8] c"; ==========================================================\0A"
 @.s_banner2  = private unnamed_addr constant [40 x i8] c"; IronTLA AOT-Compiled TLA+ Module: \00\00\00\00"
 @.s_nl       = private unnamed_addr constant [2 x i8]  c"\0A\00"
-@.s_hdr_types = private unnamed_addr constant [633 x i8] c"target datalayout = \22e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32\22\0Atarget triple = \22arm64-apple-macosx14.0.0\22\0A\0A%Arena     = type { ptr, i64, i64 }\0A%Val       = type { i32, i32, i64, i64, i64, ptr }\0A%State     = type { ptr, i32, i32, i64, i64 }\0A%StateList = type { ptr, i64, i64 }\0A%Module    = type { i32, i32, ptr, i32, i32, ptr, ptr, ptr, ptr, i64, ptr, i64, ptr, i64 }\0A%Config    = type { i32, i32, i32, i32, ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, i32, i32 }\0A\0Adeclare i32 @eval_init(ptr, ptr, ptr, ptr)\0Adeclare i32 @eval_next(ptr, ptr, ptr, ptr, ptr)\0Adeclare i32 @checker_run(ptr, ptr, ptr, ptr)\0A\0A\00"
+@.s_hdr_types = private unnamed_addr constant [532 x i8] c"; Target-independent 64-bit LLVM IR\0A\0A%Arena     = type { ptr, i64, i64 }\0A%Val       = type { i32, i32, i64, i64, i64, ptr }\0A%State     = type { ptr, i32, i32, i64, i64 }\0A%StateList = type { ptr, i64, i64 }\0A%Module    = type { i32, i32, ptr, i32, i32, ptr, ptr, ptr, ptr, i64, ptr, i64, ptr, i64 }\0A%Config    = type { i32, i32, i32, i32, ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, i32, i32 }\0A\0Adeclare i32 @eval_init(ptr, ptr, ptr, ptr)\0Adeclare i32 @eval_next(ptr, ptr, ptr, ptr, ptr)\0Adeclare i32 @checker_run(ptr, ptr, ptr, ptr)\0A\0A\00"
 
 @.s_g_mod_p1 = private unnamed_addr constant [32 x i8] c"@AOT_MOD_NAME = constant [\00\00\00\00\00\00"
 @.s_g_arr_x  = private unnamed_addr constant [10 x i8] c" x i8] c\22\00"

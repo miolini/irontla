@@ -7,9 +7,7 @@
 ;  5. File I/O (sys_open/sys_write/sys_close + io_read_file + sys_file_size)
 ;  6. String interning (uniqueness, round-trip lookup, growth past initial capacity)
 ;  7. Fingerprint hash set (0 handling + 150,000 unique inserts + duplicate checks + lookup)
-
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
+; Target-independent 64-bit LLVM IR (inherits triple/datalayout from runtime/sys_*.ll).
 
 %Arena = type { ptr, i64, i64 }
 %Buf   = type { ptr, i64, i64 }

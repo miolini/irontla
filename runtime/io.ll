@@ -1,8 +1,5 @@
 ; IronTLA no_std Runtime - Buffered I/O, File Reading & Integer Formatting/Parsing
 
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
-
 declare i64 @sys_write(i32 %fd, ptr %buf, i64 %len)
 declare i64 @sys_read(i32 %fd, ptr %buf, i64 %len)
 declare i32 @sys_open(ptr %path, i32 %flags, i32 %mode)

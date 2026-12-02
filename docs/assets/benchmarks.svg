@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-label="IronTLA vs Java TLC Benchmarks">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#131926"/>
+    </linearGradient>
+    <linearGradient id="ironBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff6b35"/>
+      <stop offset="100%" stop-color="#ffb703"/>
+    </linearGradient>
+    <linearGradient id="ironMem" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="620" rx="16" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1198" height="618" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="800" fill="#f8fafc">IronTLA vs Official Java TLC (v1.7.4) — Apple Silicon arm64</text>
+  <text x="32" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#94a3b8">Lower is better (logarithmic scale) • Median of 3 runs • 12/12 exact state-count &amp; trace parity</text>
+
+  <!-- Legend -->
+  <g transform="translate(860, 28)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">
+    <rect x="0" y="0" width="14" height="14" rx="3" fill="#475569"/>
+    <text x="20" y="11" fill="#cbd5e1">Java TLC</text>
+    <rect x="96" y="0" width="14" height="14" rx="3" fill="url(#ironBar)"/>
+    <text x="116" y="11" fill="#f8fafc">IronTLA (Time)</text>
+    <rect x="220" y="0" width="14" height="14" rx="3" fill="url(#ironMem)"/>
+    <text x="240" y="11" fill="#f8fafc">IronTLA (RSS)</text>
+  </g>
+
+  <!-- Panel titles -->
+  <text x="190" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#fbbf24">Wall-Clock Time (ms, log scale)</text>
+  <text x="770" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#38bdf8">Peak Memory RSS (MB, log scale)</text>
+
+  <line x1="194.0" y1="106" x2="194.0" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="194.0" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">1ms</text>
+  <line x1="293.5" y1="106" x2="293.5" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="293.5" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">10ms</text>
+  <line x1="397.1" y1="106" x2="397.1" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="397.1" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">100ms</text>
+  <line x1="500.6" y1="106" x2="500.6" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="500.6" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">1000ms</text>
+  <line x1="774.0" y1="106" x2="774.0" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="774.0" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">1MB</text>
+  <line x1="896.5" y1="106" x2="896.5" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="896.5" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">10MB</text>
+  <line x1="1023.1" y1="106" x2="1023.1" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="1023.1" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">100MB</text>
+  <line x1="1111.5" y1="106" x2="1111.5" y2="580" stroke="#ffffff" stroke-opacity="0.08" stroke-dasharray="3,3"/>
+  <text x="1111.5" y="598" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748b">500MB</text>
+  <rect x="24" y="109" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="130" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">hour_clock</text>
+  <rect x="190" y="114" width="291.7" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="127" width="86.7" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="487.7" y="123" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">657ms</text>
+  <text x="282.7" y="136" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">6.9ms (96×)</text>
+  <text x="758" y="130" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">hour_clock</text>
+  <rect x="770" y="114" width="262.2" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="127" width="32.3" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1038.2" y="123" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">118MB</text>
+  <text x="808.3" y="136" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.80MB (66×)</text>
+  <text x="178" y="166" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">cigarette_smokers</text>
+  <rect x="190" y="150" width="293.6" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="163" width="80.9" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="489.6" y="159" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">685ms</text>
+  <text x="276.9" y="172" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">6.0ms (113×)</text>
+  <text x="758" y="166" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">cigarette_smokers</text>
+  <rect x="770" y="150" width="265.3" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="163" width="34.7" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1041.3" y="159" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">125MB</text>
+  <text x="810.7" y="172" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.88MB (66×)</text>
+  <rect x="24" y="181" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="202" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">asynch_interface</text>
+  <rect x="190" y="186" width="290.4" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="199" width="78.6" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="486.4" y="195" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">638ms</text>
+  <text x="274.6" y="208" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">5.7ms (111×)</text>
+  <text x="758" y="202" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">asynch_interface</text>
+  <rect x="770" y="186" width="262.6" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="199" width="33.2" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1038.6" y="195" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">119MB</text>
+  <text x="809.2" y="208" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.83MB (65×)</text>
+  <text x="178" y="238" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">die_hard</text>
+  <rect x="190" y="222" width="290.9" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="235" width="83.8" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="486.9" y="231" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">645ms</text>
+  <text x="279.8" y="244" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">6.5ms (100×)</text>
+  <text x="758" y="238" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">die_hard</text>
+  <rect x="770" y="222" width="262.9" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="235" width="33.5" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1038.9" y="231" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">120MB</text>
+  <text x="809.5" y="244" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.84MB (65×)</text>
+  <rect x="24" y="253" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="274" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">tcommit</text>
+  <rect x="190" y="258" width="290.8" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="271" width="80.4" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="486.8" y="267" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">643ms</text>
+  <text x="276.4" y="280" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">6.0ms (108×)</text>
+  <text x="758" y="274" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">tcommit</text>
+  <rect x="770" y="258" width="264.7" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="271" width="33.5" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1040.7" y="267" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">124MB</text>
+  <text x="809.5" y="280" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.84MB (67×)</text>
+  <text x="178" y="310" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">tcommit_deadlock</text>
+  <rect x="190" y="294" width="290.7" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="307" width="83.3" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="486.7" y="303" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">642ms</text>
+  <text x="279.3" y="316" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">6.4ms (101×)</text>
+  <text x="758" y="310" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">tcommit_deadlock</text>
+  <rect x="770" y="294" width="264.8" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="307" width="34.1" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1040.8" y="303" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">124MB</text>
+  <text x="810.1" y="316" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.86MB (67×)</text>
+  <rect x="24" y="325" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="346" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">dining_philosophers</text>
+  <rect x="190" y="330" width="296.9" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="343" width="88.4" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="492.9" y="339" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">737ms</text>
+  <text x="284.4" y="352" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">7.2ms (103×)</text>
+  <text x="758" y="346" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">dining_philosophers</text>
+  <rect x="770" y="330" width="271.5" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="343" width="33.5" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1047.5" y="339" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">140MB</text>
+  <text x="809.5" y="352" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.84MB (76×)</text>
+  <text x="178" y="382" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">missionaries</text>
+  <rect x="190" y="366" width="294.4" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="379" width="91.5" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="490.4" y="375" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">698ms</text>
+  <text x="287.5" y="388" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">7.7ms (91×)</text>
+  <text x="758" y="382" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">missionaries</text>
+  <rect x="770" y="366" width="267.8" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="379" width="35.0" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1043.8" y="375" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">131MB</text>
+  <text x="811.0" y="388" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.89MB (69×)</text>
+  <rect x="24" y="397" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="418" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">echo</text>
+  <rect x="190" y="402" width="298.7" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="415" width="89.7" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="494.7" y="411" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">768ms</text>
+  <text x="285.7" y="424" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">7.3ms (104×)</text>
+  <text x="758" y="418" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">echo</text>
+  <rect x="770" y="402" width="275.6" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="415" width="37.5" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1051.6" y="411" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">151MB</text>
+  <text x="813.5" y="424" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.98MB (76×)</text>
+  <text x="178" y="454" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">two_phase</text>
+  <rect x="190" y="438" width="292.6" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="451" width="91.1" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="488.6" y="447" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">670ms</text>
+  <text x="287.1" y="460" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">7.6ms (88×)</text>
+  <text x="758" y="454" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">two_phase</text>
+  <rect x="770" y="438" width="266.7" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="451" width="36.7" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1042.7" y="447" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">128MB</text>
+  <text x="812.7" y="460" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">1.95MB (66×)</text>
+  <rect x="24" y="469" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="490" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">inner_fifo</text>
+  <rect x="190" y="474" width="297.1" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="487" width="110.5" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="493.1" y="483" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">740ms</text>
+  <text x="306.5" y="496" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">11.7ms (63×)</text>
+  <text x="758" y="490" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">inner_fifo</text>
+  <rect x="770" y="474" width="273.4" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="487" width="51.7" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1049.4" y="483" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">145MB</text>
+  <text x="827.7" y="496" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">2.56MB (57×)</text>
+  <text x="178" y="526" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">simplified_paxos (1w)</text>
+  <rect x="190" y="510" width="333.1" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="523" width="175.5" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="529.1" y="519" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">1650ms</text>
+  <text x="371.5" y="532" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">49.5ms (33×)</text>
+  <text x="758" y="526" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">simplified_paxos (1w)</text>
+  <rect x="770" y="510" width="334.6" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="523" width="94.0" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1110.6" y="519" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">441MB</text>
+  <text x="870.0" y="532" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">5.53MB (80×)</text>
+  <rect x="24" y="541" width="1152" height="34" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+  <text x="178" y="562" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#e2e8f0">simplified_paxos (4w)</text>
+  <rect x="190" y="546" width="321.5" height="11" rx="3" fill="#475569"/>
+  <rect x="190" y="559" width="155.6" height="11" rx="3" fill="url(#ironBar)"/>
+  <text x="517.5" y="555" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">1275ms</text>
+  <text x="351.6" y="568" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#fbbf24">31.8ms (40×)</text>
+  <text x="758" y="562" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94a3b8">simplified_paxos (4w)</text>
+  <rect x="770" y="546" width="334.5" height="11" rx="3" fill="#475569"/>
+  <rect x="770" y="559" width="140.7" height="11" rx="3" fill="url(#ironMem)"/>
+  <text x="1110.5" y="555" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#94a3b8">440MB</text>
+  <text x="916.7" y="568" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#38bdf8">12.95MB (34×)</text>
+</svg>

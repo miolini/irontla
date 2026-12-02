@@ -8,8 +8,7 @@
 ;   - Exact TLC counters (states_generated, distinct_states, depth) & output
 ; =============================================================================
 
-target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-target triple = "arm64-apple-macosx14.0.0"
+; Target-independent 64-bit LLVM IR (triple & datalayout provided by runtime/sys_<target>.ll)
 
 ; === BEGIN IRON_TLA_ABI_TYPES ===
 ; Runtime structs (from research/llvm_nostd.md)
@@ -1729,9 +1728,9 @@ el_m3_probe:
   %c_hit = icmp eq i64 %ck_v, %el_h
   br i1 %c_hit, label %el_m3_neon_init, label %el_m3_fill_loop
 
-; Cache hit: <2 x i64> NEON vector accumulation sum3[k] += cvec[k] (0 recursion, 0 LUTs!)
+; Cache hit: <4 x i64> SIMD accumulation sum3[k] += cvec[k] (AVX2 vpaddq / NEON add.2d / RVV vadd.vv)
 el_m3_neon_init:
-  %g01_vlim = and i64 %g01n, -2
+  %g01_vlim = and i64 %g01n, -4
   %has_v = icmp sgt i64 %g01_vlim, 0
   br i1 %has_v, label %el_m3_neon_loop, label %el_m3_tail_chk
 
@@ -1739,11 +1738,11 @@ el_m3_neon_loop:
   %vk = phi i64 [ 0, %el_m3_neon_init ], [ %vk_n, %el_m3_neon_loop ]
   %vs_p = getelementptr inbounds i64, ptr %sum3, i64 %vk
   %vc_p = getelementptr inbounds i64, ptr %cvec, i64 %vk
-  %vs_v = load <2 x i64>, ptr %vs_p, align 8
-  %vc_v = load <2 x i64>, ptr %vc_p, align 8
-  %vs_n = add <2 x i64> %vs_v, %vc_v
-  store <2 x i64> %vs_n, ptr %vs_p, align 8
-  %vk_n = add i64 %vk, 2
+  %vs_v = load <4 x i64>, ptr %vs_p, align 8
+  %vc_v = load <4 x i64>, ptr %vc_p, align 8
+  %vs_n = add <4 x i64> %vs_v, %vc_v
+  store <4 x i64> %vs_n, ptr %vs_p, align 8
+  %vk_n = add i64 %vk, 4
   %v_more = icmp slt i64 %vk_n, %g01_vlim
   br i1 %v_more, label %el_m3_neon_loop, label %el_m3_tail_chk
 
@@ -1752,13 +1751,16 @@ el_m3_tail_chk:
   br i1 %has_tail, label %el_m3_tail, label %set_el_cont
 
 el_m3_tail:
-  %ts_p = getelementptr inbounds i64, ptr %sum3, i64 %g01_vlim
-  %tc_p = getelementptr inbounds i64, ptr %cvec, i64 %g01_vlim
+  %tk = phi i64 [ %g01_vlim, %el_m3_tail_chk ], [ %tk_n, %el_m3_tail ]
+  %ts_p = getelementptr inbounds i64, ptr %sum3, i64 %tk
+  %tc_p = getelementptr inbounds i64, ptr %cvec, i64 %tk
   %ts_v = load i64, ptr %ts_p, align 8
   %tc_v = load i64, ptr %tc_p, align 8
   %ts_n = add i64 %ts_v, %tc_v
   store i64 %ts_n, ptr %ts_p, align 8
-  br label %set_el_cont
+  %tk_n = add i64 %tk, 1
+  %t_more = icmp slt i64 %tk_n, %g01n
+  br i1 %t_more, label %el_m3_tail, label %set_el_cont
 
 ; Cache miss: compute once into cvec, store key, and accumulate into sum3
 el_m3_fill_loop:

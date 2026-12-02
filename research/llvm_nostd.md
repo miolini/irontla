@@ -161,3 +161,24 @@ declare void @fp_set_free(ptr %set)
 declare i32  @intern_str(ptr %buf, i64 %len)            ; returns unique i32 symbol ID >= 1
 declare ptr  @intern_get_str(i32 %id, ptr %out_len)     ; returns NUL-terminated ptr, writes len to *out_len
 ```
+
+
+---
+
+## 6. Multi-Architecture Backends (`x86_64-darwin`, `x86_64-linux`, `riscv64-linux`)
+
+All 12 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.ll`, `runtime/test_main.ll`, and `src/*.ll`) omit hardcoded `target datalayout`/`target triple` directives and inherit target metadata from the selected syscall backend during `llvm-link`:
+
+| `TARGET` | Backend File | Triple | Syscall ABI & Entry | Linux Flag Translation |
+| :--- | :--- | :--- | :--- | :--- |
+| `arm64-darwin` | `runtime/sys_arm64_darwin.ll` | `arm64-apple-macosx14.0.0` | `svc #0x80` (`x16`), `LC_MAIN` `@start(argc, argv)` | Native Darwin |
+| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `x86_64-apple-macosx14.0.0` | `syscall` (`rax = 0x2000000 + nr`, `rdx != 0` child fork, `pause`), `LC_MAIN` `@start` | Native Darwin |
+| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `x86_64-unknown-linux-gnu` | `syscall` (`read=0`, `write=1`, `close=3`, `fstat=5` [off 48], `lseek=8`, `mmap=9`, `munmap=11`, `fork=57`, `wait4=61`, `futex=202`, `sched_getaffinity=204`, `exit_group=231`, `openat=257`, `pause`), ELF `_start` -> `@irontla_entry` | `O_CREAT`/`O_TRUNC` (`0x200->0x40`, `0x400->0x200`), `MAP_ANON` (`0x1000->0x20`) |
+| `riscv64-linux` / `riscv64-linux-gc` | `runtime/sys_riscv64_linux.ll` | `riscv64-unknown-linux-gnu` | `ecall` (`a7`: `openat=56`, `close=57`, `lseek=62`, `read=63`, `write=64`, `fstat=80` [off 48], `exit_group=94`, `futex=98`, `sched_getaffinity=123`, `munmap=215`, `clone(SIGCHLD)=220`, `mmap=222`, `wait4=260`, Zihintpause `.insn 0x0100000f`), ELF `_start` -> `@irontla_entry` | Same Darwin->Linux translation |
+
+### Verified Cross-Target Linking & Codegen (`make all-targets`)
+- All 5 targets link with **0 undefined libc symbols** (`nm -u` / `llvm-nm -u`).
+- `x86_64-darwin`: **12/12 golden benchmarks PASS live** (via Rosetta 2, incl. `-workers 4`) and `make test-runtime TARGET=x86_64-darwin` passes 100%.
+- `x86_64-linux` (`-mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt`): static ELF via `ld.lld -static -nostdlib -e _start`; disassembly confirms `49` AVX2 `vpaddq`, `6` `vpmovmskb`, `6` `tzcntl`, `1` `popcntl`, `2` `pause`.
+- `riscv64-linux` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v`): static ELF via `ld.lld`; disassembly confirms `49` `vset*vli`, `30` `vle64.v`, `2` `vmseq.vx`, `vadd.vv`, `1,040` `sh*add`, `ctz`/`cpop`.
+- `riscv64-linux-gc` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb`): static ELF via `ld.lld`; disassembly confirms `1,080` `sh*add`, `ctz`/`cpop`, and **0 RVV instructions**.
