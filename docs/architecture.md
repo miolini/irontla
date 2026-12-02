@@ -1,0 +1,497 @@
+# IronTLA Architecture & LLVM IR ABI Specification
+
+IronTLA is an end-to-end, drop-in replacement for TLA+/TLC implemented **100% in `no_std` LLVM IR (`.ll`)** with zero C/Rust/libc dependencies.
+
+This document is the single source of truth for:
+1. Module boundaries and ownership across Phase 2 workers.
+2. Exact memory layouts (field indices, LLVM types, byte offsets, sizes) of all shared structs defined in [`src/abi.ll`](../src/abi.ll).
+3. Shared enum constants (`TOK_*`, `AST_*`, `UOP_*`, `BOP_*`, `VAL_*`, `EC_*`).
+4. Cross-module function signatures and LLVM IR calling conventions.
+
+---
+
+## 1. Global LLVM IR Conventions (Mandatory for All Modules)
+
+1. **Modern Opaque Pointers Only**: Use `ptr` everywhere. Never use typed pointers (`i8*`, `%Val*`, etc.) in function signatures or GEP/load/store instructions.
+2. **No Struct-by-Value in Function Calls**: Never pass or return aggregate structs (`%Str`, `%Val`, `%Token`, etc.) by value in function signatures. Always pass `ptr` or decomposed scalar arguments `(ptr %data, i64 %len)`. This guarantees ABI uniformity on ARM64 macOS and avoids AAPCS struct-splitting bugs.
+3. **Zero Implicit Padding**: Every shared struct in `src/abi.ll` is laid out with explicit natural alignment so that there is **zero compiler-inserted padding** anywhere. Every `getelementptr inbounds %Type, ptr %p, i32 0, i32 <idx>` maps deterministically to the documented byte offset.
+4. **Canonical Type Block**: LLVM IR has no `#include`. Every `src/*.ll` file **MUST** copy the `; === BEGIN IRON_TLA_ABI_TYPES ===` ... `; === END IRON_TLA_ABI_TYPES ===` block from `src/abi.ll` verbatim at the top of the file (along with the `target datalayout` and `target triple`).
+5. **Arena Allocation Only (`no_std`)**: No `malloc`/`free`/libc. All persistent allocations (source text, tokens, ASTs, modules, configs) use the permanent arena (`@g_perm_arena`); all BFS values and states use the state arena (`@g_state_arena`). Lexical environments (`%Env`) are stack-allocated via `alloca %Env`.
+6. **Runtime Layer**: All OS syscalls, memory routines, buffered I/O, hashing, fingerprint hash set, and string interning are provided by `runtime/*.ll` (see Section 6, synchronized with `@toolchain`).
+
+---
+
+## 2. Module Breakdown & Ownership
+
+| File | Owner Role | Responsibility |
+|---|---|---|
+| `runtime/sys.ll`, `mem.ll`, `io.ll`, `hash.ll` | `@toolchain` | `no_std` macOS syscalls, `_start` -> `@irontla_main`, arenas, `rt_mem*`, buffered I/O, FNV-1a/mix64, open-addressing 64-bit fingerprint set, string interner. |
+| `src/abi.ll` | `@arch` | Canonical LLVM IR struct definitions, exported struct-size constants, enum/tag constants, and ABI sanity helpers. |
+| `src/lexer.ll` | Phase 2: Lexer | TLA+ and `.cfg` tokenizer (line/block comments, module header/footer, multi-char TLA+ operators, 1-based line & column tracking, string interning). |
+| `src/parser.ll` | Phase 2: Parser | Recursive-descent + precedence-climbing TLA+ module parser (including indentation-sensitive `/\` and `\/` bulleted lists) and `.cfg` parser producing arena-allocated `%Module` / `%Config` / `%AstNode`. |
+| `src/value.ll` | Phase 2: Value | Canonical TLA+ `%Val` constructors, total structural ordering (`@val_cmp`), structural equality (`@val_eq`), canonical 64-bit fingerprinting (`@val_hash`, `@state_fp`), set/record/function canonicalization, and TLC-style pretty-printing (`@val_print`, `@state_print`). |
+| `src/eval.ll` | Phase 2: Eval | Pure expression evaluator (`@eval_expr`), standard library operators (`Naturals`, `Integers`, `Sequences`, `FiniteSets`, `TLC`, `Bags`), and nondeterministic state/action enumerator (`@eval_init`, `@eval_next`). |
+| `src/checker.ll` | Phase 2: Checker | BFS state-space explorer, 64-bit fingerprint deduplication, parent-index trace reconstruction, `CONSTRAINT` filtering, invariant & deadlock checking, TLC-compatible output reporting. |
+| `src/main.ll` | Phase 2: CLI | `@irontla_main(i32 %argc, ptr %argv)` CLI flag parsing matching `tlc2.TLC`, `.tla`/`.cfg` file discovery & loading, `EXTENDS`/`INSTANCE` resolution, `CONSTANT` binding, invoking `@checker_run`, and returning exact TLC exit codes. |
+
+---
+
+## 3. Shared Data Structures & Exact Memory Layouts
+
+All types below are defined verbatim in `src/abi.ll`. Target pointer size is 8 bytes (64-bit ARM64 / x86_64).
+
+### 3.1 `%Str` (16 bytes, align 8)
+Non-owning byte slice (not guaranteed NUL-terminated).
+```llvm
+%Str = type { ptr, i64 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `ptr` | 0 | `data` | Pointer to UTF-8 / ASCII bytes |
+| 1 | `i64` | 8 | `len` | Length in bytes |
+
+### 3.2 `%Token` (40 bytes, align 8)
+Single lexed token from a `.tla` or `.cfg` file.
+```llvm
+%Token = type { i32, i32, i64, ptr, i32, i32, i32, i32 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `i32` | 0 | `kind` | `TOK_*` enum value |
+| 1 | `i32` | 4 | `sym_id` | Interned symbol ID (for `TOK_IDENT`, `TOK_STR`, keywords), or `0` |
+| 2 | `i64` | 8 | `int_val` | Parsed signed 64-bit value (for `TOK_INT`), or `0` |
+| 3 | `ptr` | 16 | `text_ptr` | Slice pointer into source buffer |
+| 4 | `i32` | 24 | `text_len` | Byte length of token text |
+| 5 | `i32` | 28 | `line` | 1-based line number |
+| 6 | `i32` | 32 | `col` | 1-based column number (used for TLA+ `/\` and `\/` indentation) |
+| 7 | `i32` | 36 | `flags` | Bit 0: `TOK_FLAG_BOL` (first token on line) |
+
+### 3.3 `%AstNode` (64 bytes, align 8)
+Uniform arena-allocated AST node for all TLA+ expressions, actions, definitions, and `.cfg` assignments.
+```llvm
+%AstNode = type { i32, i32, i32, i32, i64, ptr, ptr, ptr, ptr, i64 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `i32` | 0 | `kind` | `AST_*` enum value |
+| 1 | `i32` | 4 | `op_or_sym` | Operator sub-kind (`UOP_*`/`BOP_*`/`QUANT_*`) or interned `sym_id` |
+| 2 | `i32` | 8 | `line` | 1-based source line for diagnostics |
+| 3 | `i32` | 12 | `flags` | Node-specific flags (e.g., `AST_FLAG_LOCAL`, `AST_FLAG_RECURSIVE`, `AST_FLAG_CFG_MODEL`) |
+| 4 | `i64` | 16 | `int_val` | Integer/bool literal value, or secondary `sym_id` (e.g., `AST_MODULE_REF` op name) |
+| 5 | `ptr` | 24 | `child0` | Primary child (`%AstNode*`: lhs / cond / body / target / expr) |
+| 6 | `ptr` | 32 | `child1` | Secondary child (`%AstNode*`: rhs / then_branch / predicate / codomain) |
+| 7 | `ptr` | 40 | `child2` | Tertiary child (`%AstNode*`: else_branch / `CASE OTHER` / tuple pattern) |
+| 8 | `ptr` | 48 | `items` | Pointer to array of `ptr` (`%AstNode*[]`) or `i32` (`sym_id[]`) |
+| 9 | `i64` | 56 | `count` | Element count in `items` |
+
+### 3.4 `%KVEntry` (16 bytes, align 8)
+Key-value pair used inside canonical `VAL_RECORD` and `VAL_FUNC` arrays.
+```llvm
+%KVEntry = type { ptr, ptr }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `ptr` | 0 | `key` | `%Val*` key (`VAL_STR` for records; any `%Val*` for functions) |
+| 1 | `ptr` | 8 | `val` | `%Val*` mapped value |
+
+### 3.5 `%Val` (40 bytes, align 8)
+Canonical immutable TLA+ runtime value.
+```llvm
+%Val = type { i32, i32, i64, i64, i64, ptr }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `i32` | 0 | `tag` | `VAL_*` enum (0..8) |
+| 1 | `i32` | 4 | `flags` | Bit 0 (`VAL_FLAG_HASHED`): `hash` field is populated |
+| 2 | `i64` | 8 | `hash` | Cached 64-bit canonical fingerprint |
+| 3 | `i64` | 16 | `a` | `BOOL`: 0/1; `INT`: i64; `STR`/`MODEL`: sym_id; `SET`/`SEQ`/`REC`/`FUNC`: len; `INTERVAL`: `lo` |
+| 4 | `i64` | 24 | `b` | `INTERVAL`: `hi` (empty if `lo > hi`); otherwise `0` |
+| 5 | `ptr` | 32 | `data` | `SET`/`SEQ`: `%Val*[]`; `RECORD`/`FUNC`: `%KVEntry[]` (sorted by `@val_cmp(key)`); else `null` |
+
+**Canonical Equivalence Invariant (Critical for TLA+ Semantics)**:
+- `VAL_SET` elements are strictly sorted ascending by `@val_cmp` and deduplicated.
+- `VAL_RECORD` and `VAL_FUNC` `%KVEntry` arrays are strictly sorted ascending by `@val_cmp(key)`.
+- `VAL_INTERVAL(lo, hi)` is semantically identical to the finite integer set `{lo, lo+1, ..., hi}` (empty if `lo > hi`): `@val_cmp`, `@val_eq`, and `@val_hash` MUST treat `VAL_INTERVAL(lo, hi)` identically to the corresponding `VAL_SET` so that `1..3 = {1, 2, 3}` evaluates to `TRUE` and produces the exact same 64-bit fingerprint!
+- Similarly, `VAL_SEQ(<<v1, ..., vn>>)` has domain `1..n` (`1`-indexed); `@val_eq`, `@val_cmp`, and `@val_hash` treat a `VAL_FUNC` with domain `1..n` identically to `VAL_SEQ`, and a `VAL_FUNC` with all `VAL_STR` keys identically to `VAL_RECORD` (or `value.ll` normalizes functions with `1..n` domain / string keys as appropriate).
+
+### 3.6 `%State` (32 bytes, align 8)
+A TLA+ state (or partial state during `Init`/`Next` evaluation).
+```llvm
+%State = type { ptr, i32, i32, i64, i64 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `ptr` | 0 | `vals` | Pointer to array of `num_vars` `%Val*` pointers (`null` = unassigned during action eval) |
+| 1 | `i32` | 8 | `num_vars` | Number of state variables (`module.num_vars`) |
+| 2 | `i32` | 12 | `depth` | BFS depth (1 for initial states, matching TLC) |
+| 3 | `i64` | 16 | `fp` | 64-bit canonical state fingerprint |
+| 4 | `i64` | 24 | `parent_idx` | Index of predecessor in BFS state array, or `-1` for initial states |
+
+### 3.7 `%StateList` (24 bytes, align 8)
+Growable list of `%State*` pointers returned by `@eval_init` / `@eval_next`.
+```llvm
+%StateList = type { ptr, i64, i64 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `ptr` | 0 | `items` | Pointer to array of `%State*` |
+| 1 | `i64` | 8 | `len` | Number of states currently in list |
+| 2 | `i64` | 16 | `cap` | Allocated capacity |
+
+### 3.8 `%Env` (48 bytes, align 8)
+Stack-allocated lexical scope chain for expression & action evaluation.
+```llvm
+%Env = type { ptr, ptr, ptr, ptr, ptr, i32, i32 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `ptr` | 0 | `module` | `%Module*` current module context |
+| 1 | `ptr` | 8 | `cur_state` | `%State*` unprimed state (may be null during constant folding) |
+| 2 | `ptr` | 16 | `next_state` | `%State*` primed state (null in state-only expressions like invariants) |
+| 3 | `ptr` | 24 | `parent` | `%Env*` enclosing lexical scope (or null) |
+| 4 | `ptr` | 32 | `val` | `%Val*` bound value (or `%AstNode*` `AST_OP_DEF` if `ENV_FLAG_LOCAL_OP` is set) |
+| 5 | `i32` | 40 | `sym_id` | Bound symbol ID (`0` = root env, `-1` = `EXCEPT` `@` value) |
+| 6 | `i32` | 44 | `flags` | Bit 0: `ENV_FLAG_PRIMED` (inside prime); Bit 1: `ENV_FLAG_LOCAL_OP` (`LET` op) |
+
+### 3.9 `%Module` (96 bytes, align 8)
+Parsed TLA+ module and its resolved declarations.
+```llvm
+%Module = type { i32, i32, ptr, i32, i32, ptr, ptr, ptr, ptr, i64, ptr, i64, ptr, i64 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `i32` | 0 | `name_sym` | Interned module name |
+| 1 | `i32` | 4 | `num_vars` | Number of declared `VARIABLES` |
+| 2 | `ptr` | 8 | `var_syms` | `i32[num_vars]` interned variable names (index = slot in `%State.vals`) |
+| 3 | `i32` | 16 | `num_consts` | Number of declared `CONSTANTS` |
+| 4 | `i32` | 20 | `num_extends` | Number of `EXTENDS` module names |
+| 5 | `ptr` | 24 | `const_syms` | `i32[num_consts]` interned constant names |
+| 6 | `ptr` | 32 | `const_vals` | `%Val*[num_consts]` evaluated constant values (populated from `%Config`) |
+| 7 | `ptr` | 40 | `extends_syms` | `i32[num_extends]` interned extended module names |
+| 8 | `ptr` | 48 | `ops` | `%AstNode*[num_ops]` array of `AST_OP_DEF` nodes |
+| 9 | `i64` | 56 | `num_ops` | Number of operator definitions |
+| 10 | `ptr` | 64 | `instances` | `%AstNode*[num_instances]` array of `AST_INSTANCE` nodes |
+| 11 | `i64` | 72 | `num_instances` | Number of `INSTANCE` declarations |
+| 12 | `ptr` | 80 | `sub_modules` | `%Module*[num_sub_modules]` loaded user-defined `EXTENDS`/`INSTANCE` modules |
+| 13 | `i64` | 88 | `num_sub_modules` | Number of loaded sub-modules |
+
+### 3.10 `%Config` (96 bytes, align 8)
+Parsed `.cfg` configuration merged with CLI flags.
+```llvm
+%Config = type { i32, i32, i32, i32, ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, i32, i32 }
+```
+| GEP Idx | Type | Offset | Name | Description |
+|---:|---|---:|---|---|
+| 0 | `i32` | 0 | `init_sym` | Interned `INIT` operator name (or `0`) |
+| 1 | `i32` | 4 | `next_sym` | Interned `NEXT` operator name (or `0`) |
+| 2 | `i32` | 8 | `spec_sym` | Interned `SPECIFICATION` operator name (or `0`) |
+| 3 | `i32` | 12 | `check_deadlock` | `1` = enabled (TLC default), `0` = disabled (`-deadlock` or `CHECK_DEADLOCK FALSE`) |
+| 4 | `ptr` | 16 | `inv_syms` | `i32[num_invs]` interned `INVARIANT` operator names |
+| 5 | `i64` | 24 | `num_invs` | Number of invariants |
+| 6 | `ptr` | 32 | `prop_syms` | `i32[num_props]` interned `PROPERTY` operator names |
+| 7 | `i64` | 40 | `num_props` | Number of properties |
+| 8 | `ptr` | 48 | `const_assigns` | `%AstNode*[num_const_assigns]` (`AST_SUBST`: `op_or_sym` = const name, `child0` = value AST) |
+| 9 | `i64` | 56 | `num_const_assigns` | Number of constant assignments |
+| 10 | `ptr` | 64 | `constraint_syms` | `i32[num_constraints]` interned `CONSTRAINT` / `STATE_CONSTRAINT` names |
+| 11 | `i64` | 72 | `num_constraints` | Number of state constraints |
+| 12 | `i64` | 80 | `max_depth` | Maximum BFS depth (`0` = unlimited; set by `-depth N`) |
+| 13 | `i32` | 88 | `flags` | Bit 0: `CFG_FLAG_TERSE`, Bit 1: `CFG_FLAG_NOWARNING`, Bit 2: `CFG_FLAG_VERBOSE` |
+| 14 | `i32` | 92 | `symmetry_sym` | Interned `SYMMETRY` operator name (or `0` if none) |
+
+---
+
+## 4. Enum Constants (Canonical Values in `src/abi.ll`)
+
+### 4.1 Value Tags (`VAL_*`)
+| Name | Value | Representation |
+|---|---:|---|
+| `VAL_BOOL` | `0` | `a` = 0 (`FALSE`) or 1 (`TRUE`) |
+| `VAL_INT` | `1` | `a` = signed `i64` |
+| `VAL_STR` | `2` | `a` = `sym_id` |
+| `VAL_MODEL` | `3` | `a` = `sym_id` (model value) |
+| `VAL_SET` | `4` | `a` = len, `data` = sorted `%Val*[]` |
+| `VAL_SEQ` | `5` | `a` = len, `data` = `%Val*[]` (1-indexed in TLA+) |
+| `VAL_RECORD` | `6` | `a` = len, `data` = sorted `%KVEntry[]` (`VAL_STR` keys) |
+| `VAL_FUNC` | `7` | `a` = len, `data` = sorted `%KVEntry[]` |
+| `VAL_INTERVAL` | `8` | `a` = `lo`, `b` = `hi` |
+
+### 4.2 Token Kinds (`TOK_*`)
+- **Special**: `TOK_EOF = 0`, `TOK_ERROR = 1`, `TOK_MODULE_START = 2` (`----`), `TOK_MODULE_END = 3` (`====`)
+- **Literals & Identifiers**: `TOK_IDENT = 10`, `TOK_INT = 11`, `TOK_STR = 12`
+- **Keywords**: `TOK_MODULE = 20`, `TOK_EXTENDS = 21`, `TOK_VARIABLE = 22` (`VARIABLE`/`VARIABLES`), `TOK_CONSTANT = 23` (`CONSTANT`/`CONSTANTS`), `TOK_ASSUME = 24`, `TOK_THEOREM = 25`, `TOK_LOCAL = 26`, `TOK_INSTANCE = 27`, `TOK_WITH = 28`, `TOK_LET = 29`, `TOK_IN = 30`, `TOK_IF = 31`, `TOK_THEN = 32`, `TOK_ELSE = 33`, `TOK_CASE = 34`, `TOK_OTHER = 35`, `TOK_CHOOSE = 36`, `TOK_EXCEPT = 37`, `TOK_UNCHANGED = 38`, `TOK_ENABLED = 39`, `TOK_DOMAIN = 40`, `TOK_SUBSET = 41`, `TOK_UNION = 42`, `TOK_TRUE = 43`, `TOK_FALSE = 44`, `TOK_BOOLEAN = 45`, `TOK_RECURSIVE = 46`, `TOK_SF = 47`, `TOK_WF = 48`
+- **Delimiters**: `TOK_LPAREN = 60` `(`, `TOK_RPAREN = 61` `)`, `TOK_LBRACKET = 62` `[`, `TOK_RBRACKET = 63` `]`, `TOK_LBRACE = 64` `{`, `TOK_RBRACE = 65` `}`, `TOK_LANGLE = 66` `<<`, `TOK_RANGLE = 67` `>>`, `TOK_COMMA = 68` `,`, `TOK_COLON = 69` `:`, `TOK_DOT = 70` `.`, `TOK_BANG = 71` `!`, `TOK_AT = 72` `@`, `TOK_PRIME = 73` `'`, `TOK_UNDERSCORE = 74` `_`
+- **Operators**: `TOK_DEF = 80` `==`, `TOK_AND = 81` `/\`, `TOK_OR = 82` `\/`, `TOK_NOT = 83` `~`/`\lnot`/`\neg`, `TOK_IMPLIES = 84` `=>`, `TOK_IFF = 85` `<=>`, `TOK_EQ = 86` `=`, `TOK_NEQ = 87` `#`/`/=`, `TOK_LT = 88` `<`, `TOK_LE = 89` `<=`/`=<`, `TOK_GT = 90` `>`, `TOK_GE = 91` `>=`, `TOK_PLUS = 92` `+`, `TOK_MINUS = 93` `-`, `TOK_STAR = 94` `*`, `TOK_DIV = 95` `\div`, `TOK_MOD = 96` `%`, `TOK_POW = 97` `^`, `TOK_DOTDOT = 98` `..`, `TOK_IN_OP = 99` `\in`, `TOK_NOTIN = 100` `\notin`, `TOK_SUBSETEQ = 101` `\subseteq`, `TOK_CUP = 102` `\cup`/`\union`, `TOK_CAP = 103` `\cap`/`\intersect`, `TOK_SETMINUS = 104` `\`, `TOK_CROSS = 105` `\X`/`\times`, `TOK_CONCAT = 106` `\o`/`\circ`, `TOK_MAPSTO = 107` `|->`, `TOK_ARROW = 108` `->`, `TOK_LARROW = 109` `<-`, `TOK_FORALL = 110` `\A`/`\AA`, `TOK_EXISTS = 111` `\E`/`\EE`, `TOK_BOX = 112` `[]`, `TOK_DIAMOND = 113` `<>`, `TOK_LEADSTO = 114` `~>`, `TOK_COLONGT = 115` `:>`, `TOK_ATAT = 116` `@@`, `TOK_CASE_SEP = 117` `[]` (context-disambiguated with `TOK_BOX`)
+
+### 4.3 AST Node Kinds (`AST_*`)
+| Range | Kinds |
+|---|---|
+| 1..9 | `AST_INT = 1`, `AST_BOOL = 2`, `AST_STR = 3`, `AST_IDENT = 4`, `AST_PRIME = 5`, `AST_AT = 6`, `AST_MODEL_VAL = 7` |
+| 10..19 | `AST_UNARY = 10`, `AST_BINARY = 11`, `AST_AND_LIST = 12`, `AST_OR_LIST = 13`, `AST_IF = 14`, `AST_CASE = 15`, `AST_CASE_ARM = 16`, `AST_LET = 17`, `AST_UNCHANGED = 18` |
+| 20..29 | `AST_QUANT = 20`, `AST_CHOOSE = 21`, `AST_BOUND = 22`, `AST_SET_ENUM = 23`, `AST_SET_FILTER = 24`, `AST_SET_MAP = 25`, `AST_TUPLE = 26` |
+| 30..39 | `AST_RECORD = 30`, `AST_RECORD_SET = 31`, `AST_FIELD = 32`, `AST_FIELD_ACCESS = 33`, `AST_FUNC_DEF = 34`, `AST_FUNC_SET = 35`, `AST_FUNC_APP = 36`, `AST_EXCEPT = 37`, `AST_EXCEPT_SPEC = 38` |
+| 40..49 | `AST_CALL = 40`, `AST_MODULE_REF = 41`, `AST_OP_DEF = 42`, `AST_INSTANCE = 43`, `AST_SUBST = 44`, `AST_STUTTER = 45` (`[A]_v` / `<<A>>_v`), `AST_TEMPORAL = 46` (`[]P`, `<>P`) |
+
+### 4.4 Unary & Binary Operator Sub-kinds (`UOP_*`, `BOP_*`)
+- `UOP_NOT = 1`, `UOP_NEG = 2`, `UOP_SUBSET = 3`, `UOP_UNION = 4`, `UOP_DOMAIN = 5`, `UOP_ENABLED = 6`, `UOP_UNCHANGED = 7`, `UOP_BOX = 8`, `UOP_DIAMOND = 9`
+- `BOP_AND = 1`, `BOP_OR = 2`, `BOP_IMPLIES = 3`, `BOP_IFF = 4`, `BOP_EQ = 5`, `BOP_NEQ = 6`, `BOP_LT = 7`, `BOP_LE = 8`, `BOP_GT = 9`, `BOP_GE = 10`, `BOP_ADD = 11`, `BOP_SUB = 12`, `BOP_MUL = 13`, `BOP_DIV = 14`, `BOP_MOD = 15`, `BOP_POW = 16`, `BOP_DOTDOT = 17`, `BOP_IN = 18`, `BOP_NOTIN = 19`, `BOP_SUBSETEQ = 20`, `BOP_CUP = 21`, `BOP_CAP = 22`, `BOP_SETMINUS = 23`, `BOP_CROSS = 24`, `BOP_CONCAT = 25`, `BOP_COLONGT = 26`, `BOP_ATAT = 27`, `BOP_LEADSTO = 28`
+- `QUANT_FORALL = 1`, `QUANT_EXISTS = 2`
+
+### 4.5 TLC Exit Codes (`EC_*`)
+*(To be cross-checked against `@researcher`'s `research/cli_spec.md` once posted.)*
+- `EC_SUCCESS = 0`: Model checking completed with no errors.
+- `EC_GENERAL = 10`: General / evaluation / runtime error.
+- `EC_DEADLOCK = 11`: Deadlock reached.
+- `EC_INVARIANT = 12`: Safety / Invariant violation.
+- `EC_LIVENESS = 13`: Temporal / Liveness violation.
+- `EC_CONFIG = 150` (or parse/CLI error; will align exact codes with `research/cli_spec.md`).
+
+---
+
+## 5. Cross-Module Exported Function Signatures
+
+All modules expose a minimal, clean C-ABI-compatible LLVM IR interface using only scalar and `ptr` arguments.
+
+### 5.1 `src/lexer.ll`
+```llvm
+; Lex a TLA+ source buffer into an arena-allocated array of %Token.
+; Writes token count to *%out_count. Returns ptr to %Token array (terminated by TOK_EOF), or null on error.
+declare ptr @lex_tla(ptr %arena, ptr %src, i64 %len, ptr %out_count)
+
+; Lex a TLC .cfg file buffer into an arena-allocated array of %Token.
+declare ptr @lex_cfg(ptr %arena, ptr %src, i64 %len, ptr %out_count)
+```
+
+### 5.2 `src/parser.ll`
+```llvm
+; Parse a TLA+ token stream into an arena-allocated %Module*. Returns null on parse error (prints diagnostic to stderr).
+declare ptr @parse_module(ptr %arena, ptr %tokens, i64 %num_tokens)
+
+; Parse a .cfg token stream into an arena-allocated %Config* (or populate an existing %Config*).
+; Returns 0 on success, non-zero on error.
+declare i32 @parse_cfg(ptr %arena, ptr %tokens, i64 %num_tokens, ptr %out_cfg)
+
+; Look up an operator definition (%AstNode* AST_OP_DEF) by sym_id in %Module (including sub_modules). Returns null if not found.
+declare ptr @module_find_op(ptr %mod, i32 %sym_id)
+
+; Look up a variable index (0..num_vars-1) by sym_id in %Module. Returns -1 if not a state variable.
+declare i32 @module_find_var(ptr %mod, i32 %sym_id)
+
+; Look up a constant index (0..num_consts-1) by sym_id in %Module. Returns -1 if not a constant.
+declare i32 @module_find_const(ptr %mod, i32 %sym_id)
+```
+
+### 5.3 `src/value.ll`
+```llvm
+; Constructors (allocate %Val in %arena)
+declare ptr @val_make_bool(ptr %arena, i64 %b)
+declare ptr @val_make_int(ptr %arena, i64 %n)
+declare ptr @val_make_str(ptr %arena, i32 %sym_id)
+declare ptr @val_make_model(ptr %arena, i32 %sym_id)
+declare ptr @val_make_interval(ptr %arena, i64 %lo, i64 %hi)
+declare ptr @val_make_set(ptr %arena, ptr %elems, i64 %len)      ; sorts & deduplicates!
+declare ptr @val_make_seq(ptr %arena, ptr %elems, i64 %len)      ; copies array
+declare ptr @val_make_record(ptr %arena, ptr %entries, i64 %len) ; sorts %KVEntry[] by key
+declare ptr @val_make_func(ptr %arena, ptr %entries, i64 %len)   ; sorts %KVEntry[] by key
+
+; Set operations (all handle VAL_SET and VAL_INTERVAL seamlessly)
+declare i64 @val_set_card(ptr %v)
+declare i32 @val_set_contains(ptr %set_v, ptr %elem_v)           ; returns 1 or 0
+declare i32 @val_in(ptr %elem_v, ptr %set_v)                     ; alias for val_set_contains(set_v, elem_v)
+declare ptr @val_set_to_array(ptr %arena, ptr %set_v, ptr %out_len)
+declare ptr @val_set_union(ptr %arena, ptr %a, ptr %b)
+declare ptr @val_set_intersect(ptr %arena, ptr %a, ptr %b)
+declare ptr @val_set_diff(ptr %arena, ptr %a, ptr %b)
+declare i32 @val_set_subseteq(ptr %a, ptr %b)                    ; returns 1 or 0
+declare ptr @val_set_powerset(ptr %arena, ptr %s)                ; SUBSET s
+declare ptr @val_set_big_union(ptr %arena, ptr %s)               ; UNION s
+
+; Sequence / Record / Function operations & EXCEPT helpers
+declare ptr @val_func_apply(ptr %func_v, ptr %key_v)             ; works on VAL_FUNC, VAL_RECORD, VAL_SEQ (1-based)
+declare ptr @val_func_domain(ptr %arena, ptr %func_v)            ; returns VAL_SET or VAL_INTERVAL
+declare ptr @val_func_except(ptr %arena, ptr %func_v, ptr %key_v, ptr %new_val)
+declare ptr @val_func_merge(ptr %arena, ptr %f, ptr %g)          ; f @@ g
+declare ptr @val_seq_concat(ptr %arena, ptr %a, ptr %b)          ; a \o b
+declare ptr @val_seq_append(ptr %arena, ptr %seq, ptr %elem)     ; Append(seq, elem)
+declare ptr @val_seq_subseq(ptr %arena, ptr %seq, i64 %m, i64 %n); SubSeq(seq, m, n)
+
+; Canonical comparison, equality, hashing (handles SET<->INTERVAL and SEQ<->RECORD<->FUNC equivalence)
+declare i32 @val_cmp(ptr %a, ptr %b)                             ; returns -1, 0, or 1
+declare i32 @val_eq(ptr %a, ptr %b)                              ; returns 1 if equal, 0 otherwise
+declare i64 @val_hash(ptr %v)                                    ; canonical 64-bit hash (cached in %Val.hash)
+declare i64 @val_fp(ptr %v)                                      ; alias for @val_hash
+declare i64 @state_fp(ptr %state)                                ; canonical 64-bit state fingerprint
+
+; Symmetry reduction helpers
+declare ptr @val_permute(ptr %arena, ptr %v, ptr %perm_func)     ; recursively applies bijection %perm_func
+declare i64 @state_permute_fp(ptr %scratch_arena, ptr %st, ptr %perm_func) ; permutes state in scratch arena & returns fp
+declare ptr @val_perm_compose(ptr %arena, ptr %p1, ptr %p2)      ; canonical (p1 o p2) stripping fixed points
+
+; TLC-formatted pretty-printing (uses runtime io.ll)
+declare void @val_print_fd(i32 %fd, ptr %v)
+declare void @val_print(ptr %v)
+declare void @state_print(ptr %mod, ptr %state)
+```
+
+### 5.4 `src/eval.ll`
+```llvm
+; Pure expression evaluation -> returns %Val* (or null on runtime error, printing diagnostic to stderr).
+declare ptr @eval_expr(ptr %arena, ptr %env, ptr %node)
+
+; Evaluate a boolean predicate -> returns 1 (TRUE), 0 (FALSE), or -1 (runtime error).
+declare i32 @eval_bool(ptr %arena, ptr %env, ptr %node)
+
+; Enumerate all initial states satisfying Init operator into %out_list (%StateList*).
+; Returns 0 on success, non-zero on runtime error.
+declare i32 @eval_init(ptr %arena, ptr %mod, ptr %init_node, ptr %out_list)
+
+; Enumerate all next states from %cur_state satisfying Next operator into %out_list (%StateList*).
+; Returns 0 on success, non-zero on runtime error.
+declare i32 @eval_next(ptr %arena, ptr %mod, ptr %cur_state, ptr %next_node, ptr %out_list)
+
+; Resolve SPECIFICATION Spec == Init /\ [][Next]_vars into out_init_node and out_next_node.
+; Returns 0 on success, non-zero on error.
+declare i32 @eval_resolve_spec(ptr %mod, i32 %spec_sym, ptr %out_init_node, ptr %out_next_node)
+
+; Populate %Module.const_vals from %Config.const_assigns. Returns 0 on success, non-zero on error.
+declare i32 @eval_bind_constants(ptr %arena, ptr %mod, ptr %cfg)
+```
+
+### 5.5 `src/checker.ll`
+```llvm
+; Run BFS model checking on %mod with %cfg.
+; Prints TLC-compatible progress, counterexample trace (if any), and summary statistics.
+; Returns TLC exit code (0 = success, 11 = deadlock, 12 = invariant violation, 10 = eval error).
+declare i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
+```
+
+### 5.6 `src/main.ll`
+```llvm
+; Entrypoint called by runtime/sys.ll `_start`.
+declare i32 @irontla_main(i32 %argc, ptr %argv)
+```
+
+---
+
+## 6. Runtime Interface (`runtime/*.ll`) & Build Header
+
+All `.ll` files in `src/` MUST begin with the exact verified header from [`research/llvm_nostd.md`](../research/llvm_nostd.md):
+
+```llvm
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "arm64-apple-macosx14.0.0"
+```
+
+Compilation and linking (handled by root `Makefile`):
+- Compile each `.ll`: `clang -O2 -fno-builtin -Wno-override-module -c <file>.ll -o <file>.o`
+- Verify IR syntax: `/opt/homebrew/opt/llvm/bin/llvm-as <file>.ll -o /dev/null`
+- Link: `clang -nostdlib -lSystem -e _start <objs...> -o build/irontla`
+
+### Runtime Structs (included in `src/abi.ll`)
+```llvm
+%Arena = type { ptr, i64, i64 }       ; 24 bytes: { base, used, cap }
+%Buf   = type { ptr, i64, i64 }       ; 24 bytes: { data, len, cap }
+%FpSet = type { ptr, i64, i64, i1 }   ; 32 bytes: { table, cap, count, has_zero }
+```
+
+### Exported Runtime Functions (`runtime/*.ll`)
+```llvm
+; runtime/sys.ll
+declare i64  @sys_write(i32 %fd, ptr %buf, i64 %len)
+declare i64  @sys_read(i32 %fd, ptr %buf, i64 %len)
+declare i32  @sys_open(ptr %path, i32 %flags, i32 %mode)
+declare i32  @sys_close(i32 %fd)
+declare i32  @sys_fstat(i32 %fd, ptr %statbuf)
+declare i64  @sys_file_size(i32 %fd)
+declare i64  @sys_lseek(i32 %fd, i64 %offset, i32 %whence)
+declare ptr  @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
+declare i32  @sys_munmap(ptr %addr, i64 %len)
+declare void @sys_exit(i32 %code) noreturn
+
+; runtime/mem.ll
+declare i32  @arena_init(ptr %arena, i64 %cap)
+declare ptr  @arena_alloc(ptr %arena, i64 %size)        ; 8-byte aligned, zero-initialized
+declare void @arena_reset(ptr %arena)
+declare void @arena_destroy(ptr %arena)
+declare i32  @buf_init(ptr %buf, i64 %init_cap)
+declare i32  @buf_reserve(ptr %buf, i64 %needed)
+declare i32  @buf_push_bytes(ptr %buf, ptr %src, i64 %n)
+declare i32  @buf_push_i64(ptr %buf, i64 %val)
+declare i32  @buf_push_ptr(ptr %buf, ptr %val)
+declare void @buf_free(ptr %buf)
+declare ptr  @rt_memcpy(ptr %dst, ptr %src, i64 %n)
+declare ptr  @rt_memset(ptr %dst, i8 %val, i64 %n)
+declare i32  @rt_memcmp(ptr %a, ptr %b, i64 %n)
+declare i64  @rt_strlen(ptr %s)
+declare i1   @rt_streq(ptr %a, i64 %alen, ptr %b, i64 %blen)
+declare i32  @rt_strcmp(ptr %a, i64 %alen, ptr %b, i64 %blen)
+declare i32  @rt_cstrcmp(ptr %a, ptr %b)
+declare i1   @rt_cstreq(ptr %a, ptr %b)
+
+; runtime/io.ll (fd: 1 = stdout, 2 = stderr)
+declare void @io_flush(i32 %fd)
+declare void @io_flush_all()
+declare void @io_write_str(i32 %fd, ptr %buf, i64 %len)
+declare void @io_write_cstr(i32 %fd, ptr %cstr)
+declare void @io_write_char(i32 %fd, i8 %ch)
+declare void @io_write_i64(i32 %fd, i64 %val)
+declare void @io_write_u64(i32 %fd, i64 %val)
+declare void @io_write_nl(i32 %fd)
+declare ptr  @io_read_file(ptr %arena, ptr %path, ptr %out_len)
+declare i64  @str_to_i64(ptr %buf, i64 %len, ptr %out_ok)
+
+; runtime/hash.ll
+declare i64  @fnv1a_64(ptr %data, i64 %len)
+declare i64  @hash_mix64(i64 %x)
+declare i64  @hash_bytes(ptr %data, i64 %len)
+declare i64  @hash_combine(i64 %h1, i64 %h2)
+declare i32  @fp_set_init(ptr %set, i64 %init_cap)
+declare i32  @fp_set_insert(ptr %set, i64 %fp)          ; 1 if new, 0 if already present
+declare i32  @fp_set_contains(ptr %set, i64 %fp)        ; 1 if present, 0 if not
+declare i64  @fp_set_count(ptr %set)
+declare void @fp_set_free(ptr %set)
+declare i32  @intern_str(ptr %buf, i64 %len)            ; returns unique i32 symbol ID >= 1
+declare ptr  @intern_get_str(i32 %id, ptr %out_len)     ; returns NUL-terminated ptr, writes len to *out_len
+```
+
+### Shared ABI Helpers Exported by `src/abi.ll`
+```llvm
+; Allocate a zero-initialized %AstNode in %arena and set kind, op_or_sym, line.
+declare ptr  @ast_new(ptr %arena, i32 %kind, i32 %op_or_sym, i32 %line)
+
+; Allocate a %State with `num_vars` null value slots and parent_idx = -1.
+declare ptr  @state_new(ptr %arena, i32 %num_vars)
+
+; Deep-copy a %State's variable-pointer array into a newly allocated %State.
+declare ptr  @state_clone(ptr %arena, ptr %src)
+
+; Append %state (%State*) to %list (%StateList*), growing in %arena as needed.
+declare void @state_list_push(ptr %arena, ptr %list, ptr %state)
+
+; Self-check returning 0 if all compiled struct sizes match this specification.
+declare i32  @abi_verify_sizes()
+```
+
+---
+
+## 7. Key TLA+ Implementation Guidelines for Phase 2 Workers
+
+1. **Indentation-Sensitive Junction Lists (`parser.ll`)**:
+   - In TLA+, `/\` and `\/` can be either binary infix operators OR aligned bulleted lists:
+     ```tla
+     Init == /\ x = 0
+             /\ y = 0
+     ```
+   - Maintain a small stack of active junction columns `col_stack[64]` in the parser.
+   - When parsing an expression at column `c` that begins with `/\` (or `\/`), push `c` onto `col_stack`. After parsing each conjunct/disjunct, while the next token is `/\` (same kind) at column `== c`, consume it and parse the next item. If the next token is at column `< c`, stop the current junction list and return to the outer list.
+2. **Nondeterministic Action Expansion (`eval.ll`)**:
+   - Maintain a partial `%State` (array of `num_vars` `%Val*`, initialized to `null`).
+   - Clone the partial state only when branching (`\/`, `\E`, `x' \in S`).
+   - For `A /\ B`: run `A` to get a `%StateList` of partial states, then for each partial state in that list, run `B` to accumulate into the final `%StateList`.
+   - When `eval_init` / `eval_next` finishes a branch, verify all `num_vars` slots are non-null (otherwise report an unassigned-variable error) and compute `@state_fp`.
+3. **Standard Modules (`eval.ll`)**:
+   - Built-in operators for `Naturals`, `Integers`, `Sequences`, `FiniteSets`, `TLC`, `Bags` are recognized directly in `eval.ll` when an operator is not shadowed by a user definition in `%Module.ops`.
+   - `Nat` and `Int` as infinite sets are supported in membership checks (`x \in Nat`, `x \in Int`) without materializing an infinite set!
+4. **BFS & Trace Reconstruction (`checker.ll`)**:
+   - Store discovered `%State*` pointers in a contiguous growable array `states[]` (index `0..distinct-1`).
+   - BFS queue head is simply an integer index `head` advancing from `0` to `distinct` — no separate queue structure needed!
+   - When a state violates an invariant or deadlocks, walk `idx -> states[idx]->parent_idx` until `-1`, reverse the path, and print `State 1: <Initial predicate>`, `State 2: <Action>`, ..., with `/\ var = val` lines matching TLC's output format.

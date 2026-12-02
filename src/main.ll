@@ -1,0 +1,1237 @@
+; =============================================================================
+; IronTLA CLI Entrypoint & Module Loader (src/main.ll)
+; =============================================================================
+; Pure no_std LLVM IR implementation of:
+;   - @irontla_main(i32 %argc, ptr %argv) -> i32
+;   - TLC-compatible CLI flag parsing (-config, -deadlock, -workers, -nowarning,
+;     -terse, -depth, -cleanup, -metadir, -h/-help, -version, etc.)
+;   - Auto-discovery of <Spec>.cfg and .tla suffix stripping
+;   - Recursive EXTENDS / INSTANCE sub-module resolution & EXTENDS var/const merge
+;   - Constant binding and invoking @checker_run
+; =============================================================================
+
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "arm64-apple-macosx14.0.0"
+
+; === BEGIN IRON_TLA_ABI_TYPES ===
+; Runtime structs (from research/llvm_nostd.md)
+%Arena     = type { ptr, i64, i64 }                                                     ; 24B: { base, used, cap }
+%Buf       = type { ptr, i64, i64 }                                                     ; 24B: { data, len, cap }
+%FpSet     = type { ptr, i64, i64, i1 }                                                 ; 32B: { table, cap, count, has_zero }
+
+; Core IronTLA structs (zero implicit padding, 8-byte aligned)
+%Str       = type { ptr, i64 }                                                          ; 16B: { data, len }
+%Token     = type { i32, i32, i64, ptr, i32, i32, i32, i32 }                            ; 40B: { kind, sym_id, int_val, text_ptr, text_len, line, col, flags }
+%AstNode   = type { i32, i32, i32, i32, i64, ptr, ptr, ptr, ptr, i64 }                  ; 64B: { kind, op_or_sym, line, flags, int_val, child0, child1, child2, items, count }
+%KVEntry   = type { ptr, ptr }                                                          ; 16B: { key, val }
+%Val       = type { i32, i32, i64, i64, i64, ptr }                                      ; 40B: { tag, flags, hash, a, b, data }
+%State     = type { ptr, i32, i32, i64, i64 }                                           ; 32B: { vals, num_vars, depth, fp, parent_idx }
+%StateList = type { ptr, i64, i64 }                                                     ; 24B: { items, len, cap }
+%Env       = type { ptr, ptr, ptr, ptr, ptr, i32, i32 }                                 ; 48B: { module, cur_state, next_state, parent, val, sym_id, flags }
+%Module    = type { i32, i32, ptr, i32, i32, ptr, ptr, ptr, ptr, i64, ptr, i64, ptr, i64 } ; 96B
+%Config    = type { i32, i32, i32, i32, ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, i32, i32 } ; 96B
+; === END IRON_TLA_ABI_TYPES ===
+
+; -----------------------------------------------------------------------------
+; External Runtime & Cross-Module Declarations
+; -----------------------------------------------------------------------------
+declare i32  @arena_init(ptr, i64)
+declare ptr  @arena_alloc(ptr, i64)
+declare void @arena_destroy(ptr)
+
+declare i32  @buf_init(ptr, i64)
+declare i32  @buf_push_ptr(ptr, ptr)
+declare void @buf_free(ptr)
+
+declare ptr  @rt_memcpy(ptr, ptr, i64)
+declare i32  @rt_memcmp(ptr, ptr, i64)
+declare i64  @rt_strlen(ptr)
+declare i1   @rt_streq(ptr, i64, ptr, i64)
+declare i1   @rt_cstreq(ptr, ptr)
+
+declare void @io_write_cstr(i32, ptr)
+declare void @io_write_str(i32, ptr, i64)
+declare void @io_write_nl(i32)
+declare void @io_flush_all()
+declare ptr  @io_read_file(ptr, ptr, ptr)
+declare i64  @str_to_i64(ptr, i64, ptr)
+
+declare ptr  @intern_get_str(i32, ptr)
+
+declare ptr  @lex_tla(ptr, ptr, i64, ptr)
+declare ptr  @lex_cfg(ptr, ptr, i64, ptr)
+declare ptr  @parse_module(ptr, ptr, i64)
+declare i32  @parse_cfg(ptr, ptr, i64, ptr)
+declare i32  @eval_bind_constants(ptr, ptr, ptr)
+declare i32  @checker_run(ptr, ptr, ptr, ptr)
+
+; -----------------------------------------------------------------------------
+; String Constants
+; -----------------------------------------------------------------------------
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.1.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
+@.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
+@.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
+@.str_ext_cfg      = private unnamed_addr constant [5 x i8] c".cfg\00"
+@.str_empty        = private unnamed_addr constant [1 x i8] c"\00"
+
+; CLI flags
+@.fl_h             = private unnamed_addr constant [3 x i8] c"-h\00"
+@.fl_help          = private unnamed_addr constant [6 x i8] c"-help\00"
+@.fl_help2         = private unnamed_addr constant [7 x i8] c"--help\00"
+@.fl_version       = private unnamed_addr constant [9 x i8] c"-version\00"
+@.fl_version2      = private unnamed_addr constant [10 x i8] c"--version\00"
+@.fl_config        = private unnamed_addr constant [8 x i8] c"-config\00"
+@.fl_deadlock      = private unnamed_addr constant [10 x i8] c"-deadlock\00"
+@.fl_workers       = private unnamed_addr constant [9 x i8] c"-workers\00"
+@.fl_nowarning     = private unnamed_addr constant [11 x i8] c"-nowarning\00"
+@.fl_terse         = private unnamed_addr constant [7 x i8] c"-terse\00"
+@.fl_depth         = private unnamed_addr constant [7 x i8] c"-depth\00"
+@.fl_cleanup       = private unnamed_addr constant [9 x i8] c"-cleanup\00"
+@.fl_metadir       = private unnamed_addr constant [9 x i8] c"-metadir\00"
+@.fl_modelcheck    = private unnamed_addr constant [12 x i8] c"-modelcheck\00"
+@.fl_difftrace     = private unnamed_addr constant [11 x i8] c"-difftrace\00"
+@.fl_continue      = private unnamed_addr constant [10 x i8] c"-continue\00"
+@.fl_tool          = private unnamed_addr constant [6 x i8] c"-tool\00"
+@.fl_debug         = private unnamed_addr constant [7 x i8] c"-debug\00"
+@.fl_gzip          = private unnamed_addr constant [6 x i8] c"-gzip\00"
+@.fl_view          = private unnamed_addr constant [6 x i8] c"-view\00"
+@.fl_seed          = private unnamed_addr constant [6 x i8] c"-seed\00"
+@.fl_aril          = private unnamed_addr constant [6 x i8] c"-aril\00"
+@.fl_fp            = private unnamed_addr constant [4 x i8] c"-fp\00"
+@.fl_fpmem         = private unnamed_addr constant [7 x i8] c"-fpmem\00"
+@.fl_fpbits        = private unnamed_addr constant [8 x i8] c"-fpbits\00"
+@.fl_checkpoint    = private unnamed_addr constant [12 x i8] c"-checkpoint\00"
+@.fl_coverage      = private unnamed_addr constant [10 x i8] c"-coverage\00"
+@.fl_maxSetSize    = private unnamed_addr constant [12 x i8] c"-maxSetSize\00"
+@.fl_dfid          = private unnamed_addr constant [6 x i8] c"-dfid\00"
+@.fl_lncheck       = private unnamed_addr constant [9 x i8] c"-lncheck\00"
+@.fl_userFile      = private unnamed_addr constant [10 x i8] c"-userFile\00"
+@.fl_recover       = private unnamed_addr constant [9 x i8] c"-recover\00"
+@.fl_postCondition = private unnamed_addr constant [15 x i8] c"-postCondition\00"
+
+; Built-in standard TLA+ module names
+@.std_Naturals      = private unnamed_addr constant [9 x i8] c"Naturals\00"
+@.std_Integers      = private unnamed_addr constant [9 x i8] c"Integers\00"
+@.std_Sequences     = private unnamed_addr constant [10 x i8] c"Sequences\00"
+@.std_FiniteSets    = private unnamed_addr constant [11 x i8] c"FiniteSets\00"
+@.std_TLC           = private unnamed_addr constant [4 x i8] c"TLC\00"
+@.std_Bags          = private unnamed_addr constant [5 x i8] c"Bags\00"
+@.std_Reals         = private unnamed_addr constant [6 x i8] c"Reals\00"
+@.std_TLAPS         = private unnamed_addr constant [6 x i8] c"TLAPS\00"
+@.std_Toolbox       = private unnamed_addr constant [8 x i8] c"Toolbox\00"
+@.std_Randomization = private unnamed_addr constant [14 x i8] c"Randomization\00"
+
+; Error messages
+@.err_unknown_opt  = private unnamed_addr constant [29 x i8] c"Error: Unrecognized option: \00"
+@.err_missing_arg  = private unnamed_addr constant [37 x i8] c"Error: Missing argument for option: \00"
+@.err_multi_spec   = private unnamed_addr constant [38 x i8] c"Error: Multiple spec files provided.\0A\00"
+@.err_no_spec      = private unnamed_addr constant [32 x i8] c"Error: No spec file specified.\0A\00"
+@.err_bad_depth    = private unnamed_addr constant [33 x i8] c"Error: Invalid -depth argument.\0A\00"
+@.err_read_spec    = private unnamed_addr constant [31 x i8] c"Error: Cannot read spec file: \00"
+@.err_read_cfg     = private unnamed_addr constant [33 x i8] c"Error: Cannot read config file: \00"
+@.err_lex_spec     = private unnamed_addr constant [31 x i8] c"Error: Lexical error in spec: \00"
+@.err_parse_spec   = private unnamed_addr constant [29 x i8] c"Error: Parse error in spec: \00"
+@.err_lex_cfg      = private unnamed_addr constant [33 x i8] c"Error: Lexical error in config: \00"
+@.err_parse_cfg    = private unnamed_addr constant [31 x i8] c"Error: Parse error in config: \00"
+@.err_bind_consts  = private unnamed_addr constant [34 x i8] c"Error: Failed to bind constants.\0A\00"
+@.err_oom          = private unnamed_addr constant [33 x i8] c"Error: Failed to allocate arena\0A\00"
+
+; -----------------------------------------------------------------------------
+; Helper: @str_ends_with(ptr %s, i64 %slen, ptr %suf, i64 %suflen) -> i1
+; -----------------------------------------------------------------------------
+define internal i1 @str_ends_with(ptr %s, i64 %slen, ptr %suf, i64 %suflen) {
+entry:
+  %short = icmp slt i64 %slen, %suflen
+  br i1 %short, label %ret_false, label %cmp
+
+cmp:
+  %off = sub i64 %slen, %suflen
+  %tail = getelementptr inbounds i8, ptr %s, i64 %off
+  %c = call i32 @rt_memcmp(ptr %tail, ptr %suf, i64 %suflen)
+  %eq = icmp eq i32 %c, 0
+  ret i1 %eq
+
+ret_false:
+  ret i1 false
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @str_concat2(ptr %arena, ptr %a, i64 %alen, ptr %b, i64 %blen) -> ptr
+; -----------------------------------------------------------------------------
+define internal ptr @str_concat2(ptr %arena, ptr %a, i64 %alen, ptr %b, i64 %blen) {
+entry:
+  %tot = add i64 %alen, %blen
+  %alloc_sz = add i64 %tot, 1
+  %buf = call ptr @arena_alloc(ptr %arena, i64 %alloc_sz)
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %ret_null, label %copy
+
+copy:
+  %has_a = icmp sgt i64 %alen, 0
+  br i1 %has_a, label %copy_a, label %chk_b
+
+copy_a:
+  call ptr @rt_memcpy(ptr %buf, ptr %a, i64 %alen)
+  br label %chk_b
+
+chk_b:
+  %has_b = icmp sgt i64 %blen, 0
+  br i1 %has_b, label %copy_b, label %finish
+
+copy_b:
+  %dst_b = getelementptr inbounds i8, ptr %buf, i64 %alen
+  call ptr @rt_memcpy(ptr %dst_b, ptr %b, i64 %blen)
+  br label %finish
+
+finish:
+  %nul_p = getelementptr inbounds i8, ptr %buf, i64 %tot
+  store i8 0, ptr %nul_p, align 1
+  ret ptr %buf
+
+ret_null:
+  ret ptr null
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @str_concat3(ptr %arena, ptr %a, i64 %alen, ptr %b, i64 %blen,
+;                      ptr %c, i64 %clen) -> ptr
+; -----------------------------------------------------------------------------
+define internal ptr @str_concat3(ptr %arena, ptr %a, i64 %alen, ptr %b, i64 %blen, ptr %c, i64 %clen) {
+entry:
+  %ab = add i64 %alen, %blen
+  %tot = add i64 %ab, %clen
+  %alloc_sz = add i64 %tot, 1
+  %buf = call ptr @arena_alloc(ptr %arena, i64 %alloc_sz)
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %ret_null, label %chk_a
+
+chk_a:
+  %has_a = icmp sgt i64 %alen, 0
+  br i1 %has_a, label %copy_a, label %chk_b
+
+copy_a:
+  call ptr @rt_memcpy(ptr %buf, ptr %a, i64 %alen)
+  br label %chk_b
+
+chk_b:
+  %has_b = icmp sgt i64 %blen, 0
+  br i1 %has_b, label %copy_b, label %chk_c
+
+copy_b:
+  %dst_b = getelementptr inbounds i8, ptr %buf, i64 %alen
+  call ptr @rt_memcpy(ptr %dst_b, ptr %b, i64 %blen)
+  br label %chk_c
+
+chk_c:
+  %has_c = icmp sgt i64 %clen, 0
+  br i1 %has_c, label %copy_c, label %finish
+
+copy_c:
+  %dst_c = getelementptr inbounds i8, ptr %buf, i64 %ab
+  call ptr @rt_memcpy(ptr %dst_c, ptr %c, i64 %clen)
+  br label %finish
+
+finish:
+  %nul_p = getelementptr inbounds i8, ptr %buf, i64 %tot
+  store i8 0, ptr %nul_p, align 1
+  ret ptr %buf
+
+ret_null:
+  ret ptr null
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @extract_dir(ptr %arena, ptr %path, i64 %path_len, ptr %out_dir_len) -> ptr
+; Extracts directory prefix including trailing '/', or "" if no '/'.
+; -----------------------------------------------------------------------------
+define internal ptr @extract_dir(ptr %arena, ptr %path, i64 %path_len, ptr %out_dir_len) #0 {
+entry:
+  %empty = icmp sle i64 %path_len, 0
+  br i1 %empty, label %no_dir, label %scan_init
+
+scan_init:
+  %start = sub i64 %path_len, 1
+  br label %scan_loop
+
+scan_loop:
+  %i = phi i64 [ %start, %scan_init ], [ %i_prev, %scan_cont ]
+  %p = getelementptr inbounds i8, ptr %path, i64 %i
+  %ch = load i8, ptr %p, align 1
+  %is_slash = icmp eq i8 %ch, 47
+  br i1 %is_slash, label %found, label %scan_cont
+
+scan_cont:
+  %i_prev = sub i64 %i, 1
+  %more = icmp sge i64 %i_prev, 0
+  br i1 %more, label %scan_loop, label %no_dir
+
+found:
+  %dlen = add i64 %i, 1
+  store i64 %dlen, ptr %out_dir_len, align 8
+  %alloc_sz = add i64 %dlen, 1
+  %buf = call ptr @arena_alloc(ptr %arena, i64 %alloc_sz)
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %no_dir, label %copy_dir
+
+copy_dir:
+  call ptr @rt_memcpy(ptr %buf, ptr %path, i64 %dlen)
+  %nul = getelementptr inbounds i8, ptr %buf, i64 %dlen
+  store i8 0, ptr %nul, align 1
+  ret ptr %buf
+
+no_dir:
+  store i64 0, ptr %out_dir_len, align 8
+  ret ptr @.str_empty
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @is_stdlib_module(ptr %name, i64 %len) -> i1
+; -----------------------------------------------------------------------------
+define internal i1 @is_stdlib_module(ptr %name, i64 %len) {
+entry:
+  %c1 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Naturals, i64 8)
+  br i1 %c1, label %yes, label %t2
+t2:
+  %c2 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Integers, i64 8)
+  br i1 %c2, label %yes, label %t3
+t3:
+  %c3 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Sequences, i64 9)
+  br i1 %c3, label %yes, label %t4
+t4:
+  %c4 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_FiniteSets, i64 10)
+  br i1 %c4, label %yes, label %t5
+t5:
+  %c5 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_TLC, i64 3)
+  br i1 %c5, label %yes, label %t6
+t6:
+  %c6 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Bags, i64 4)
+  br i1 %c6, label %yes, label %t7
+t7:
+  %c7 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Reals, i64 5)
+  br i1 %c7, label %yes, label %t8
+t8:
+  %c8 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_TLAPS, i64 5)
+  br i1 %c8, label %yes, label %t9
+t9:
+  %c9 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Toolbox, i64 7)
+  br i1 %c9, label %yes, label %t10
+t10:
+  %c10 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Randomization, i64 13)
+  ret i1 %c10
+yes:
+  ret i1 true
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @subs_buf_contains(ptr %subs_buf, i32 %sym_id) -> i1
+; Checks if a %Module* with name_sym == sym_id is already in subs_buf.
+; -----------------------------------------------------------------------------
+define internal i1 @subs_buf_contains(ptr %subs_buf, i32 %sym_id) {
+entry:
+  %p_data = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 0
+  %p_len  = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 1
+  %data = load ptr, ptr %p_data, align 8
+  %bytes = load i64, ptr %p_len, align 8
+  %cnt = ashr i64 %bytes, 3
+  %has_any = icmp sgt i64 %cnt, 0
+  br i1 %has_any, label %loop, label %not_found
+
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i_next, %cont ]
+  %slot = getelementptr inbounds ptr, ptr %data, i64 %i
+  %sub = load ptr, ptr %slot, align 8
+  %p_name = getelementptr inbounds %Module, ptr %sub, i32 0, i32 0
+  %sname = load i32, ptr %p_name, align 4
+  %eq = icmp eq i32 %sname, %sym_id
+  br i1 %eq, label %found, label %cont
+
+cont:
+  %i_next = add i64 %i, 1
+  %more = icmp slt i64 %i_next, %cnt
+  br i1 %more, label %loop, label %not_found
+
+found:
+  ret i1 true
+
+not_found:
+  ret i1 false
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @merge_i32_syms(ptr %arena, ptr %dst_arr, i32 %dst_n,
+;                         ptr %src_arr, i32 %src_n, ptr %out_new_n) -> ptr
+; Merges src_arr into dst_arr without duplicates.
+; -----------------------------------------------------------------------------
+define internal ptr @merge_i32_syms(ptr %arena, ptr %dst_arr, i32 %dst_n, ptr %src_arr, i32 %src_n, ptr %out_new_n) {
+entry:
+  %no_src = icmp sle i32 %src_n, 0
+  br i1 %no_src, label %keep_dst, label %alloc_new
+
+keep_dst:
+  store i32 %dst_n, ptr %out_new_n, align 4
+  ret ptr %dst_arr
+
+alloc_new:
+  %dst64 = sext i32 %dst_n to i64
+  %src64 = sext i32 %src_n to i64
+  %max_n = add i64 %dst64, %src64
+  %bytes = shl i64 %max_n, 2
+  %new_arr = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %is_null = icmp eq ptr %new_arr, null
+  br i1 %is_null, label %keep_dst, label %copy_dst
+
+copy_dst:
+  %has_dst = icmp sgt i64 %dst64, 0
+  br i1 %has_dst, label %do_copy_dst, label %merge_init
+
+do_copy_dst:
+  %dst_bytes = shl i64 %dst64, 2
+  call ptr @rt_memcpy(ptr %new_arr, ptr %dst_arr, i64 %dst_bytes)
+  br label %merge_init
+
+merge_init:
+  %cur_n_p = alloca i64, align 8
+  store i64 %dst64, ptr %cur_n_p, align 8
+  br label %outer
+
+outer:
+  %si = phi i64 [ 0, %merge_init ], [ %si_next, %outer_cont ]
+  %sp = getelementptr inbounds i32, ptr %src_arr, i64 %si
+  %sym = load i32, ptr %sp, align 4
+  %cur_n = load i64, ptr %cur_n_p, align 8
+  %has_cur = icmp sgt i64 %cur_n, 0
+  br i1 %has_cur, label %inner, label %append
+
+inner:
+  %di = phi i64 [ 0, %outer ], [ %di_next, %inner_cont ]
+  %dp = getelementptr inbounds i32, ptr %new_arr, i64 %di
+  %dsym = load i32, ptr %dp, align 4
+  %dup = icmp eq i32 %dsym, %sym
+  br i1 %dup, label %outer_cont, label %inner_cont
+
+inner_cont:
+  %di_next = add i64 %di, 1
+  %inner_more = icmp slt i64 %di_next, %cur_n
+  br i1 %inner_more, label %inner, label %append
+
+append:
+  %ap = getelementptr inbounds i32, ptr %new_arr, i64 %cur_n
+  store i32 %sym, ptr %ap, align 4
+  %new_cur_n = add i64 %cur_n, 1
+  store i64 %new_cur_n, ptr %cur_n_p, align 8
+  br label %outer_cont
+
+outer_cont:
+  %si_next = add i64 %si, 1
+  %outer_more = icmp slt i64 %si_next, %src64
+  br i1 %outer_more, label %outer, label %done
+
+done:
+  %final_n64 = load i64, ptr %cur_n_p, align 8
+  %final_n32 = trunc i64 %final_n64 to i32
+  store i32 %final_n32, ptr %out_new_n, align 4
+  ret ptr %new_arr
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @load_sub_file(ptr %arena, ptr %dir, i64 %dir_len, ptr %name,
+;                        i64 %name_len, i32 %depth, ptr %out_mod) -> i32
+; Loads, lexes, parses, and recursively resolves a sub-module .tla file.
+; Returns 0 on success, 150 on error.
+; -----------------------------------------------------------------------------
+define internal i32 @load_sub_file(ptr %arena, ptr %dir, i64 %dir_len, ptr %name, i64 %name_len, i32 %depth, ptr %out_mod) {
+entry:
+  %sub_len_p = alloca i64, align 8
+  %sub_ntok_p = alloca i64, align 8
+  store i64 0, ptr %sub_len_p, align 8
+  store i64 0, ptr %sub_ntok_p, align 8
+
+  %path = call ptr @str_concat3(ptr %arena, ptr %dir, i64 %dir_len, ptr %name, i64 %name_len, ptr @.str_ext_tla, i64 4)
+  %p_null = icmp eq ptr %path, null
+  br i1 %p_null, label %fail, label %do_read
+
+do_read:
+  call void @io_write_cstr(i32 1, ptr @.str_parsing)
+  call void @io_write_cstr(i32 1, ptr %path)
+  call void @io_write_nl(i32 1)
+
+  %src = call ptr @io_read_file(ptr %arena, ptr %path, ptr %sub_len_p)
+  %s_null = icmp eq ptr %src, null
+  br i1 %s_null, label %err_read, label %do_lex
+
+err_read:
+  call void @io_write_cstr(i32 2, ptr @.err_read_spec)
+  call void @io_write_cstr(i32 2, ptr %path)
+  call void @io_write_nl(i32 2)
+  ret i32 150
+
+do_lex:
+  %slen = load i64, ptr %sub_len_p, align 8
+  %toks = call ptr @lex_tla(ptr %arena, ptr %src, i64 %slen, ptr %sub_ntok_p)
+  %t_null = icmp eq ptr %toks, null
+  br i1 %t_null, label %err_lex, label %do_parse
+
+err_lex:
+  call void @io_write_cstr(i32 2, ptr @.err_lex_spec)
+  call void @io_write_cstr(i32 2, ptr %path)
+  call void @io_write_nl(i32 2)
+  ret i32 150
+
+do_parse:
+  %ntoks = load i64, ptr %sub_ntok_p, align 8
+  %sub_mod = call ptr @parse_module(ptr %arena, ptr %toks, i64 %ntoks)
+  %m_null = icmp eq ptr %sub_mod, null
+  br i1 %m_null, label %err_parse, label %do_recurse
+
+err_parse:
+  call void @io_write_cstr(i32 2, ptr @.err_parse_spec)
+  call void @io_write_cstr(i32 2, ptr %path)
+  call void @io_write_nl(i32 2)
+  ret i32 150
+
+do_recurse:
+  %next_d = add i32 %depth, 1
+  %rrc = call i32 @load_module_recursive(ptr %arena, ptr %dir, i64 %dir_len, ptr %sub_mod, i32 %next_d)
+  %rerr = icmp ne i32 %rrc, 0
+  br i1 %rerr, label %ret_rrc, label %ok
+
+ret_rrc:
+  ret i32 %rrc
+
+ok:
+  store ptr %sub_mod, ptr %out_mod, align 8
+  ret i32 0
+
+fail:
+  ret i32 150
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @load_module_recursive(ptr %arena, ptr %dir, i64 %dir_len,
+;                                ptr %mod, i32 %depth) -> i32
+; Resolves EXTENDS and INSTANCE sub-modules into mod->sub_modules, and merges
+; EXTENDS variables/constants into mod.
+; -----------------------------------------------------------------------------
+define internal i32 @load_module_recursive(ptr %arena, ptr %dir, i64 %dir_len, ptr %mod, i32 %depth) {
+entry:
+  %too_deep = icmp sgt i32 %depth, 16
+  br i1 %too_deep, label %ok_early, label %setup
+
+ok_early:
+  ret i32 0
+
+setup:
+  %subs_buf = alloca %Buf, align 8
+  %name_len_p = alloca i64, align 8
+  %sub_mod_p = alloca ptr, align 8
+  %new_cnt_p = alloca i32, align 4
+  %brc = call i32 @buf_init(ptr %subs_buf, i64 256)
+  %berr = icmp slt i32 %brc, 0
+  br i1 %berr, label %fail_no_free, label %ext_init
+
+fail_no_free:
+  ret i32 150
+
+; --- Pass 1: EXTENDS ---
+ext_init:
+  %p_num_ext = getelementptr inbounds %Module, ptr %mod, i32 0, i32 4
+  %p_ext_arr = getelementptr inbounds %Module, ptr %mod, i32 0, i32 7
+  %num_ext32 = load i32, ptr %p_num_ext, align 4
+  %num_ext = sext i32 %num_ext32 to i64
+  %ext_arr = load ptr, ptr %p_ext_arr, align 8
+  %has_ext = icmp sgt i64 %num_ext, 0
+  br i1 %has_ext, label %ext_loop, label %inst_init
+
+ext_loop:
+  %ei = phi i64 [ 0, %ext_init ], [ %ei_next, %ext_cont ]
+  %ep = getelementptr inbounds i32, ptr %ext_arr, i64 %ei
+  %esym = load i32, ptr %ep, align 4
+  store i64 0, ptr %name_len_p, align 8
+  %ename = call ptr @intern_get_str(i32 %esym, ptr %name_len_p)
+  %en_null = icmp eq ptr %ename, null
+  br i1 %en_null, label %ext_cont, label %ext_chk_std
+
+ext_chk_std:
+  %elen = load i64, ptr %name_len_p, align 8
+  %is_std = call i1 @is_stdlib_module(ptr %ename, i64 %elen)
+  br i1 %is_std, label %ext_cont, label %ext_chk_dup
+
+ext_chk_dup:
+  %already = call i1 @subs_buf_contains(ptr %subs_buf, i32 %esym)
+  br i1 %already, label %ext_cont, label %ext_load
+
+ext_load:
+  store ptr null, ptr %sub_mod_p, align 8
+  %lrc = call i32 @load_sub_file(ptr %arena, ptr %dir, i64 %dir_len, ptr %ename, i64 %elen, i32 %depth, ptr %sub_mod_p)
+  %lerr = icmp ne i32 %lrc, 0
+  br i1 %lerr, label %fail_free, label %ext_add
+
+ext_add:
+  %smod = load ptr, ptr %sub_mod_p, align 8
+  call i32 @buf_push_ptr(ptr %subs_buf, ptr %smod)
+
+  ; Merge sub-module's VARIABLES into mod
+  %p_m_nv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
+  %p_m_vs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
+  %p_s_nv = getelementptr inbounds %Module, ptr %smod, i32 0, i32 1
+  %p_s_vs = getelementptr inbounds %Module, ptr %smod, i32 0, i32 2
+  %m_nv = load i32, ptr %p_m_nv, align 4
+  %m_vs = load ptr, ptr %p_m_vs, align 8
+  %s_nv = load i32, ptr %p_s_nv, align 4
+  %s_vs = load ptr, ptr %p_s_vs, align 8
+  %merged_vs = call ptr @merge_i32_syms(ptr %arena, ptr %m_vs, i32 %m_nv, ptr %s_vs, i32 %s_nv, ptr %new_cnt_p)
+  %new_nv = load i32, ptr %new_cnt_p, align 4
+  store i32 %new_nv, ptr %p_m_nv, align 4
+  store ptr %merged_vs, ptr %p_m_vs, align 8
+
+  ; Merge sub-module's CONSTANTS into mod
+  %p_m_nc = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
+  %p_m_cs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 5
+  %p_s_nc = getelementptr inbounds %Module, ptr %smod, i32 0, i32 3
+  %p_s_cs = getelementptr inbounds %Module, ptr %smod, i32 0, i32 5
+  %m_nc = load i32, ptr %p_m_nc, align 4
+  %m_cs = load ptr, ptr %p_m_cs, align 8
+  %s_nc = load i32, ptr %p_s_nc, align 4
+  %s_cs = load ptr, ptr %p_s_cs, align 8
+  %merged_cs = call ptr @merge_i32_syms(ptr %arena, ptr %m_cs, i32 %m_nc, ptr %s_cs, i32 %s_nc, ptr %new_cnt_p)
+  %new_nc = load i32, ptr %new_cnt_p, align 4
+  store i32 %new_nc, ptr %p_m_nc, align 4
+  store ptr %merged_cs, ptr %p_m_cs, align 8
+  br label %ext_cont
+
+ext_cont:
+  %ei_next = add i64 %ei, 1
+  %ext_more = icmp slt i64 %ei_next, %num_ext
+  br i1 %ext_more, label %ext_loop, label %inst_init
+
+; --- Pass 2: INSTANCE ---
+inst_init:
+  %p_inst_arr = getelementptr inbounds %Module, ptr %mod, i32 0, i32 10
+  %p_num_inst = getelementptr inbounds %Module, ptr %mod, i32 0, i32 11
+  %inst_arr = load ptr, ptr %p_inst_arr, align 8
+  %num_inst = load i64, ptr %p_num_inst, align 8
+  %has_inst = icmp sgt i64 %num_inst, 0
+  br i1 %has_inst, label %inst_loop, label %commit_subs
+
+inst_loop:
+  %ii = phi i64 [ 0, %inst_init ], [ %ii_next, %inst_cont ]
+  %ip = getelementptr inbounds ptr, ptr %inst_arr, i64 %ii
+  %inode = load ptr, ptr %ip, align 8
+  %in_null = icmp eq ptr %inode, null
+  br i1 %in_null, label %inst_cont, label %inst_get_sym
+
+inst_get_sym:
+  %p_isym = getelementptr inbounds %AstNode, ptr %inode, i32 0, i32 1
+  %isym = load i32, ptr %p_isym, align 4
+  store i64 0, ptr %name_len_p, align 8
+  %iname = call ptr @intern_get_str(i32 %isym, ptr %name_len_p)
+  %inm_null = icmp eq ptr %iname, null
+  br i1 %inm_null, label %inst_cont, label %inst_chk_std
+
+inst_chk_std:
+  %ilen = load i64, ptr %name_len_p, align 8
+  %i_std = call i1 @is_stdlib_module(ptr %iname, i64 %ilen)
+  br i1 %i_std, label %inst_cont, label %inst_chk_dup
+
+inst_chk_dup:
+  %i_dup = call i1 @subs_buf_contains(ptr %subs_buf, i32 %isym)
+  br i1 %i_dup, label %inst_cont, label %inst_load
+
+inst_load:
+  store ptr null, ptr %sub_mod_p, align 8
+  %ilrc = call i32 @load_sub_file(ptr %arena, ptr %dir, i64 %dir_len, ptr %iname, i64 %ilen, i32 %depth, ptr %sub_mod_p)
+  %ilerr = icmp ne i32 %ilrc, 0
+  br i1 %ilerr, label %fail_free, label %inst_add
+
+inst_add:
+  %ismod = load ptr, ptr %sub_mod_p, align 8
+  call i32 @buf_push_ptr(ptr %subs_buf, ptr %ismod)
+  br label %inst_cont
+
+inst_cont:
+  %ii_next = add i64 %ii, 1
+  %inst_more = icmp slt i64 %ii_next, %num_inst
+  br i1 %inst_more, label %inst_loop, label %commit_subs
+
+; --- Commit sub_modules array into %Module ---
+commit_subs:
+  %p_sb_data = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 0
+  %p_sb_len  = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 1
+  %sb_data  = load ptr, ptr %p_sb_data, align 8
+  %sb_bytes = load i64, ptr %p_sb_len, align 8
+  %sb_cnt   = ashr i64 %sb_bytes, 3
+  %has_subs = icmp sgt i64 %sb_cnt, 0
+  br i1 %has_subs, label %copy_subs, label %done_ok
+
+copy_subs:
+  %arr = call ptr @arena_alloc(ptr %arena, i64 %sb_bytes)
+  %a_null = icmp eq ptr %arr, null
+  br i1 %a_null, label %fail_free, label %store_subs
+
+store_subs:
+  call ptr @rt_memcpy(ptr %arr, ptr %sb_data, i64 %sb_bytes)
+  %p_sub_arr = getelementptr inbounds %Module, ptr %mod, i32 0, i32 12
+  %p_sub_cnt = getelementptr inbounds %Module, ptr %mod, i32 0, i32 13
+  store ptr %arr, ptr %p_sub_arr, align 8
+  store i64 %sb_cnt, ptr %p_sub_cnt, align 8
+  br label %done_ok
+
+done_ok:
+  call void @buf_free(ptr %subs_buf)
+  ret i32 0
+
+fail_free:
+  call void @buf_free(ptr %subs_buf)
+  ret i32 150
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @flag_takes_value(ptr %arg) -> i1
+; Returns true for TLC flags that consume a single following argument (no-op).
+; -----------------------------------------------------------------------------
+define internal i1 @flag_takes_value(ptr %arg) {
+entry:
+  %c1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_workers)
+  br i1 %c1, label %yes, label %t2
+t2:
+  %c2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_metadir)
+  br i1 %c2, label %yes, label %t3
+t3:
+  %c3 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_seed)
+  br i1 %c3, label %yes, label %t4
+t4:
+  %c4 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aril)
+  br i1 %c4, label %yes, label %t5
+t5:
+  %c5 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_fp)
+  br i1 %c5, label %yes, label %t6
+t6:
+  %c6 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_fpmem)
+  br i1 %c6, label %yes, label %t7
+t7:
+  %c7 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_fpbits)
+  br i1 %c7, label %yes, label %t8
+t8:
+  %c8 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_checkpoint)
+  br i1 %c8, label %yes, label %t9
+t9:
+  %c9 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_coverage)
+  br i1 %c9, label %yes, label %t10
+t10:
+  %c10 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_maxSetSize)
+  br i1 %c10, label %yes, label %t11
+t11:
+  %c11 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_dfid)
+  br i1 %c11, label %yes, label %t12
+t12:
+  %c12 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_lncheck)
+  br i1 %c12, label %yes, label %t13
+t13:
+  %c13 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_userFile)
+  br i1 %c13, label %yes, label %t14
+t14:
+  %c14 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_recover)
+  br i1 %c14, label %yes, label %t15
+t15:
+  %c15 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_postCondition)
+  ret i1 %c15
+yes:
+  ret i1 true
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @flag_is_noop(ptr %arg) -> i1
+; Returns true for TLC boolean flags accepted as no-ops.
+; -----------------------------------------------------------------------------
+define internal i1 @flag_is_noop(ptr %arg) {
+entry:
+  %c1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_cleanup)
+  br i1 %c1, label %yes, label %t2
+t2:
+  %c2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_modelcheck)
+  br i1 %c2, label %yes, label %t3
+t3:
+  %c3 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_difftrace)
+  br i1 %c3, label %yes, label %t4
+t4:
+  %c4 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_continue)
+  br i1 %c4, label %yes, label %t5
+t5:
+  %c5 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_tool)
+  br i1 %c5, label %yes, label %t6
+t6:
+  %c6 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_debug)
+  br i1 %c6, label %yes, label %t7
+t7:
+  %c7 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gzip)
+  br i1 %c7, label %yes, label %t8
+t8:
+  %c8 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_view)
+  ret i1 %c8
+yes:
+  ret i1 true
+}
+
+; -----------------------------------------------------------------------------
+; Exported Entrypoint: @irontla_main(i32 %argc, ptr %argv) -> i32
+; -----------------------------------------------------------------------------
+define i32 @irontla_main(i32 %argc, ptr %argv) {
+entry:
+  %perm_arena   = alloca %Arena, align 8
+  %state_arena  = alloca %Arena, align 8
+
+  %spec_arg_p   = alloca ptr, align 8
+  %cfg_arg_p    = alloca ptr, align 8
+  %deadlock_off_p = alloca i32, align 4
+  %max_depth_p  = alloca i64, align 8
+  %cli_flags_p  = alloca i32, align 4
+  %arg_idx_p    = alloca i32, align 4
+  %ok_p         = alloca i1, align 1
+
+  %src_len_p    = alloca i64, align 8
+  %ntok_p       = alloca i64, align 8
+  %cfg_len_p    = alloca i64, align 8
+  %cfg_ntok_p   = alloca i64, align 8
+  %dir_len_p    = alloca i64, align 8
+
+  store ptr null, ptr %spec_arg_p, align 8
+  store ptr null, ptr %cfg_arg_p, align 8
+  store i32 0, ptr %deadlock_off_p, align 4
+  store i64 0, ptr %max_depth_p, align 8
+  store i32 0, ptr %cli_flags_p, align 4
+  store i32 1, ptr %arg_idx_p, align 4
+
+  ; --- Parse CLI Arguments ---
+  br label %arg_loop
+
+arg_loop:
+  %idx = load i32, ptr %arg_idx_p, align 4
+  %has_more = icmp slt i32 %idx, %argc
+  br i1 %has_more, label %arg_body, label %args_done
+
+arg_body:
+  %idx64 = sext i32 %idx to i64
+  %arg_slot = getelementptr inbounds ptr, ptr %argv, i64 %idx64
+  %arg = load ptr, ptr %arg_slot, align 8
+  %ch0 = load i8, ptr %arg, align 1
+  %is_dash = icmp eq i8 %ch0, 45
+  br i1 %is_dash, label %parse_flag, label %parse_pos
+
+parse_pos:
+  %cur_spec = load ptr, ptr %spec_arg_p, align 8
+  %has_spec = icmp ne ptr %cur_spec, null
+  br i1 %has_spec, label %err_multi_spec, label %set_spec
+
+err_multi_spec:
+  call void @io_write_cstr(i32 2, ptr @.err_multi_spec)
+  call void @io_flush_all()
+  ret i32 1
+
+set_spec:
+  store ptr %arg, ptr %spec_arg_p, align 8
+  %idx_p1 = add i32 %idx, 1
+  store i32 %idx_p1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+parse_flag:
+  ; -h / -help / --help
+  %is_h1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_h)
+  %is_h2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_help)
+  %is_h3 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_help2)
+  %is_h12 = or i1 %is_h1, %is_h2
+  %is_help = or i1 %is_h12, %is_h3
+  br i1 %is_help, label %do_help, label %chk_ver
+
+do_help:
+  call void @io_write_cstr(i32 1, ptr @.str_usage)
+  call void @io_flush_all()
+  ret i32 1
+
+chk_ver:
+  %is_v1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_version)
+  %is_v2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_version2)
+  %is_ver = or i1 %is_v1, %is_v2
+  br i1 %is_ver, label %do_version, label %chk_config
+
+do_version:
+  call void @io_write_cstr(i32 1, ptr @.str_version)
+  call void @io_flush_all()
+  ret i32 0
+
+chk_config:
+  %is_cfg = call i1 @rt_cstreq(ptr %arg, ptr @.fl_config)
+  br i1 %is_cfg, label %do_config, label %chk_deadlock
+
+do_config:
+  %cfg_next = add i32 %idx, 1
+  %cfg_oob = icmp sge i32 %cfg_next, %argc
+  br i1 %cfg_oob, label %err_missing_arg, label %read_cfg_arg
+
+read_cfg_arg:
+  %cn64 = sext i32 %cfg_next to i64
+  %cn_slot = getelementptr inbounds ptr, ptr %argv, i64 %cn64
+  %cn_val = load ptr, ptr %cn_slot, align 8
+  store ptr %cn_val, ptr %cfg_arg_p, align 8
+  %idx_cfg2 = add i32 %idx, 2
+  store i32 %idx_cfg2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_deadlock:
+  %is_dl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_deadlock)
+  br i1 %is_dl, label %do_deadlock, label %chk_nowarn
+
+do_deadlock:
+  store i32 1, ptr %deadlock_off_p, align 4
+  %idx_dl1 = add i32 %idx, 1
+  store i32 %idx_dl1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_nowarn:
+  %is_nw = call i1 @rt_cstreq(ptr %arg, ptr @.fl_nowarning)
+  br i1 %is_nw, label %do_nowarn, label %chk_terse
+
+do_nowarn:
+  %f0 = load i32, ptr %cli_flags_p, align 4
+  %f1 = or i32 %f0, 2
+  store i32 %f1, ptr %cli_flags_p, align 4
+  %idx_nw1 = add i32 %idx, 1
+  store i32 %idx_nw1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_terse:
+  %is_te = call i1 @rt_cstreq(ptr %arg, ptr @.fl_terse)
+  br i1 %is_te, label %do_terse, label %chk_depth
+
+do_terse:
+  %ft0 = load i32, ptr %cli_flags_p, align 4
+  %ft1 = or i32 %ft0, 1
+  store i32 %ft1, ptr %cli_flags_p, align 4
+  %idx_te1 = add i32 %idx, 1
+  store i32 %idx_te1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_depth:
+  %is_dp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_depth)
+  br i1 %is_dp, label %do_depth, label %chk_noop_flag
+
+do_depth:
+  %dp_next = add i32 %idx, 1
+  %dp_oob = icmp sge i32 %dp_next, %argc
+  br i1 %dp_oob, label %err_missing_arg, label %parse_depth_val
+
+parse_depth_val:
+  %dn64 = sext i32 %dp_next to i64
+  %dn_slot = getelementptr inbounds ptr, ptr %argv, i64 %dn64
+  %dn_str = load ptr, ptr %dn_slot, align 8
+  %dn_len = call i64 @rt_strlen(ptr %dn_str)
+  store i1 false, ptr %ok_p, align 1
+  %dval = call i64 @str_to_i64(ptr %dn_str, i64 %dn_len, ptr %ok_p)
+  %dok = load i1, ptr %ok_p, align 1
+  %dpos = icmp sge i64 %dval, 0
+  %dvalid = and i1 %dok, %dpos
+  br i1 %dvalid, label %store_depth, label %err_bad_depth
+
+err_bad_depth:
+  call void @io_write_cstr(i32 2, ptr @.err_bad_depth)
+  call void @io_flush_all()
+  ret i32 1
+
+store_depth:
+  store i64 %dval, ptr %max_depth_p, align 8
+  %idx_dp2 = add i32 %idx, 2
+  store i32 %idx_dp2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_noop_flag:
+  %is_np = call i1 @flag_is_noop(ptr %arg)
+  br i1 %is_np, label %skip_one, label %chk_val_flag
+
+skip_one:
+  %idx_s1 = add i32 %idx, 1
+  store i32 %idx_s1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_val_flag:
+  %takes_v = call i1 @flag_takes_value(ptr %arg)
+  br i1 %takes_v, label %skip_two_chk, label %err_unknown_opt
+
+skip_two_chk:
+  %v_next = add i32 %idx, 1
+  %v_oob = icmp sge i32 %v_next, %argc
+  br i1 %v_oob, label %err_missing_arg, label %skip_two
+
+skip_two:
+  %idx_s2 = add i32 %idx, 2
+  store i32 %idx_s2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+err_missing_arg:
+  call void @io_write_cstr(i32 2, ptr @.err_missing_arg)
+  call void @io_write_cstr(i32 2, ptr %arg)
+  call void @io_write_nl(i32 2)
+  call void @io_flush_all()
+  ret i32 1
+
+err_unknown_opt:
+  call void @io_write_cstr(i32 2, ptr @.err_unknown_opt)
+  call void @io_write_cstr(i32 2, ptr %arg)
+  call void @io_write_nl(i32 2)
+  call void @io_flush_all()
+  ret i32 1
+
+; --- Validate spec argument & initialize arenas ---
+args_done:
+  %spec_raw = load ptr, ptr %spec_arg_p, align 8
+  %no_spec = icmp eq ptr %spec_raw, null
+  br i1 %no_spec, label %err_no_spec, label %init_arenas
+
+err_no_spec:
+  call void @io_write_cstr(i32 2, ptr @.err_no_spec)
+  call void @io_write_cstr(i32 2, ptr @.str_usage)
+  call void @io_flush_all()
+  ret i32 1
+
+init_arenas:
+  ; 64 MB permanent arena, 512 MB state arena (lazily mapped via mmap)
+  %pa_rc = call i32 @arena_init(ptr %perm_arena, i64 67108864)
+  %pa_err = icmp slt i32 %pa_rc, 0
+  br i1 %pa_err, label %err_oom, label %init_state_arena
+
+init_state_arena:
+  ; 4 GB state arena (lazily demand-paged via mmap)
+  %sa_rc = call i32 @arena_init(ptr %state_arena, i64 4294967296)
+  %sa_err = icmp slt i32 %sa_rc, 0
+  br i1 %sa_err, label %err_oom_pa, label %resolve_paths
+
+err_oom:
+  call void @io_write_cstr(i32 2, ptr @.err_oom)
+  call void @io_flush_all()
+  ret i32 153
+
+err_oom_pa:
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_write_cstr(i32 2, ptr @.err_oom)
+  call void @io_flush_all()
+  ret i32 153
+
+; --- Resolve .tla path, base path, spec_dir, and .cfg path ---
+resolve_paths:
+  %raw_len = call i64 @rt_strlen(ptr %spec_raw)
+  %has_tla = call i1 @str_ends_with(ptr %spec_raw, i64 %raw_len, ptr @.str_ext_tla, i64 4)
+  br i1 %has_tla, label %path_has_tla, label %path_add_tla
+
+path_has_tla:
+  %base_len1 = sub i64 %raw_len, 4
+  br label %paths_merged
+
+path_add_tla:
+  %tla_built = call ptr @str_concat2(ptr %perm_arena, ptr %spec_raw, i64 %raw_len, ptr @.str_ext_tla, i64 4)
+  %tla_len2 = add i64 %raw_len, 4
+  br label %paths_merged
+
+paths_merged:
+  %spec_tla = phi ptr [ %spec_raw, %path_has_tla ], [ %tla_built, %path_add_tla ]
+  %spec_tla_len = phi i64 [ %raw_len, %path_has_tla ], [ %tla_len2, %path_add_tla ]
+  %spec_base_len = phi i64 [ %base_len1, %path_has_tla ], [ %raw_len, %path_add_tla ]
+
+  %spec_dir = call ptr @extract_dir(ptr %perm_arena, ptr %spec_tla, i64 %spec_tla_len, ptr %dir_len_p)
+  %spec_dir_len = load i64, ptr %dir_len_p, align 8
+
+  ; --- Print banner & load main .tla file ---
+  call void @io_write_cstr(i32 1, ptr @.str_version)
+  call void @io_write_cstr(i32 1, ptr @.str_parsing)
+  call void @io_write_cstr(i32 1, ptr %spec_tla)
+  call void @io_write_nl(i32 1)
+
+  store i64 0, ptr %src_len_p, align 8
+  %src_buf = call ptr @io_read_file(ptr %perm_arena, ptr %spec_tla, ptr %src_len_p)
+  %src_null = icmp eq ptr %src_buf, null
+  br i1 %src_null, label %err_read_spec, label %lex_main
+
+err_read_spec:
+  call void @io_write_cstr(i32 2, ptr @.err_read_spec)
+  call void @io_write_cstr(i32 2, ptr %spec_tla)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_1
+
+lex_main:
+  %src_len = load i64, ptr %src_len_p, align 8
+  store i64 0, ptr %ntok_p, align 8
+  %toks = call ptr @lex_tla(ptr %perm_arena, ptr %src_buf, i64 %src_len, ptr %ntok_p)
+  %toks_null = icmp eq ptr %toks, null
+  br i1 %toks_null, label %err_lex_spec, label %parse_main
+
+err_lex_spec:
+  call void @io_write_cstr(i32 2, ptr @.err_lex_spec)
+  call void @io_write_cstr(i32 2, ptr %spec_tla)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_150
+
+parse_main:
+  %ntoks = load i64, ptr %ntok_p, align 8
+  %mod = call ptr @parse_module(ptr %perm_arena, ptr %toks, i64 %ntoks)
+  %mod_null = icmp eq ptr %mod, null
+  br i1 %mod_null, label %err_parse_spec, label %load_subs
+
+err_parse_spec:
+  call void @io_write_cstr(i32 2, ptr @.err_parse_spec)
+  call void @io_write_cstr(i32 2, ptr %spec_tla)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_150
+
+; --- Recursively load EXTENDS & INSTANCE sub-modules ---
+load_subs:
+  %sub_rc = call i32 @load_module_recursive(ptr %perm_arena, ptr %spec_dir, i64 %spec_dir_len, ptr %mod, i32 0)
+  %sub_err = icmp ne i32 %sub_rc, 0
+  br i1 %sub_err, label %cleanup_150, label %alloc_const_vals
+
+alloc_const_vals:
+  %p_nc = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
+  %nc32 = load i32, ptr %p_nc, align 4
+  %has_consts = icmp sgt i32 %nc32, 0
+  br i1 %has_consts, label %do_alloc_cvals, label %load_cfg
+
+do_alloc_cvals:
+  %nc64 = sext i32 %nc32 to i64
+  %cv_bytes = shl i64 %nc64, 3
+  %cvals = call ptr @arena_alloc(ptr %perm_arena, i64 %cv_bytes)
+  %p_cv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 6
+  store ptr %cvals, ptr %p_cv, align 8
+  br label %load_cfg
+
+; --- Discover & load .cfg file ---
+load_cfg:
+  %cfg_raw = load ptr, ptr %cfg_arg_p, align 8
+  %has_cfg_arg = icmp ne ptr %cfg_raw, null
+  br i1 %has_cfg_arg, label %use_cfg_arg, label %auto_cfg_path
+
+auto_cfg_path:
+  %auto_cfg = call ptr @str_concat2(ptr %perm_arena, ptr %spec_raw, i64 %spec_base_len, ptr @.str_ext_cfg, i64 4)
+  br label %read_cfg
+
+use_cfg_arg:
+  br label %read_cfg
+
+read_cfg:
+  %cfg_path = phi ptr [ %auto_cfg, %auto_cfg_path ], [ %cfg_raw, %use_cfg_arg ]
+  store i64 0, ptr %cfg_len_p, align 8
+  %cfg_src0 = call ptr @io_read_file(ptr %perm_arena, ptr %cfg_path, ptr %cfg_len_p)
+  %cfg_null0 = icmp eq ptr %cfg_src0, null
+  br i1 %cfg_null0, label %try_cfg_ext, label %lex_cfg_bb
+
+try_cfg_ext:
+  ; If explicit -config was passed without .cfg suffix, retry with .cfg appended
+  %cp_len = call i64 @rt_strlen(ptr %cfg_path)
+  %already_cfg = call i1 @str_ends_with(ptr %cfg_path, i64 %cp_len, ptr @.str_ext_cfg, i64 4)
+  br i1 %already_cfg, label %err_read_cfg, label %retry_cfg
+
+retry_cfg:
+  %cfg_path2 = call ptr @str_concat2(ptr %perm_arena, ptr %cfg_path, i64 %cp_len, ptr @.str_ext_cfg, i64 4)
+  store i64 0, ptr %cfg_len_p, align 8
+  %cfg_src1 = call ptr @io_read_file(ptr %perm_arena, ptr %cfg_path2, ptr %cfg_len_p)
+  %cfg_null1 = icmp eq ptr %cfg_src1, null
+  br i1 %cfg_null1, label %err_read_cfg, label %lex_cfg_bb
+
+err_read_cfg:
+  call void @io_write_cstr(i32 2, ptr @.err_read_cfg)
+  call void @io_write_cstr(i32 2, ptr %cfg_path)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_151
+
+lex_cfg_bb:
+  %cfg_src = phi ptr [ %cfg_src0, %read_cfg ], [ %cfg_src1, %retry_cfg ]
+  %cfg_len = load i64, ptr %cfg_len_p, align 8
+  store i64 0, ptr %cfg_ntok_p, align 8
+  %cfg_toks = call ptr @lex_cfg(ptr %perm_arena, ptr %cfg_src, i64 %cfg_len, ptr %cfg_ntok_p)
+  %ct_null = icmp eq ptr %cfg_toks, null
+  br i1 %ct_null, label %err_lex_cfg, label %parse_cfg_bb
+
+err_lex_cfg:
+  call void @io_write_cstr(i32 2, ptr @.err_lex_cfg)
+  call void @io_write_cstr(i32 2, ptr %cfg_path)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_151
+
+parse_cfg_bb:
+  %cfg = call ptr @arena_alloc(ptr %perm_arena, i64 96)
+  ; Default: check_deadlock = 1 (TLC default)
+  %p_cfg_dl = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
+  store i32 1, ptr %p_cfg_dl, align 4
+
+  %cfg_ntoks = load i64, ptr %cfg_ntok_p, align 8
+  %pc_rc = call i32 @parse_cfg(ptr %perm_arena, ptr %cfg_toks, i64 %cfg_ntoks, ptr %cfg)
+  %pc_err = icmp ne i32 %pc_rc, 0
+  br i1 %pc_err, label %err_parse_cfg, label %apply_cli_overrides
+
+err_parse_cfg:
+  call void @io_write_cstr(i32 2, ptr @.err_parse_cfg)
+  call void @io_write_cstr(i32 2, ptr %cfg_path)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_151
+
+; --- Apply CLI overrides onto %Config ---
+apply_cli_overrides:
+  %dl_off = load i32, ptr %deadlock_off_p, align 4
+  %disable_dl = icmp ne i32 %dl_off, 0
+  br i1 %disable_dl, label %force_no_dl, label %apply_depth
+
+force_no_dl:
+  store i32 0, ptr %p_cfg_dl, align 4
+  br label %apply_depth
+
+apply_depth:
+  %md_cli = load i64, ptr %max_depth_p, align 8
+  %has_md = icmp sgt i64 %md_cli, 0
+  br i1 %has_md, label %store_md, label %apply_flags
+
+store_md:
+  %p_cfg_md = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
+  store i64 %md_cli, ptr %p_cfg_md, align 8
+  br label %apply_flags
+
+apply_flags:
+  %cf_cli = load i32, ptr %cli_flags_p, align 4
+  %p_cfg_fl = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 13
+  %cf_old = load i32, ptr %p_cfg_fl, align 4
+  %cf_new = or i32 %cf_old, %cf_cli
+  store i32 %cf_new, ptr %p_cfg_fl, align 4
+  br label %bind_consts
+
+; --- Bind constants & run model checker ---
+bind_consts:
+  %bc_rc = call i32 @eval_bind_constants(ptr %state_arena, ptr %mod, ptr %cfg)
+  %bc_err = icmp ne i32 %bc_rc, 0
+  br i1 %bc_err, label %err_bind_consts, label %run_checker
+
+err_bind_consts:
+  call void @io_write_cstr(i32 2, ptr @.err_bind_consts)
+  br label %cleanup_151
+
+run_checker:
+  %chk_rc = call i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %chk_rc
+
+cleanup_1:
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 1
+
+cleanup_150:
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 150
+
+cleanup_151:
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 151
+}
+
+attributes #0 = { "no-builtins" }

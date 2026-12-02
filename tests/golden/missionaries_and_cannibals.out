@@ -1,0 +1,69 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 28 and seed -7052442257971528300 with 1 worker on 12 cores with 7282MB heap and 64MB offheap memory [pid: 69455] (Mac OS X 27.3 aarch64, Homebrew 25.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/mio/work/irontla/vendor/tla-examples/specifications/MissionariesAndCannibals/MissionariesAndCannibals.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/Integers.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module MissionariesAndCannibals
+Starting... (2026-12-01 22:45:42)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 22:45:42.
+Error: Invariant Solution is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {m1, m2, m3, c1, c2, c3}, W |-> {}]
+
+State 2: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {m2, m3, c2, c3}, W |-> {m1, c1}]
+
+State 3: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {m1, m2, m3, c2, c3}, W |-> {c1}]
+
+State 4: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {m1, m2, m3}, W |-> {c1, c2, c3}]
+
+State 5: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {m1, m2, m3, c1}, W |-> {c2, c3}]
+
+State 6: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {m3, c1}, W |-> {m1, m2, c2, c3}]
+
+State 7: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {m1, m3, c1, c2}, W |-> {m2, c3}]
+
+State 8: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {c1, c2}, W |-> {m1, m2, m3, c3}]
+
+State 9: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {c1, c2, c3}, W |-> {m1, m2, m3}]
+
+State 10: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {c3}, W |-> {m1, m2, m3, c1, c2}]
+
+State 11: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "E"
+/\ who_is_on_bank = [E |-> {m1, c3}, W |-> {m2, m3, c1, c2}]
+
+State 12: <Next line 188, col 9 to line 189, col 33 of module MissionariesAndCannibals>
+/\ bank_of_boat = "W"
+/\ who_is_on_bank = [E |-> {}, W |-> {m1, m2, m3, c1, c2, c3}]
+
+225 states generated, 61 distinct states found, 11 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 15 and the 95th percentile is 4).
+Finished in 00s at (2026-12-01 22:45:42)

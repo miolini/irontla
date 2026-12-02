@@ -1,0 +1,15 @@
+# Build outputs
+build/
+*.o
+*.bc
+
+# Vendored TLA+ tools, Java sources, and official examples (fetched locally for verification/benchmarks)
+vendor/
+
+# TLC runtime state directories
+states/
+
+# OS / editor artifacts
+.DS_Store
+*.swp
+*~

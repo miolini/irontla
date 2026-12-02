@@ -1,0 +1,25 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 1 and seed 7305874800700313536 with 1 worker on 12 cores with 7282MB heap and 64MB offheap memory [pid: 69741] (Mac OS X 27.3 aarch64, Homebrew 25.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/mio/work/irontla/vendor/tla-examples/specifications/transaction_commit/TCommit.tla
+Semantic processing of module TCommit
+Starting... (2026-12-01 22:46:02)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 22:46:02.
+Error: Deadlock reached.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+rmState = (r1 :> "working" @@ r2 :> "working" @@ r3 :> "working")
+
+State 2: <Decide line 37, col 19 to line 39, col 66 of module TCommit>
+rmState = (r1 :> "aborted" @@ r2 :> "working" @@ r3 :> "working")
+
+State 3: <Decide line 37, col 19 to line 39, col 66 of module TCommit>
+rmState = (r1 :> "aborted" @@ r2 :> "aborted" @@ r3 :> "working")
+
+State 4: <Decide line 37, col 19 to line 39, col 66 of module TCommit>
+rmState = (r1 :> "aborted" @@ r2 :> "aborted" @@ r3 :> "aborted")
+
+85 states generated, 30 distinct states found, 3 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-01 22:46:02)

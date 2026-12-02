@@ -1,0 +1,36 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 6 and seed 2504831131168755713 with 1 worker on 12 cores with 7282MB heap and 64MB offheap memory [pid: 69459] (Mac OS X 27.3 aarch64, Homebrew 25.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/mio/work/irontla/vendor/tla-examples/specifications/echo/MCEcho.tla
+Parsing file /Users/mio/work/irontla/vendor/tla-examples/specifications/echo/Echo.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/FiniteSets.tla
+Parsing file /Users/mio/work/irontla/vendor/tla-examples/specifications/echo/Relation.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/TLC.tla
+Parsing file /private/var/folders/q5/rqb153cs75v01wv0klt_k_3c0000gn/T/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module Relation
+Semantic processing of module TLC
+Semantic processing of module Echo
+Semantic processing of module MCEcho
+Starting... (2026-12-01 22:45:43)
+Computing initial states...
+( <<"a", "a">> :> FALSE @@
+  <<"a", "b">> :> TRUE @@
+  <<"a", "c">> :> TRUE @@
+  <<"b", "a">> :> TRUE @@
+  <<"b", "b">> :> FALSE @@
+  <<"b", "c">> :> TRUE @@
+  <<"c", "a">> :> TRUE @@
+  <<"c", "b">> :> TRUE @@
+  <<"c", "c">> :> FALSE )
+Finished computing initial states: 1 distinct state generated at 2026-12-01 22:45:43.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.7E-16
+116 states generated, 75 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 16.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
+Finished in 00s at (2026-12-01 22:45:43)
