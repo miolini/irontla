@@ -1,58 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-label="IronTLA Live Terminal Session">
-  <rect width="1200" height="520" rx="16" fill="#0d1117"/>
-  <rect x="1" y="1" width="1198" height="518" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1240" viewBox="0 0 1200 620" role="img" aria-label="IronTLA Live Terminal Session">
+  <rect width="1200" height="620" rx="16" fill="#0d1117"/>
+  <rect x="1" y="1" width="1198" height="618" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
 
   <!-- macOS Title Bar -->
-  <path d="M 1 16 Q 1 1 16 1 L 1184 1 Q 1199 1 1199 16 L 1199 38 L 1 38 Z" fill="#161b22"/>
-  <line x1="1" y1="38" x2="1199" y2="38" stroke="#ffffff" stroke-opacity="0.08"/>
-  <circle cx="24" cy="20" r="6" fill="#ff5f56"/>
-  <circle cx="44" cy="20" r="6" fill="#ffbd2e"/>
-  <circle cx="64" cy="20" r="6" fill="#27c93f"/>
-  <text x="600" y="24" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#8b949e">mio@apple-silicon — ~/work/irontla — zsh</text>
+  <path d="M 1 16 Q 1 1 16 1 L 1184 1 Q 1199 1 1199 16 L 1199 42 L 1 42 Z" fill="#161b22"/>
+  <line x1="1" y1="42" x2="1199" y2="42" stroke="#ffffff" stroke-opacity="0.08"/>
+  <circle cx="26" cy="21" r="6.5" fill="#ff5f56"/>
+  <circle cx="48" cy="21" r="6.5" fill="#ffbd2e"/>
+  <circle cx="70" cy="21" r="6.5" fill="#27c93f"/>
+  <text x="600" y="26" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#8b949e">mio@apple-silicon — ~/work/irontla — zsh</text>
 
   <!-- Vertical split -->
-  <line x1="600" y1="38" x2="600" y2="519" stroke="#ffffff" stroke-opacity="0.08"/>
+  <line x1="600" y1="42" x2="600" y2="619" stroke="#ffffff" stroke-opacity="0.08"/>
 
-  <text x="24" y="64.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#94a3b8"># Verify 100% pure no_std Mach-O binary (0 libc symbols)</text>
-  <text x="24" y="83.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">$ ls -lh build/irontla &amp;&amp; nm -u build/irontla | wc -l</text>
-  <text x="24" y="103.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">-rwxr-xr-x  1 mio  staff   264K  build/irontla</text>
-  <text x="24" y="122.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#4ade80">       0</text>
-  <text x="24" y="161.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#94a3b8"># Model-check SimplifiedFastPaxos with 4 persistent workers</text>
-  <text x="24" y="181.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">$ ./build/irontla -workers 4 -config Paxos.cfg Paxos.tla</text>
-  <text x="24" y="200.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#fbbf24">IronTLA 0.1.0 (TLC2 Version 2.19 compatible)</text>
-  <text x="24" y="220.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Parsing file .../SimplifiedFastPaxos/Paxos.tla</text>
-  <text x="24" y="239.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Computing initial states...</text>
-  <text x="24" y="259.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Finished computing initial states: 1 distinct state generated.</text>
-  <text x="24" y="278.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#4ade80">Model checking completed. No error has been found.</text>
-  <text x="24" y="298.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#f8fafc">13290 states generated, 1207 distinct states found, 0 left.</text>
-  <text x="24" y="317.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#f8fafc">The depth of the complete state graph search is 22.</text>
-  <text x="24" y="356.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#a78bfa">✓ Finished in 31.8 ms (40.1× faster than Java TLC -workers 4)</text>
-  <text x="24" y="376.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#a78bfa">✓ Peak RSS: 12.95 MB (34.0× lower than Java TLC's 440.3 MB)</text>
-  <text x="24" y="415.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#94a3b8"># Emit standalone specialized LLVM IR via AOT compiler</text>
-  <text x="24" y="434.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">$ ./build/irontla --aot /tmp/paxos_aot.ll -config Paxos.cfg Paxos.tla</text>
-  <text x="24" y="454.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#4ade80">AOT LLVM IR emitted to /tmp/paxos_aot.ll (llvm-as: 0 errors)</text>
-  <text x="620" y="64.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#94a3b8"># Shortest BFS counterexample trace on DieHard (exit code 12)</text>
-  <text x="620" y="82.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">$ ./build/irontla -config DieHard.cfg DieHard.tla</text>
-  <text x="620" y="101.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#fbbf24">IronTLA 0.1.0 (TLC2 Version 2.19 compatible)</text>
-  <text x="620" y="120.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Parsing file .../DieHard/DieHard.tla</text>
-  <text x="620" y="139.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Computing initial states...</text>
-  <text x="620" y="158.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">Finished computing initial states: 1 distinct state generated.</text>
-  <text x="620" y="176.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#f87171">Error: Invariant NotSolved is violated.</text>
-  <text x="620" y="195.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#f87171">Error: The behavior up to this point is:</text>
-  <text x="620" y="214.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 1: &lt;Initial predicate&gt;</text>
-  <text x="620" y="233.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 0   /\ small = 0</text>
-  <text x="620" y="252.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 2: &lt;Action&gt;</text>
-  <text x="620" y="270.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 5   /\ small = 0</text>
-  <text x="620" y="289.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 3: &lt;Action&gt;</text>
-  <text x="620" y="308.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 2   /\ small = 3</text>
-  <text x="620" y="327.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 4: &lt;Action&gt;</text>
-  <text x="620" y="346.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 2   /\ small = 0</text>
-  <text x="620" y="364.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 5: &lt;Action&gt;</text>
-  <text x="620" y="383.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 0   /\ small = 2</text>
-  <text x="620" y="402.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 6: &lt;Action&gt;</text>
-  <text x="620" y="421.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#e2e8f0">  /\ big = 5   /\ small = 2</text>
-  <text x="620" y="440.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#38bdf8">State 7: &lt;Action&gt;</text>
-  <text x="620" y="458.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#4ade80">  /\ big = 4   /\ small = 3</text>
-  <text x="620" y="477.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#cbd5e1">73 states generated, 14 distinct states found, 2 left.</text>
-  <text x="620" y="496.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.2" fill="#a78bfa">✓ Finished in 6.45 ms (100.1× faster than Java TLC, 1.84 MB RSS)</text>
+  <text x="24" y="72.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#94a3b8"># Verify 100% pure no_std Mach-O binary (0 libc symbols)</text>
+  <text x="24" y="96.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">$ ls -lh build/irontla &amp;&amp; nm -u build/irontla | wc -l</text>
+  <text x="24" y="121.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">-rwxr-xr-x  1 mio  staff   264K  build/irontla</text>
+  <text x="24" y="145.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#4ade80">       0</text>
+  <text x="24" y="194.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#94a3b8"># Model-check SimplifiedFastPaxos with 4 persistent workers</text>
+  <text x="24" y="219.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">$ ./build/irontla -workers 4 -config Paxos.cfg Paxos.tla</text>
+  <text x="24" y="243.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#fbbf24">IronTLA 0.1.0 (TLC2 Version 2.19 compatible)</text>
+  <text x="24" y="268.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Parsing file .../SimplifiedFastPaxos/Paxos.tla</text>
+  <text x="24" y="292.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Computing initial states...</text>
+  <text x="24" y="317.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Finished computing initial states: 1 distinct state.</text>
+  <text x="24" y="341.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#4ade80">Model checking completed. No error has been found.</text>
+  <text x="24" y="366.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#f8fafc">13290 states generated, 1207 distinct states, 0 left.</text>
+  <text x="24" y="390.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#f8fafc">The depth of the complete state graph search is 22.</text>
+  <text x="24" y="439.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#a78bfa">✓ 31.8 ms (40.1× faster than Java TLC -workers 4)</text>
+  <text x="24" y="464.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#a78bfa">✓ 12.95 MB RSS (34.0× lower than Java's 440.3 MB)</text>
+  <text x="24" y="513.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#94a3b8"># Emit standalone specialized LLVM IR via AOT compiler</text>
+  <text x="24" y="537.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">$ ./build/irontla --aot /tmp/paxos.ll -config Paxos.cfg Paxos.tla</text>
+  <text x="24" y="562.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#4ade80">AOT LLVM IR emitted to /tmp/paxos.ll (llvm-as: 0 errors)</text>
+  <text x="620" y="72.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#94a3b8"># Shortest BFS counterexample trace on DieHard (exit 12)</text>
+  <text x="620" y="94.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">$ ./build/irontla -config DieHard.cfg DieHard.tla</text>
+  <text x="620" y="117.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#fbbf24">IronTLA 0.1.0 (TLC2 Version 2.19 compatible)</text>
+  <text x="620" y="140.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Parsing file .../DieHard/DieHard.tla</text>
+  <text x="620" y="163.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Computing initial states...</text>
+  <text x="620" y="186.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">Finished computing initial states: 1 distinct state.</text>
+  <text x="620" y="208.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#f87171">Error: Invariant NotSolved is violated.</text>
+  <text x="620" y="231.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#f87171">Error: The behavior up to this point is:</text>
+  <text x="620" y="254.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 1: &lt;Initial predicate&gt;</text>
+  <text x="620" y="277.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 0   /\ small = 0</text>
+  <text x="620" y="300.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 2: &lt;Action&gt;</text>
+  <text x="620" y="322.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 5   /\ small = 0</text>
+  <text x="620" y="345.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 3: &lt;Action&gt;</text>
+  <text x="620" y="368.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 2   /\ small = 3</text>
+  <text x="620" y="391.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 4: &lt;Action&gt;</text>
+  <text x="620" y="414.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 2   /\ small = 0</text>
+  <text x="620" y="436.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 5: &lt;Action&gt;</text>
+  <text x="620" y="459.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 0   /\ small = 2</text>
+  <text x="620" y="482.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 6: &lt;Action&gt;</text>
+  <text x="620" y="505.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#e2e8f0">  /\ big = 5   /\ small = 2</text>
+  <text x="620" y="528.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#38bdf8">State 7: &lt;Action&gt;</text>
+  <text x="620" y="550.8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#4ade80">  /\ big = 4   /\ small = 3</text>
+  <text x="620" y="573.6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#cbd5e1">73 states generated, 14 distinct states, 2 left.</text>
+  <text x="620" y="596.4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" fill="#a78bfa">✓ 6.45 ms (100.1× faster than Java, 1.84 MB RSS)</text>
 </svg>

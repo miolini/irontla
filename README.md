@@ -9,8 +9,8 @@
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-264_KB_LTO-22c55e?style=for-the-badge" alt="264 KB binary" />
   <img src="https://img.shields.io/badge/TLC_parity-12%2F12_PASS-8b5cf6?style=for-the-badge" alt="12/12 TLC parity" />
-  <img src="https://img.shields.io/badge/speedup-100.4×_median-f59e0b?style=for-the-badge" alt="100.4x median speedup" />
-  <img src="https://img.shields.io/badge/peak_RSS-66.6×_lower-0ea5e9?style=for-the-badge" alt="66.6x lower RSS" />
+  <img src="https://img.shields.io/badge/speedup-up_to_113×-f59e0b?style=for-the-badge" alt="up to 113x speedup" />
+  <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64-334155?style=for-the-badge" alt="arm64 x86_64 riscv64" />
 </p>
 
