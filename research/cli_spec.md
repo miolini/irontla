@@ -185,3 +185,5 @@ In addition to full TLC v1.7.4 flag compatibility, IronTLA (`src/main.ll`) provi
 | `-workers auto` | *(keyword)* | Queries available CPU cores via `@sys_ncpu()` (Darwin `SYS_sysctl`), clamped to `min(ncpu, 8)`, and runs the persistent futex-synchronized parallel BFS worker pool. |
 | `-noTrace` | *(none)* | Enables frontier-only ping-pong state arenas (`ping_arena` / `pong_arena`), reclaiming explored BFS levels immediately after each depth completes for minimal peak RSS (counterexample trace reconstruction is disabled). |
 | `--aot` | `<out.ll>` | Invokes IronTLA's AOT spec-to-LLVM-IR compiler (`@codegen_emit_ll` in `src/codegen.ll`) to emit a standalone compilable LLVM IR module for the loaded spec & config, exiting `0` on success. |
+| `-diskfp` | `<path>` | Uses a file-backed `mmap` SwissTable fingerprint set (`@fp_set_init_file`) for multi-GB state spaces. |
+| `tlc2.TLC` / `sany` / `pcal` / `repl` | *(subcommand)* | Drop-in companion subcommand dispatch: `tlc2.TLC` (strip prefix), `sany`/`tla2sany.SANY` (`@sany_check_module`), `pcal`/`pcal.trans` (`@pcal_transpile`), and `repl`/`tlc2.REPL` (`@eval_repl`). |

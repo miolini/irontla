@@ -182,3 +182,9 @@ All 12 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.
 - `x86_64-linux` (`-mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt`): static ELF via `ld.lld -static -nostdlib -e _start`; disassembly confirms `49` AVX2 `vpaddq`, `6` `vpmovmskb`, `6` `tzcntl`, `1` `popcntl`, `2` `pause`.
 - `riscv64-linux` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v`): static ELF via `ld.lld`; disassembly confirms `49` `vset*vli`, `30` `vle64.v`, `2` `vmseq.vx`, `vadd.vv`, `1,040` `sh*add`, `ctz`/`cpop`.
 - `riscv64-linux-gc` (`-mattr=+m,+a,+f,+d,+c,+zba,+zbb`): static ELF via `ld.lld`; disassembly confirms `1,080` `sh*add`, `ctz`/`cpop`, and **0 RVV instructions**.
+
+### Disk-Backed Fingerprint Set Syscalls & Exports (All 4 Backends)
+- `SYS_ftruncate`: Darwin `201` (`0x20000c9` on x86_64), x86_64-linux `77`, riscv64-linux `46`.
+- `declare i32 @sys_ftruncate(i32 %fd, i64 %len)`
+- `declare ptr @sys_mmap_file(i32 %fd, i64 %len)` (`PROT_READ|PROT_WRITE`, `MAP_SHARED`, offset `0`)
+- `declare i32 @fp_set_init_file(ptr %set, ptr %path_cstr, i64 %cap_pow2)` (16KB-aligned `O_RDWR|O_CREAT|O_TRUNC` file-backed SwissTable `%FpSet`).

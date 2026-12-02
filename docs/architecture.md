@@ -581,3 +581,13 @@ declare i32  @abi_verify_sizes()
 
 5. **AOT Spec-to-LLVM-IR Compiler (`src/codegen.ll`)**:
    - `--aot <out.ll>` invokes `@codegen_emit_ll` to emit a standalone compilable LLVM IR module containing constant-folded spec metadata (`@aot_spec_info`) and direct native LLVM IR invariant checkers (`@aot_check_inv_0..K`), written via raw macOS syscalls.
+
+---
+
+## 9. Full Drop-In TLA+ Parity Extensions (v8)
+
+- **PlusCal Transpiler (`src/pcal.ll`)**: Exports `@pcal_transpile(ptr %arena, ptr %src, i64 %len, ptr %out_path) -> i32`, translating P-syntax `(* --algorithm ... *)` / `(* --fair algorithm ... *)` into model-checkable TLA+ (`VARIABLES`, `Init`, `Next`, `Spec`, `pc`) between `\* BEGIN TRANSLATION` / `\* END TRANSLATION`.
+- **Standalone SANY & Extended `.cfg` (`src/parser.ll`, `src/lexer.ll`)**: Nested sub-modules, parameterized `INSTANCE`, chained `A!B!Op`, `@sany_check_module(ptr %mod) -> i32`, and `%CfgExt` getters `@cfg_get_action_constraint`, `@cfg_get_view`, `@cfg_get_alias`, `@cfg_get_postcondition`.
+- **Action Properties, `RECURSIVE` Ops, Community Stdlib & REPL (`src/eval.ll`)**: `@eval_action_prop`, `@eval_set_seed`, `@eval_repl`, `RECURSIVE` call-depth guard (max 256), `TLCGet("level"|"distinct"|"generated"|"diameter")` via `@checker_get_stat`, `SequencesExt`, `FiniteSetsExt`, `Functions`.
+- **Tarjan SCC Liveness, Action Safety & TLC Modes (`src/checker.ll`, `src/main.ll`)**: Full `<>`, `[]<>`, `<>[]`, `~>`, `WF_v(A)`, `SF_v(A)` liveness with lasso counterexample traces (`EC=13`), action safety (`[][A]_v`, `EC=12`), `ACTION_CONSTRAINT`/`VIEW`/`ALIAS`/`POSTCONDITION`, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `-tool`, `-diskfp` (`@fp_set_init_file`), and subcommands `tlc2.TLC`, `sany`, `pcal`, `repl`.
+- **Disk-Backed `%FpSet` (`runtime/sys_*.ll`, `runtime/hash.ll`)**: `@sys_ftruncate`, `@sys_mmap_file`, and `@fp_set_init_file` across all 4 syscall backends.
