@@ -18,6 +18,14 @@ target triple = "arm64-apple-macosx14.0.0"
 declare i32  @sys_open(ptr %path, i32 %flags, i32 %mode)
 declare i64  @sys_write(i32 %fd, ptr %buf, i64 %len)
 declare i32  @sys_close(i32 %fd)
+declare ptr  @sys_mmap_shared(i64 %len)
+declare i32  @sys_munmap(ptr %addr, i64 %len)
+declare i32  @sys_fork()
+declare i32  @sys_wait4(i32 %pid, ptr %status)
+declare void @sys_sched_yield()
+declare i32  @sys_ulock_wait(ptr %addr, i32 %val)
+declare i32  @sys_ulock_wake_all(ptr %addr)
+declare i32  @sys_ncpu()
 declare void @sys_exit(i32 %code) noreturn
 
 declare i32  @arena_init(ptr %arena, i64 %cap)
@@ -53,6 +61,11 @@ declare i32  @fp_set_insert(ptr %set, i64 %fp)
 declare i32  @fp_set_contains(ptr %set, i64 %fp)
 declare i64  @fp_set_count(ptr %set)
 declare void @fp_set_free(ptr %set)
+declare i32  @fp_set_init_shared(ptr %set, i64 %cap_pow2)
+declare i32  @fp_set_insert_atomic(ptr %set, i64 %fp)
+declare i32  @fp_set_contains_atomic(ptr %set, i64 %fp)
+declare void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n)
+declare void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n)
 
 declare i32  @intern_str(ptr %buf, i64 %len)
 declare ptr  @intern_get_str(i32 %id, ptr %out_len)
@@ -70,6 +83,10 @@ declare ptr  @intern_get_str(i32 %id, ptr %out_len)
 @.s_foo      = private unnamed_addr constant [4 x i8] c"foo\00"
 @.s_bar      = private unnamed_addr constant [4 x i8] c"bar\00"
 @.s_fp_msg   = private unnamed_addr constant [24 x i8] c"FpSet 150000 inserts OK\00"
+@.s_mp_msg   = private unnamed_addr constant [32 x i8] c"Multiprocess 4x fork atomic OK\00\00"
+@.s_ncpu     = private unnamed_addr constant [8 x i8] c"ncpu=\00\00\00"
+@.s_batch    = private unnamed_addr constant [28 x i8] c"Batch + atomic batch Fp OK\00\00"
+@.s_ulock    = private unnamed_addr constant [32 x i8] c"Darwin ulock wait/wake_all OK\00\00\00"
 @.s_int_msg  = private unnamed_addr constant [24 x i8] c"Interner 2500 strs OK  \00"
 @.s_file_msg = private unnamed_addr constant [20 x i8] c"File I/O roundtrip \00"
 
@@ -277,6 +294,274 @@ fp_verify:
 
   call void @io_write_cstr(i32 1, ptr @.s_fp_msg)
   call void @io_write_nl(i32 1)
+
+  ; 7. Multiprocess fork + wait4 + mmap_shared + lock-free atomic FpSet (4 workers)
+  ; Flush stdout before forking so buffered bytes aren't duplicated in children
+  call void @io_flush(i32 1)
+  %sh_mem = call ptr @sys_mmap_shared(i64 16384)
+  %c32 = icmp ne ptr %sh_mem, null
+  call void @assert_true(i1 %c32, i64 32)
+  ; Layout of sh_mem: offset 0 = %FpSet (32 bytes), offset 64 = atomic i64 total_new_inserts
+  %sh_new_p = getelementptr inbounds i8, ptr %sh_mem, i64 64
+  store i64 0, ptr %sh_new_p, align 8
+  %sfrc = call i32 @fp_set_init_shared(ptr %sh_mem, i64 65536)
+  %c33 = icmp eq i32 %sfrc, 0
+  call void @assert_true(i1 %c33, i64 33)
+
+  %pids = alloca [4 x i32], align 4
+  br label %fork_loop
+
+fork_loop:
+  %wi = phi i64 [ 0, %fp_verify ], [ %wi_next, %fork_parent ]
+  %pid = call i32 @sys_fork()
+  %c_fork = icmp sge i32 %pid, 0
+  call void @assert_true(i1 %c_fork, i64 34)
+  %is_child = icmp eq i32 %pid, 0
+  br i1 %is_child, label %child_work, label %fork_parent
+
+child_work:
+  ; Every child inserts fp=0 plus hash_mix64(1..20000) concurrently!
+  %cz = call i32 @fp_set_insert_atomic(ptr %sh_mem, i64 0)
+  %cz64 = sext i32 %cz to i64
+  %cz_pos = icmp sgt i64 %cz64, 0
+  br i1 %cz_pos, label %child_inc0, label %child_loop_init
+
+child_inc0:
+  %oc0 = atomicrmw add ptr %sh_new_p, i64 1 monotonic, align 8
+  br label %child_loop_init
+
+child_loop_init:
+  call void @sys_sched_yield()
+  br label %child_loop
+
+child_loop:
+  %ci = phi i64 [ 1, %child_loop_init ], [ %ci_next, %child_cont ]
+  %cfp = call i64 @hash_mix64(i64 %ci)
+  %cr = call i32 @fp_set_insert_atomic(ptr %sh_mem, i64 %cfp)
+  %cnew = icmp eq i32 %cr, 1
+  br i1 %cnew, label %child_inc, label %child_cont
+
+child_inc:
+  %oc1 = atomicrmw add ptr %sh_new_p, i64 1 monotonic, align 8
+  br label %child_cont
+
+child_cont:
+  %ci_next = add i64 %ci, 1
+  %cmore = icmp sle i64 %ci_next, 20000
+  br i1 %cmore, label %child_loop, label %child_exit
+
+child_exit:
+  call void @sys_exit(i32 0)
+  unreachable
+
+fork_parent:
+  %pid_slot = getelementptr inbounds i32, ptr %pids, i64 %wi
+  store i32 %pid, ptr %pid_slot, align 4
+  %wi_next = add i64 %wi, 1
+  %wmore = icmp slt i64 %wi_next, 4
+  br i1 %wmore, label %fork_loop, label %wait_loop_init
+
+wait_loop_init:
+  %wstat = alloca i32, align 4
+  br label %wait_loop
+
+wait_loop:
+  %wj = phi i64 [ 0, %wait_loop_init ], [ %wj_next, %wait_loop ]
+  %wp_slot = getelementptr inbounds i32, ptr %pids, i64 %wj
+  %wpid = load i32, ptr %wp_slot, align 4
+  %wrc = call i32 @sys_wait4(i32 %wpid, ptr %wstat)
+  %c_wait = icmp eq i32 %wrc, %wpid
+  call void @assert_true(i1 %c_wait, i64 35)
+  %ws = load i32, ptr %wstat, align 4
+  %c_wstat = icmp eq i32 %ws, 0
+  call void @assert_true(i1 %c_wstat, i64 36)
+  %wj_next = add i64 %wj, 1
+  %wmore2 = icmp slt i64 %wj_next, 4
+  br i1 %wmore2, label %wait_loop, label %mp_verify
+
+mp_verify:
+  %tot_new = load atomic i64, ptr %sh_new_p acquire, align 8
+  %c37 = icmp eq i64 %tot_new, 20001
+  call void @assert_true(i1 %c37, i64 37)
+  %sh_cnt = call i64 @fp_set_count(ptr %sh_mem)
+  %c38 = icmp eq i64 %sh_cnt, 20001
+  call void @assert_true(i1 %c38, i64 38)
+  %has0 = call i32 @fp_set_contains_atomic(ptr %sh_mem, i64 0)
+  %c39 = icmp eq i32 %has0, 1
+  call void @assert_true(i1 %c39, i64 39)
+  %h19999 = call i64 @hash_mix64(i64 19999)
+  %has19 = call i32 @fp_set_contains_atomic(ptr %sh_mem, i64 %h19999)
+  %c40 = icmp eq i32 %has19, 1
+  call void @assert_true(i1 %c40, i64 40)
+  %h99999 = call i64 @hash_mix64(i64 99999)
+  %has99 = call i32 @fp_set_contains_atomic(ptr %sh_mem, i64 %h99999)
+  %c41 = icmp eq i32 %has99, 0
+  call void @assert_true(i1 %c41, i64 41)
+
+  call void @fp_set_free(ptr %sh_mem)
+  %umrc = call i32 @sys_munmap(ptr %sh_mem, i64 16384)
+  call void @io_write_cstr(i32 1, ptr @.s_mp_msg)
+  call void @io_write_nl(i32 1)
+
+  ; 8. Dynamic CPU count via SYS_sysctl
+  %ncpu = call i32 @sys_ncpu()
+  %c42 = icmp sge i32 %ncpu, 1
+  call void @assert_true(i1 %c42, i64 42)
+  %c43 = icmp sle i32 %ncpu, 16
+  call void @assert_true(i1 %c43, i64 43)
+  call void @io_write_cstr(i32 1, ptr @.s_ncpu)
+  %ncpu64 = sext i32 %ncpu to i64
+  call void @io_write_i64(i32 1, i64 %ncpu64)
+  call void @io_write_nl(i32 1)
+
+  ; 9. Prefetch-pipelined batch & atomic batch FpSet inserts (2000 items including 0 & dups)
+  %batch_arr = call ptr @arena_alloc(ptr %arena, i64 16000)
+  br label %batch_fill
+
+batch_fill:
+  %bidx = phi i64 [ 0, %mp_verify ], [ %bidx_next, %batch_fill ]
+  %is_b0 = icmp eq i64 %bidx, 0
+  %bval_raw = add i64 %bidx, 500000
+  %bval_h = call i64 @hash_mix64(i64 %bval_raw)
+  %bval = select i1 %is_b0, i64 0, i64 %bval_h
+  %bp = getelementptr inbounds i64, ptr %batch_arr, i64 %bidx
+  store i64 %bval, ptr %bp, align 8
+  %bidx_next = add i64 %bidx, 1
+  %bmore2 = icmp slt i64 %bidx_next, 2000
+  br i1 %bmore2, label %batch_fill, label %batch_run
+
+batch_run:
+  %bset = alloca %FpSet, align 8
+  %bsrc1 = call i32 @fp_set_init(ptr %bset, i64 1024)
+  %c44 = icmp eq i32 %bsrc1, 0
+  call void @assert_true(i1 %c44, i64 44)
+  ; Insert twice to verify growth + duplicate handling
+  call void @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
+  call void @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
+  %bcnt = call i64 @fp_set_count(ptr %bset)
+  %c45 = icmp eq i64 %bcnt, 2000
+  call void @assert_true(i1 %c45, i64 45)
+  %bhas0 = call i32 @fp_set_contains(ptr %bset, i64 0)
+  %c46 = icmp eq i32 %bhas0, 1
+  call void @assert_true(i1 %c46, i64 46)
+  call void @fp_set_free(ptr %bset)
+
+  %baset = alloca %FpSet, align 8
+  %bsrc2 = call i32 @fp_set_init_shared(ptr %baset, i64 8192)
+  %c47 = icmp eq i32 %bsrc2, 0
+  call void @assert_true(i1 %c47, i64 47)
+  call void @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
+  call void @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
+  %bacnt = call i64 @fp_set_count(ptr %baset)
+  %c48 = icmp eq i64 %bacnt, 2000
+  call void @assert_true(i1 %c48, i64 48)
+  %bahas0 = call i32 @fp_set_contains_atomic(ptr %baset, i64 0)
+  %c49 = icmp eq i32 %bahas0, 1
+  call void @assert_true(i1 %c49, i64 49)
+  call void @fp_set_free(ptr %baset)
+
+  call void @io_write_cstr(i32 1, ptr @.s_batch)
+  call void @io_write_nl(i32 1)
+
+  ; 10. Darwin raw futex (@sys_ulock_wait / @sys_ulock_wake_all) across 2 forked workers
+  call void @io_flush(i32 1)
+  %umem = call ptr @sys_mmap_shared(i64 16384)
+  %c50 = icmp ne ptr %umem, null
+  call void @assert_true(i1 %c50, i64 50)
+  %u_gen_p   = getelementptr inbounds i32, ptr %umem, i64 0
+  %u_ready_p = getelementptr inbounds i32, ptr %umem, i64 1
+  %u_woke_p  = getelementptr inbounds i32, ptr %umem, i64 2
+  store i32 0, ptr %u_gen_p, align 4
+  store i32 0, ptr %u_ready_p, align 4
+  store i32 0, ptr %u_woke_p, align 4
+
+  %upids = alloca [2 x i32], align 4
+  br label %ufork_loop
+
+ufork_loop:
+  %ui = phi i64 [ 0, %batch_run ], [ %ui_next, %ufork_parent ]
+  %upid = call i32 @sys_fork()
+  %c_ufork = icmp sge i32 %upid, 0
+  call void @assert_true(i1 %c_ufork, i64 51)
+  %u_is_child = icmp eq i32 %upid, 0
+  br i1 %u_is_child, label %uchild_work, label %ufork_parent
+
+uchild_work:
+  %ur_old = atomicrmw add ptr %u_ready_p, i32 1 acq_rel, align 4
+  br label %uchild_wait_loop
+
+uchild_wait_loop:
+  %ug_cur = load atomic i32, ptr %u_gen_p acquire, align 4
+  %ug_still0 = icmp eq i32 %ug_cur, 0
+  br i1 %ug_still0, label %uchild_sleep, label %uchild_done
+
+uchild_sleep:
+  %uw_rc = call i32 @sys_ulock_wait(ptr %u_gen_p, i32 0)
+  br label %uchild_wait_loop
+
+uchild_done:
+  %uw_old = atomicrmw add ptr %u_woke_p, i32 1 acq_rel, align 4
+  call void @sys_exit(i32 0)
+  unreachable
+
+ufork_parent:
+  %upid_slot = getelementptr inbounds i32, ptr %upids, i64 %ui
+  store i32 %upid, ptr %upid_slot, align 4
+  %ui_next = add i64 %ui, 1
+  %umore = icmp slt i64 %ui_next, 2
+  br i1 %umore, label %ufork_loop, label %uparent_wait_ready
+
+uparent_wait_ready:
+  %ur_now = load atomic i32, ptr %u_ready_p acquire, align 4
+  %ur_done = icmp eq i32 %ur_now, 2
+  br i1 %ur_done, label %uparent_yield_init, label %uparent_spin
+
+uparent_spin:
+  call void @sys_sched_yield()
+  br label %uparent_wait_ready
+
+uparent_yield_init:
+  br label %uparent_yield_loop
+
+uparent_yield_loop:
+  %uy = phi i64 [ 0, %uparent_yield_init ], [ %uy_next, %uparent_yield_loop ]
+  call void @sys_sched_yield()
+  %uy_next = add i64 %uy, 1
+  %uy_more = icmp slt i64 %uy_next, 200
+  br i1 %uy_more, label %uparent_yield_loop, label %uparent_wake
+
+uparent_wake:
+  store atomic i32 1, ptr %u_gen_p release, align 4
+  %wake_rc = call i32 @sys_ulock_wake_all(ptr %u_gen_p)
+  %uwstat = alloca i32, align 4
+  br label %uwait_loop
+
+uwait_loop:
+  %uj = phi i64 [ 0, %uparent_wake ], [ %uj_next, %uwait_loop ]
+  %uwp_slot = getelementptr inbounds i32, ptr %upids, i64 %uj
+  %uwpid = load i32, ptr %uwp_slot, align 4
+  %uwrc = call i32 @sys_wait4(i32 %uwpid, ptr %uwstat)
+  %c_uwait = icmp eq i32 %uwrc, %uwpid
+  call void @assert_true(i1 %c_uwait, i64 52)
+  %uws = load i32, ptr %uwstat, align 4
+  %c_uwstat = icmp eq i32 %uws, 0
+  call void @assert_true(i1 %c_uwstat, i64 53)
+  %uj_next = add i64 %uj, 1
+  %umore2 = icmp slt i64 %uj_next, 2
+  br i1 %umore2, label %uwait_loop, label %ulock_verify
+
+ulock_verify:
+  %woke_tot = load atomic i32, ptr %u_woke_p acquire, align 4
+  %c54 = icmp eq i32 %woke_tot, 2
+  call void @assert_true(i1 %c54, i64 54)
+  ; Verify immediate non-blocking return when *u_gen_p (1) != expected (0)
+  %imm_rc = call i32 @sys_ulock_wait(ptr %u_gen_p, i32 0)
+  %c55 = icmp sge i32 %imm_rc, 0
+  call void @assert_true(i1 %c55, i64 55)
+  %uumrc = call i32 @sys_munmap(ptr %umem, i64 16384)
+  call void @io_write_cstr(i32 1, ptr @.s_ulock)
+  call void @io_write_nl(i32 1)
+
   call void @io_write_cstr(i32 1, ptr @.s_pass_all)
   call void @io_write_i64(i32 1, i64 %cnt)
   call void @io_write_nl(i32 1)

@@ -1,8 +1,16 @@
 # IronTLA Makefile - 100% no_std LLVM IR (.ll) build system (zero libc / zero C sources)
+# Uses whole-program LLVM IR LTO (llvm-link -> opt internalize+O3 -> llc -O3 -mcpu=native).
 
 CLANG      ?= /usr/bin/clang
-LLVM_AS    ?= /opt/homebrew/opt/llvm/bin/llvm-as
+LLVM_BIN   ?= /opt/homebrew/opt/llvm/bin
+LLVM_AS    ?= $(LLVM_BIN)/llvm-as
+LLVM_LINK  ?= $(LLVM_BIN)/llvm-link
+OPT        ?= $(LLVM_BIN)/opt
+LLC        ?= $(LLVM_BIN)/llc
+
 LLVM_FLAGS := -O2 -fno-builtin -Wno-override-module
+OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start -passes='internalize,default<O3>'
+LLC_FLAGS  := -O3 -mcpu=native -filetype=obj -relocation-model=pic
 LDFLAGS    := -nostdlib -lSystem -e _start
 
 BUILD_DIR  := build
@@ -12,7 +20,6 @@ RT_OBJS    := $(patsubst runtime/%.ll,$(BUILD_DIR)/runtime/%.o,$(RT_SRCS))
 SRC_SRCS   := $(wildcard src/*.ll)
 SRC_OBJS   := $(patsubst src/%.ll,$(BUILD_DIR)/src/%.o,$(SRC_SRCS))
 
-TEST_OBJ   := $(BUILD_DIR)/runtime/test_main.o
 TEST_BIN   := $(BUILD_DIR)/test_runtime
 TARGET_BIN := $(BUILD_DIR)/irontla
 
@@ -20,6 +27,7 @@ TARGET_BIN := $(BUILD_DIR)/irontla
 
 all: $(TARGET_BIN)
 
+# Individual .ll -> .o pattern rules (useful for per-module compile checks)
 $(BUILD_DIR)/runtime/%.o: runtime/%.ll
 	@mkdir -p $(dir $@)
 	$(CLANG) $(LLVM_FLAGS) -c $< -o $@
@@ -28,13 +36,28 @@ $(BUILD_DIR)/src/%.o: src/%.ll
 	@mkdir -p $(dir $@)
 	$(CLANG) $(LLVM_FLAGS) -c $< -o $@
 
-$(TARGET_BIN): $(RT_OBJS) $(SRC_OBJS)
-	@mkdir -p $(dir $@)
-	$(CLANG) $(LDFLAGS) $(RT_OBJS) $(SRC_OBJS) -o $@
+# Whole-program LLVM IR LTO build for build/irontla
+$(BUILD_DIR)/irontla.bc: $(RT_SRCS) $(SRC_SRCS)
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) -o $@
 
-$(TEST_BIN): $(RT_OBJS) $(TEST_OBJ)
-	@mkdir -p $(dir $@)
-	$(CLANG) $(LDFLAGS) $(RT_OBJS) $(TEST_OBJ) -o $@
+$(BUILD_DIR)/irontla.opt.bc: $(BUILD_DIR)/irontla.bc
+	$(OPT) $(OPT_FLAGS) $< -o $@
+
+$(BUILD_DIR)/irontla.o: $(BUILD_DIR)/irontla.opt.bc
+	$(LLC) $(LLC_FLAGS) $< -o $@
+
+$(TARGET_BIN): $(BUILD_DIR)/irontla.o
+	@mkdir -p $(BUILD_DIR)
+	$(CLANG) $(LDFLAGS) $< -o $@
+
+# Whole-program LTO build for runtime self-test
+$(TEST_BIN): $(RT_SRCS) runtime/test_main.ll
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_LINK) $(RT_SRCS) runtime/test_main.ll -o $(BUILD_DIR)/test_runtime.bc
+	$(OPT) $(OPT_FLAGS) $(BUILD_DIR)/test_runtime.bc -o $(BUILD_DIR)/test_runtime.opt.bc
+	$(LLC) $(LLC_FLAGS) $(BUILD_DIR)/test_runtime.opt.bc -o $(BUILD_DIR)/test_runtime.o
+	$(CLANG) $(LDFLAGS) $(BUILD_DIR)/test_runtime.o -o $@
 
 verify-ir:
 	@if [ -x "$(LLVM_AS)" ]; then \
@@ -52,7 +75,7 @@ check-nostd: $(TARGET_BIN)
 	  exit 1; \
 	fi
 
-test-runtime: verify-ir $(TEST_BIN)
+test-runtime: $(TEST_BIN)
 	@UNDEF=$$(nm -u $(TEST_BIN) | wc -l | tr -d ' '); \
 	echo "Undefined symbols in $(TEST_BIN): $$UNDEF"; \
 	if [ "$$UNDEF" != "0" ]; then \

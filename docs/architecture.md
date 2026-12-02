@@ -102,10 +102,10 @@ Canonical immutable TLA+ runtime value.
 | GEP Idx | Type | Offset | Name | Description |
 |---:|---|---:|---|---|
 | 0 | `i32` | 0 | `tag` | `VAL_*` enum (0..8) |
-| 1 | `i32` | 4 | `flags` | Bit 0 (`VAL_FLAG_HASHED`): `hash` field is populated |
+| 1 | `i32` | 4 | `flags` | Bit 0 (`1`): `VAL_FLAG_HASHED`; Bit 1 (`2`): `VAL_FLAG_MODEL_KNOWN`; Bit 2 (`4`): `VAL_FLAG_HAS_MODEL` |
 | 2 | `i64` | 8 | `hash` | Cached 64-bit canonical fingerprint |
 | 3 | `i64` | 16 | `a` | `BOOL`: 0/1; `INT`: i64; `STR`/`MODEL`: sym_id; `SET`/`SEQ`/`REC`/`FUNC`: len; `INTERVAL`: `lo` |
-| 4 | `i64` | 24 | `b` | `INTERVAL`: `hi` (empty if `lo > hi`); otherwise `0` |
+| 4 | `i64` | 24 | `b` | `INTERVAL`: `hi` (empty if `lo > hi`); `SET`/`SEQ`/`REC`/`FUNC`: cached commutative hash `sum` (when `VAL_FLAG_HASHED`) |
 | 5 | `ptr` | 32 | `data` | `SET`/`SEQ`: `%Val*[]`; `RECORD`/`FUNC`: `%KVEntry[]` (sorted by `@val_cmp(key)`); else `null` |
 
 **Canonical Equivalence Invariant (Critical for TLA+ Semantics)**:
@@ -289,6 +289,7 @@ declare ptr @val_make_str(ptr %arena, i32 %sym_id)
 declare ptr @val_make_model(ptr %arena, i32 %sym_id)
 declare ptr @val_make_interval(ptr %arena, i64 %lo, i64 %hi)
 declare ptr @val_make_set(ptr %arena, ptr %elems, i64 %len)      ; sorts & deduplicates!
+declare ptr @val_make_set_presorted(ptr %arena, ptr %items, i64 %len) ; copies already-sorted, deduped %Val*[] (0 sorting)
 declare ptr @val_make_seq(ptr %arena, ptr %elems, i64 %len)      ; copies array
 declare ptr @val_make_record(ptr %arena, ptr %entries, i64 %len) ; sorts %KVEntry[] by key
 declare ptr @val_make_func(ptr %arena, ptr %entries, i64 %len)   ; sorts %KVEntry[] by key
@@ -299,6 +300,7 @@ declare i32 @val_set_contains(ptr %set_v, ptr %elem_v)           ; returns 1 or 
 declare i32 @val_in(ptr %elem_v, ptr %set_v)                     ; alias for val_set_contains(set_v, elem_v)
 declare ptr @val_set_to_array(ptr %arena, ptr %set_v, ptr %out_len)
 declare ptr @val_set_union(ptr %arena, ptr %a, ptr %b)
+declare ptr @val_set_insert_one(ptr %arena, ptr %set_v, ptr %elem_v) ; O(n) single-element insert (0 sorting, 0 alloc if present)
 declare ptr @val_set_intersect(ptr %arena, ptr %a, ptr %b)
 declare ptr @val_set_diff(ptr %arena, ptr %a, ptr %b)
 declare i32 @val_set_subseteq(ptr %a, ptr %b)                    ; returns 1 or 0
@@ -307,6 +309,7 @@ declare ptr @val_set_big_union(ptr %arena, ptr %s)               ; UNION s
 
 ; Sequence / Record / Function operations & EXCEPT helpers
 declare ptr @val_func_apply(ptr %func_v, ptr %key_v)             ; works on VAL_FUNC, VAL_RECORD, VAL_SEQ (1-based)
+declare ptr @val_record_get_sym(ptr %rec, i32 %sym_id)           ; direct sym_id scan on VAL_RECORD (0 alloc, 0 val_cmp)
 declare ptr @val_func_domain(ptr %arena, ptr %func_v)            ; returns VAL_SET or VAL_INTERVAL
 declare ptr @val_func_except(ptr %arena, ptr %func_v, ptr %key_v, ptr %new_val)
 declare ptr @val_func_merge(ptr %arena, ptr %f, ptr %g)          ; f @@ g
@@ -321,10 +324,19 @@ declare i64 @val_hash(ptr %v)                                    ; canonical 64-
 declare i64 @val_fp(ptr %v)                                      ; alias for @val_hash
 declare i64 @state_fp(ptr %state)                                ; canonical 64-bit state fingerprint
 
-; Symmetry reduction helpers
-declare ptr @val_permute(ptr %arena, ptr %v, ptr %perm_func)     ; recursively applies bijection %perm_func
+; Symmetry reduction & deep-copy helpers
+declare ptr @val_permute(ptr %arena, ptr %v, ptr %perm_func)     ; recursively applies bijection %perm_func (zero-alloc on unchanged subtrees)
 declare i64 @state_permute_fp(ptr %scratch_arena, ptr %st, ptr %perm_func) ; permutes state in scratch arena & returns fp
 declare ptr @val_perm_compose(ptr %arena, ptr %p1, ptr %p2)      ; canonical (p1 o p2) stripping fixed points
+declare i64 @val_hash_permuted(ptr %v, ptr %lut, i32 %lut_len)   ; zero-alloc in-place commutative symmetry hash via flat sym_id LUT
+declare i64 @state_fp_permuted(ptr %st, ptr %lut, i32 %lut_len)  ; zero-alloc in-place symmetry state fingerprint via flat sym_id LUT
+declare i64 @val_hash_permuted_models(ptr %v, ptr %lut, i32 %lut_len) ; model-only O(1) subtree-skipping symmetry hash
+declare i64 @state_fp_permuted_models(ptr %st, ptr %lut, i32 %lut_len) ; model-only O(1) subtree-skipping state fingerprint
+declare i64 @val_sym_mask(ptr %v, ptr %sym_to_group, i32 %lut_len) ; 64-bit bitmask of factor groups present in %v (sym_to_group: 0=none, g>0 -> bit g-1)
+declare ptr @val_deep_copy(ptr %arena, ptr %v)                   ; deep-copies %Val into %arena (reuses static bool/small-int globals)
+declare ptr @state_deep_copy(ptr %arena, ptr %st)                ; deep-copies %State and all var %Val* into %arena
+declare ptr @val_deep_copy_shared(ptr %dst_arena, ptr %scratch_base, ptr %scratch_end, ptr %v) ; copies only nodes inside [scratch_base, scratch_end), shares everything else by pointer
+declare ptr @state_deep_copy_shared(ptr %dst_arena, ptr %scratch_arena, ptr %st) ; pointer-sharing state copy out of scratch_arena
 
 ; TLC-formatted pretty-printing (uses runtime io.ll)
 declare void @val_print_fd(i32 %fd, ptr %v)

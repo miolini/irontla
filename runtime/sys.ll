@@ -1,5 +1,8 @@
 ; IronTLA no_std Runtime - macOS arm64 Raw Syscalls & Entry Point
 ; Zero libc / libSystem calls: all OS calls use arm64 svc #0x80 directly.
+; NOTE: On Darwin arm64, svc #0x80 returns a 128-bit pair in (x0, x1), so every
+; inline asm block declares both x0 and x1 as outputs/clobbers to stay 100% safe
+; under whole-program LTO inlining!
 
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
 target triple = "arm64-apple-macosx14.0.0"
@@ -11,10 +14,11 @@ declare void @io_flush_all()
 define i64 @sys_write(i32 %fd, ptr %buf, i64 %len) {
 entry:
   %fd64 = sext i32 %fd to i64
-  %ret = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #4\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
     (i64 %fd64, ptr %buf, i64 %len)
+  %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
 }
 
@@ -22,10 +26,11 @@ entry:
 define i64 @sys_read(i32 %fd, ptr %buf, i64 %len) {
 entry:
   %fd64 = sext i32 %fd to i64
-  %ret = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #3\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
     (i64 %fd64, ptr %buf, i64 %len)
+  %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
 }
 
@@ -34,10 +39,11 @@ define i32 @sys_open(ptr %path, i32 %flags, i32 %mode) {
 entry:
   %flags64 = zext i32 %flags to i64
   %mode64 = zext i32 %mode to i64
-  %ret64 = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #5\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
     (ptr %path, i64 %flags64, i64 %mode64)
+  %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
 }
@@ -48,7 +54,7 @@ entry:
   %fd64 = sext i32 %fd to i64
   %ret64 = call i64 asm sideeffect
     "mov x16, #6\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},~{x16},~{cc},~{memory}"
+    "={x0},{x0},~{x1},~{x16},~{cc},~{memory}"
     (i64 %fd64)
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -58,10 +64,11 @@ entry:
 define i32 @sys_fstat(i32 %fd, ptr %statbuf) {
 entry:
   %fd64 = sext i32 %fd to i64
-  %ret64 = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #339\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},~{x16},~{cc},~{memory}"
     (i64 %fd64, ptr %statbuf)
+  %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
 }
@@ -89,10 +96,11 @@ define i64 @sys_lseek(i32 %fd, i64 %offset, i32 %whence) {
 entry:
   %fd64 = sext i32 %fd to i64
   %w64 = sext i32 %whence to i64
-  %ret = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #199\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
     (i64 %fd64, i64 %offset, i64 %w64)
+  %ret = extractvalue { i64, i64 } %res, 0
   ret i64 %ret
 }
 
@@ -102,22 +110,155 @@ entry:
   %prot64 = zext i32 %prot to i64
   %flags64 = zext i32 %flags to i64
   %fd64 = sext i32 %fd to i64
-  %ret = call ptr asm sideeffect
+  %res = call { ptr, i64 } asm sideeffect
     "mov x16, #197\0Asvc #0x80\0Ab.cc 1f\0Amov x0, #0\0A1:",
-    "={x0},{x0},{x1},{x2},{x3},{x4},{x5},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},{x2},{x3},{x4},{x5},~{x16},~{cc},~{memory}"
     (ptr %addr, i64 %len, i64 %prot64, i64 %flags64, i64 %fd64, i64 %offset)
+  %ret = extractvalue { ptr, i64 } %res, 0
   ret ptr %ret
 }
 
 ; SYS_munmap = 73
 define i32 @sys_munmap(ptr %addr, i64 %len) {
 entry:
-  %ret64 = call i64 asm sideeffect
+  %res = call { i64, i64 } asm sideeffect
     "mov x16, #73\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
-    "={x0},{x0},{x1},~{x16},~{cc},~{memory}"
+    "={x0},={x1},{x0},{x1},~{x16},~{cc},~{memory}"
     (ptr %addr, i64 %len)
+  %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
+}
+
+; Shared anonymous mmap for multiprocess workers: PROT_READ|PROT_WRITE (3), MAP_SHARED|MAP_ANON (0x1001 = 4097)
+define ptr @sys_mmap_shared(i64 %len) {
+entry:
+  %valid = icmp sgt i64 %len, 0
+  %req = select i1 %valid, i64 %len, i64 16384
+  %tmp = add i64 %req, 16383
+  %aligned = and i64 %tmp, -16384
+  %ret = call ptr @sys_mmap(ptr null, i64 %aligned, i32 3, i32 4097, i32 -1, i64 0)
+  ret ptr %ret
+}
+
+; SYS_fork = 2 (Darwin arm64: returns x0=child_pid, x1=0 in parent; x1=1 in child)
+define i32 @sys_fork() {
+entry:
+  %ret64 = call i64 asm sideeffect
+    "mov x16, #2\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0Ab 2f\0A1:\0Acbz x1, 2f\0Amov x0, #0\0A2:",
+    "={x0},~{x1},~{x16},~{cc},~{memory}"()
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; SYS_wait4 = 7: wait4(pid, status, options=0, rusage=NULL)
+define i32 @sys_wait4(i32 %pid, ptr %status) {
+entry:
+  %pid64 = sext i32 %pid to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #7\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},~{x16},~{cc},~{memory}"
+    (i64 %pid64, ptr %status, i64 0, ptr null)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; Spin-wait backoff hint (arm64 yield instruction)
+define void @sys_sched_yield() {
+entry:
+  call void asm sideeffect "yield", "~{memory}"()
+  ret void
+}
+
+; SYS_ulock_wait = 515: __ulock_wait(operation, addr, value, timeout)
+; UL_COMPARE_AND_WAIT_SHARED = 3 (works across forked processes on MAP_SHARED), timeout = 0
+define i32 @sys_ulock_wait(ptr %addr, i32 %val) {
+entry:
+  %val64 = zext i32 %val to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #515\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},~{x16},~{cc},~{memory}"
+    (i64 3, ptr %addr, i64 %val64, i64 0)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; SYS_ulock_wake = 516: __ulock_wake(operation, addr, wake_value)
+; UL_COMPARE_AND_WAIT_SHARED | ULF_WAKE_ALL = 0x103 (259)
+define i32 @sys_ulock_wake_all(ptr %addr) {
+entry:
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #516\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    (i64 259, ptr %addr, i64 0)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; SYS_sysctl = 202: sysctl(mib, namelen, oldp, oldlenp, newp, newlen)
+define internal i32 @sys_sysctl_raw(ptr %mib, i32 %namelen, ptr %oldp, ptr %oldlenp) {
+entry:
+  %nlen64 = zext i32 %namelen to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #202\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},{x4},{x5},~{x16},~{cc},~{memory}"
+    (ptr %mib, i64 %nlen64, ptr %oldp, ptr %oldlenp, ptr null, i64 0)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
+; Dynamic CPU count via Darwin SYS_sysctl (CTL_HW=6, HW_AVAILCPU=25, fallback HW_NCPU=3).
+; Clamped to 1..16; returns 4 on error.
+define i32 @sys_ncpu() {
+entry:
+  %mib = alloca [2 x i32], align 4
+  %val = alloca i32, align 4
+  %len = alloca i64, align 8
+
+  ; Try CTL_HW (6), HW_AVAILCPU (25)
+  %mib0 = getelementptr inbounds [2 x i32], ptr %mib, i64 0, i64 0
+  %mib1 = getelementptr inbounds [2 x i32], ptr %mib, i64 0, i64 1
+  store i32 6, ptr %mib0, align 4
+  store i32 25, ptr %mib1, align 4
+  store i32 0, ptr %val, align 4
+  store i64 4, ptr %len, align 8
+  %rc1 = call i32 @sys_sysctl_raw(ptr %mib, i32 2, ptr %val, ptr %len)
+  %ok1 = icmp eq i32 %rc1, 0
+  br i1 %ok1, label %check_val1, label %try_ncpu
+
+check_val1:
+  %v1 = load i32, ptr %val, align 4
+  %pos1 = icmp sgt i32 %v1, 0
+  br i1 %pos1, label %clamp, label %try_ncpu
+
+try_ncpu:
+  ; Fallback: CTL_HW (6), HW_NCPU (3)
+  store i32 3, ptr %mib1, align 4
+  store i32 0, ptr %val, align 4
+  store i64 4, ptr %len, align 8
+  %rc2 = call i32 @sys_sysctl_raw(ptr %mib, i32 2, ptr %val, ptr %len)
+  %ok2 = icmp eq i32 %rc2, 0
+  br i1 %ok2, label %check_val2, label %fallback
+
+check_val2:
+  %v2 = load i32, ptr %val, align 4
+  %pos2 = icmp sgt i32 %v2, 0
+  br i1 %pos2, label %clamp, label %fallback
+
+clamp:
+  %raw = phi i32 [ %v1, %check_val1 ], [ %v2, %check_val2 ]
+  %lt1 = icmp slt i32 %raw, 1
+  %c1 = select i1 %lt1, i32 1, i32 %raw
+  %gt16 = icmp sgt i32 %c1, 16
+  %c2 = select i1 %gt16, i32 16, i32 %c1
+  ret i32 %c2
+
+fallback:
+  ret i32 4
 }
 
 ; SYS_exit = 1

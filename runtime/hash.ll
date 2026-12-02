@@ -8,11 +8,14 @@ target triple = "arm64-apple-macosx14.0.0"
 %InternEntry = type { ptr, i64, i64 }
 
 declare ptr  @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
+declare ptr  @sys_mmap_shared(i64 %len)
 declare i32  @sys_munmap(ptr %addr, i64 %len)
 declare i32  @arena_init(ptr %arena, i64 %cap)
 declare ptr  @arena_alloc(ptr %arena, i64 %size)
 declare ptr  @rt_memcpy(ptr %dst, ptr %src, i64 %n)
 declare i1   @rt_streq(ptr %a, i64 %alen, ptr %b, i64 %blen)
+declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)
+declare i16  @llvm.cttz.i16(i16, i1 immarg)
 
 ; ---------------------------------------------------------------------------
 ; 64-bit Hashing: FNV-1a, SplitMix64 Finalizer, Combined Byte Hash
@@ -80,8 +83,27 @@ entry:
 }
 
 ; ---------------------------------------------------------------------------
-; Open-Addressing 64-bit Fingerprint Hash Set (%FpSet)
+; NEON 16-way SwissTable 64-bit Fingerprint Hash Set (%FpSet, 87.5% load)
+; Layout of mmap'd table: [cap x i64 keys] followed by [cap x i8 ctrl tags].
+; Control tag: 0x80 (-128) = empty; 0x00..0x7F = 7-bit H2 hash tag (h >> 57).
+; Offset 25 of %FpSet (tail padding) stores i8 is_swiss: 1=SwissTable, 0=atomic.
 ; ---------------------------------------------------------------------------
+
+define internal void @swiss_ctrl_fill_empty(ptr %ctrl, i64 %cap) #0 {
+entry:
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next_i, %loop ]
+  %p = getelementptr inbounds i8, ptr %ctrl, i64 %i
+  store <16 x i8> <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>, ptr %p, align 16
+  %next_i = add nuw nsw i64 %i, 16
+  %more = icmp slt i64 %next_i, %cap
+  br i1 %more, label %loop, label %done
+
+done:
+  ret void
+}
 
 define internal i64 @next_pow2(i64 %n, i64 %min_cap) {
 entry:
@@ -105,20 +127,25 @@ ret_p:
 define i32 @fp_set_init(ptr %set, i64 %init_cap) {
 entry:
   %cap = call i64 @next_pow2(i64 %init_cap, i64 1024)
-  %bytes = shl i64 %cap, 3
-  %tbl = call ptr @sys_mmap(ptr null, i64 %bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %keys_bytes = shl i64 %cap, 3
+  %total_bytes = add i64 %keys_bytes, %cap
+  %tbl = call ptr @sys_mmap(ptr null, i64 %total_bytes, i32 3, i32 4098, i32 -1, i64 0)
   %is_null = icmp eq ptr %tbl, null
   br i1 %is_null, label %fail, label %ok
 
 ok:
+  %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
+  call void @swiss_ctrl_fill_empty(ptr %ctrl, i64 %cap)
   %p_tbl   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
   %p_cap   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
   %p_cnt   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
   %p_zero  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %p_swiss = getelementptr inbounds i8, ptr %set, i64 25
   store ptr %tbl, ptr %p_tbl, align 8
   store i64 %cap, ptr %p_cap, align 8
   store i64 0, ptr %p_cnt, align 8
   store i1 false, ptr %p_zero, align 1
+  store i8 1, ptr %p_swiss, align 1
   ret i32 0
 
 fail:
@@ -131,42 +158,63 @@ entry:
   %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
   %old_tbl = load ptr, ptr %p_tbl, align 8
   %old_cap = load i64, ptr %p_cap, align 8
+  %old_keys_bytes = shl i64 %old_cap, 3
+  %old_ctrl = getelementptr inbounds i8, ptr %old_tbl, i64 %old_keys_bytes
   %new_cap = shl i64 %old_cap, 1
-  %new_bytes = shl i64 %new_cap, 3
-  %new_tbl = call ptr @sys_mmap(ptr null, i64 %new_bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %new_keys_bytes = shl i64 %new_cap, 3
+  %new_total_bytes = add i64 %new_keys_bytes, %new_cap
+  %new_tbl = call ptr @sys_mmap(ptr null, i64 %new_total_bytes, i32 3, i32 4098, i32 -1, i64 0)
   %is_null = icmp eq ptr %new_tbl, null
   br i1 %is_null, label %fail, label %rehash_init
 
 rehash_init:
-  %mask = sub i64 %new_cap, 1
+  %new_ctrl = getelementptr inbounds i8, ptr %new_tbl, i64 %new_keys_bytes
+  call void @swiss_ctrl_fill_empty(ptr %new_ctrl, i64 %new_cap)
+  %num_groups = lshr i64 %new_cap, 4
+  %gmask = sub i64 %num_groups, 1
   br label %outer
 
 outer:
   %i = phi i64 [ 0, %rehash_init ], [ %next_i, %outer_next ]
-  %slot_p = getelementptr inbounds i64, ptr %old_tbl, i64 %i
-  %val = load i64, ptr %slot_p, align 8
-  %is_empty = icmp eq i64 %val, 0
+  %old_cp = getelementptr inbounds i8, ptr %old_ctrl, i64 %i
+  %old_tag = load i8, ptr %old_cp, align 1
+  %is_empty = icmp slt i8 %old_tag, 0
   br i1 %is_empty, label %outer_next, label %probe_init
 
 probe_init:
+  %slot_p = getelementptr inbounds i64, ptr %old_tbl, i64 %i
+  %val = load i64, ptr %slot_p, align 8
   %h = call i64 @hash_mix64(i64 %val)
-  %idx0 = and i64 %h, %mask
-  br label %probe
+  %h2_64 = lshr i64 %h, 57
+  %h2 = trunc i64 %h2_64 to i8
+  %g0 = and i64 %h, %gmask
+  br label %probe_group
 
-probe:
-  %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %probe_step ]
-  %np = getelementptr inbounds i64, ptr %new_tbl, i64 %idx
-  %cur = load i64, ptr %np, align 8
-  %free = icmp eq i64 %cur, 0
-  br i1 %free, label %place, label %probe_step
+probe_group:
+  %g = phi i64 [ %g0, %probe_init ], [ %g_next, %next_group ]
+  %step = phi i64 [ 0, %probe_init ], [ %step_next, %next_group ]
+  %base = shl i64 %g, 4
+  %gp = getelementptr inbounds i8, ptr %new_ctrl, i64 %base
+  %cvec = load <16 x i8>, ptr %gp, align 16
+  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
+  %emask = bitcast <16 x i1> %empty_vec to i16
+  %has_empty = icmp ne i16 %emask, 0
+  br i1 %has_empty, label %place, label %next_group
 
-probe_step:
-  %idx1 = add i64 %idx, 1
-  %idx_next = and i64 %idx1, %mask
-  br label %probe
+next_group:
+  %step_next = add nuw nsw i64 %step, 1
+  %g_add = add i64 %g, %step_next
+  %g_next = and i64 %g_add, %gmask
+  br label %probe_group
 
 place:
-  store i64 %val, ptr %np, align 8
+  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
+  %ez64 = zext i16 %ez to i64
+  %eslot = or i64 %base, %ez64
+  %nkp = getelementptr inbounds i64, ptr %new_tbl, i64 %eslot
+  %ncp = getelementptr inbounds i8, ptr %new_ctrl, i64 %eslot
+  store i64 %val, ptr %nkp, align 8
+  store i8 %h2, ptr %ncp, align 1
   br label %outer_next
 
 outer_next:
@@ -175,8 +223,8 @@ outer_next:
   br i1 %more, label %outer, label %commit
 
 commit:
-  %old_bytes = shl i64 %old_cap, 3
-  %rc = call i32 @sys_munmap(ptr %old_tbl, i64 %old_bytes)
+  %old_total_bytes = add i64 %old_keys_bytes, %old_cap
+  %rc = call i32 @sys_munmap(ptr %old_tbl, i64 %old_total_bytes)
   store ptr %new_tbl, ptr %p_tbl, align 8
   store i64 %new_cap, ptr %p_cap, align 8
   ret i32 0
@@ -209,9 +257,10 @@ check_load:
   %p_cnt = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
   %cap0 = load i64, ptr %p_cap, align 8
   %cnt0 = load i64, ptr %p_cnt, align 8
-  %lhs = mul i64 %cnt0, 10
-  %rhs = mul i64 %cap0, 7
-  %need_grow = icmp sge i64 %lhs, %rhs
+  ; 87.5% load factor (7/8)
+  %eighth = lshr i64 %cap0, 3
+  %max_load = sub i64 %cap0, %eighth
+  %need_grow = icmp sge i64 %cnt0, %max_load
   br i1 %need_grow, label %do_grow, label %probe_start
 
 do_grow:
@@ -223,29 +272,65 @@ probe_start:
   %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
   %tbl = load ptr, ptr %p_tbl, align 8
   %cap = load i64, ptr %p_cap, align 8
-  %mask = sub i64 %cap, 1
+  %keys_bytes = shl i64 %cap, 3
+  %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
+  %num_groups = lshr i64 %cap, 4
+  %gmask = sub i64 %num_groups, 1
   %h = call i64 @hash_mix64(i64 %fp)
-  %idx0 = and i64 %h, %mask
-  br label %probe
+  %h2_64 = lshr i64 %h, 57
+  %h2 = trunc i64 %h2_64 to i8
+  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %g0 = and i64 %h, %gmask
+  br label %probe_group
 
-probe:
-  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %probe_step ]
-  %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
-  %cur = load i64, ptr %sp, align 8
-  %empty = icmp eq i64 %cur, 0
-  br i1 %empty, label %insert_new, label %check_eq
+probe_group:
+  %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
+  %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
+  %base = shl i64 %g, 4
+  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
+  %cvec = load <16 x i8>, ptr %gp, align 16
+  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <16 x i1> %eq_vec to i16
+  %has_match = icmp ne i16 %mmask0, 0
+  br i1 %has_match, label %match_loop, label %check_empty
 
-check_eq:
+match_loop:
+  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
+  %tz64 = zext i16 %tz to i64
+  %slot = or i64 %base, %tz64
+  %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
+  %cur = load i64, ptr %kp, align 8
   %eq = icmp eq i64 %cur, %fp
-  br i1 %eq, label %ret_dup, label %probe_step
+  br i1 %eq, label %ret_dup, label %match_next
 
-probe_step:
-  %idx1 = add i64 %idx, 1
-  %idx_next = and i64 %idx1, %mask
-  br label %probe
+match_next:
+  %mm1 = sub i16 %mmask, 1
+  %mmask_next = and i16 %mmask, %mm1
+  %more_m = icmp ne i16 %mmask_next, 0
+  br i1 %more_m, label %match_loop, label %check_empty
+
+check_empty:
+  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
+  %emask = bitcast <16 x i1> %empty_vec to i16
+  %has_empty = icmp ne i16 %emask, 0
+  br i1 %has_empty, label %insert_new, label %next_group
+
+next_group:
+  %step_next = add nuw nsw i64 %step, 1
+  %g_add = add i64 %g, %step_next
+  %g_next = and i64 %g_add, %gmask
+  br label %probe_group
 
 insert_new:
-  store i64 %fp, ptr %sp, align 8
+  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
+  %ez64 = zext i16 %ez to i64
+  %eslot = or i64 %base, %ez64
+  %ekp = getelementptr inbounds i64, ptr %tbl, i64 %eslot
+  %ecp = getelementptr inbounds i8, ptr %ctrl, i64 %eslot
+  store i64 %fp, ptr %ekp, align 8
+  store i8 %h2, ptr %ecp, align 1
   %cnt_cur = load i64, ptr %p_cnt, align 8
   %cnt_new = add i64 %cnt_cur, 1
   store i64 %cnt_new, ptr %p_cnt, align 8
@@ -275,26 +360,56 @@ probe_start:
   %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
   %tbl = load ptr, ptr %p_tbl, align 8
   %cap = load i64, ptr %p_cap, align 8
-  %mask = sub i64 %cap, 1
+  %keys_bytes = shl i64 %cap, 3
+  %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
+  %num_groups = lshr i64 %cap, 4
+  %gmask = sub i64 %num_groups, 1
   %h = call i64 @hash_mix64(i64 %fp)
-  %idx0 = and i64 %h, %mask
-  br label %probe
+  %h2_64 = lshr i64 %h, 57
+  %h2 = trunc i64 %h2_64 to i8
+  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %g0 = and i64 %h, %gmask
+  br label %probe_group
 
-probe:
-  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %probe_step ]
-  %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
-  %cur = load i64, ptr %sp, align 8
-  %empty = icmp eq i64 %cur, 0
-  br i1 %empty, label %not_found, label %check_eq
+probe_group:
+  %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
+  %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
+  %base = shl i64 %g, 4
+  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
+  %cvec = load <16 x i8>, ptr %gp, align 16
+  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <16 x i1> %eq_vec to i16
+  %has_match = icmp ne i16 %mmask0, 0
+  br i1 %has_match, label %match_loop, label %check_empty
 
-check_eq:
+match_loop:
+  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
+  %tz64 = zext i16 %tz to i64
+  %slot = or i64 %base, %tz64
+  %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
+  %cur = load i64, ptr %kp, align 8
   %eq = icmp eq i64 %cur, %fp
-  br i1 %eq, label %found, label %probe_step
+  br i1 %eq, label %found, label %match_next
 
-probe_step:
-  %idx1 = add i64 %idx, 1
-  %idx_next = and i64 %idx1, %mask
-  br label %probe
+match_next:
+  %mm1 = sub i16 %mmask, 1
+  %mmask_next = and i16 %mmask, %mm1
+  %more_m = icmp ne i16 %mmask_next, 0
+  br i1 %more_m, label %match_loop, label %check_empty
+
+check_empty:
+  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
+  %emask = bitcast <16 x i1> %empty_vec to i16
+  %has_empty = icmp ne i16 %emask, 0
+  br i1 %has_empty, label %not_found, label %next_group
+
+next_group:
+  %step_next = add nuw nsw i64 %step, 1
+  %g_add = add i64 %g, %step_next
+  %g_next = and i64 %g_add, %gmask
+  br label %probe_group
 
 found:
   ret i32 1
@@ -312,10 +427,11 @@ entry:
 
 define void @fp_set_free(ptr %set) {
 entry:
-  %p_tbl  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
-  %p_cap  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
-  %p_cnt  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
-  %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %p_tbl   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %p_cnt   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %p_zero  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %p_swiss = getelementptr inbounds i8, ptr %set, i64 25
   %tbl = load ptr, ptr %p_tbl, align 8
   %cap = load i64, ptr %p_cap, align 8
   %has_tbl = icmp ne ptr %tbl, null
@@ -324,7 +440,11 @@ entry:
   br i1 %do_unmap, label %unmap, label %clear
 
 unmap:
-  %bytes = shl i64 %cap, 3
+  %keys_bytes = shl i64 %cap, 3
+  %is_sw = load i8, ptr %p_swiss, align 1
+  %sw_flag = icmp ne i8 %is_sw, 0
+  %sw_bytes = add i64 %keys_bytes, %cap
+  %bytes = select i1 %sw_flag, i64 %sw_bytes, i64 %keys_bytes
   %rc = call i32 @sys_munmap(ptr %tbl, i64 %bytes)
   br label %clear
 
@@ -333,6 +453,344 @@ clear:
   store i64 0, ptr %p_cap, align 8
   store i64 0, ptr %p_cnt, align 8
   store i1 false, ptr %p_zero, align 1
+  store i8 0, ptr %p_swiss, align 1
+  ret void
+}
+
+; ---------------------------------------------------------------------------
+; Lock-Free Atomic Fingerprint Hash Set (for multiprocess MAP_SHARED BFS)
+; ---------------------------------------------------------------------------
+
+define i32 @fp_set_init_shared(ptr %set, i64 %cap_pow2) {
+entry:
+  %cap = call i64 @next_pow2(i64 %cap_pow2, i64 1024)
+  %bytes = shl i64 %cap, 3
+  %tbl = call ptr @sys_mmap_shared(i64 %bytes)
+  %is_null = icmp eq ptr %tbl, null
+  br i1 %is_null, label %fail, label %ok
+
+ok:
+  %p_tbl   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %p_cnt   = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %p_zero  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %p_swiss = getelementptr inbounds i8, ptr %set, i64 25
+  store ptr %tbl, ptr %p_tbl, align 8
+  store i64 %cap, ptr %p_cap, align 8
+  store i64 0, ptr %p_cnt, align 8
+  store i1 false, ptr %p_zero, align 1
+  store i8 0, ptr %p_swiss, align 1
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
+; Lock-free atomic insert (fixed-capacity table).
+; Returns 1 if newly inserted, 0 if already present, -1 if table is full.
+define i32 @fp_set_insert_atomic(ptr %set, i64 %fp) {
+entry:
+  %is_zero = icmp eq i64 %fp, 0
+  br i1 %is_zero, label %handle_zero, label %probe_start
+
+handle_zero:
+  %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %old_z = atomicrmw xchg ptr %p_zero, i8 1 acq_rel, align 1
+  %was_zero = icmp eq i8 %old_z, 0
+  br i1 %was_zero, label %inc_zero, label %ret_dup
+
+inc_zero:
+  %p_cnt0 = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %oc0 = atomicrmw add ptr %p_cnt0, i64 1 monotonic, align 8
+  ret i32 1
+
+probe_start:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %tbl = load ptr, ptr %p_tbl, align 8
+  %cap = load i64, ptr %p_cap, align 8
+  %mask = sub i64 %cap, 1
+  %h = call i64 @hash_mix64(i64 %fp)
+  %idx0 = and i64 %h, %mask
+  br label %probe
+
+probe:
+  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %advance ]
+  %probes = phi i64 [ 0, %probe_start ], [ %probes_next, %advance ]
+  %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
+  %cur = load atomic i64, ptr %sp acquire, align 8
+  %eq = icmp eq i64 %cur, %fp
+  br i1 %eq, label %ret_dup, label %check_empty
+
+check_empty:
+  %is_empty = icmp eq i64 %cur, 0
+  br i1 %is_empty, label %try_cas, label %probe_step
+
+try_cas:
+  %cas = cmpxchg ptr %sp, i64 0, i64 %fp acq_rel acquire, align 8
+  %ok = extractvalue { i64, i1 } %cas, 1
+  br i1 %ok, label %inserted, label %cas_failed
+
+cas_failed:
+  %actual = extractvalue { i64, i1 } %cas, 0
+  %same = icmp eq i64 %actual, %fp
+  br i1 %same, label %ret_dup, label %probe_step
+
+inserted:
+  %p_cnt = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %oc = atomicrmw add ptr %p_cnt, i64 1 monotonic, align 8
+  ret i32 1
+
+probe_step:
+  %probes_next = add nuw nsw i64 %probes, 1
+  %full = icmp sge i64 %probes_next, %cap
+  br i1 %full, label %ret_full, label %advance
+
+advance:
+  %idx1 = add i64 %idx, 1
+  %idx_next = and i64 %idx1, %mask
+  br label %probe
+
+ret_dup:
+  ret i32 0
+
+ret_full:
+  ret i32 -1
+}
+
+; Lock-free atomic lookup. Returns 1 if present, 0 if not.
+define i32 @fp_set_contains_atomic(ptr %set, i64 %fp) {
+entry:
+  %is_zero = icmp eq i64 %fp, 0
+  br i1 %is_zero, label %check_zero, label %probe_start
+
+check_zero:
+  %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %z = load atomic i8, ptr %p_zero acquire, align 1
+  %hz = icmp ne i8 %z, 0
+  %rz = zext i1 %hz to i32
+  ret i32 %rz
+
+probe_start:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %tbl = load ptr, ptr %p_tbl, align 8
+  %cap = load i64, ptr %p_cap, align 8
+  %mask = sub i64 %cap, 1
+  %h = call i64 @hash_mix64(i64 %fp)
+  %idx0 = and i64 %h, %mask
+  br label %probe
+
+probe:
+  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %advance ]
+  %probes = phi i64 [ 0, %probe_start ], [ %probes_next, %advance ]
+  %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
+  %cur = load atomic i64, ptr %sp acquire, align 8
+  %empty = icmp eq i64 %cur, 0
+  br i1 %empty, label %not_found, label %check_eq
+
+check_eq:
+  %eq = icmp eq i64 %cur, %fp
+  br i1 %eq, label %found, label %probe_step
+
+probe_step:
+  %probes_next = add nuw nsw i64 %probes, 1
+  %full = icmp sge i64 %probes_next, %cap
+  br i1 %full, label %not_found, label %advance
+
+advance:
+  %idx1 = add i64 %idx, 1
+  %idx_next = and i64 %idx1, %mask
+  br label %probe
+
+found:
+  ret i32 1
+
+not_found:
+  ret i32 0
+}
+
+; ---------------------------------------------------------------------------
+; Prefetch-Pipelined Batch Fingerprint Insert (Single-Process & Atomic)
+; ---------------------------------------------------------------------------
+
+define void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n) {
+entry:
+  %empty = icmp sle i64 %n, 0
+  br i1 %empty, label %done, label %pre_grow_check
+
+pre_grow_check:
+  %p_tbl  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %p_cnt  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  br label %grow_loop
+
+grow_loop:
+  %cap0 = load i64, ptr %p_cap, align 8
+  %cnt0 = load i64, ptr %p_cnt, align 8
+  %proj = add i64 %cnt0, %n
+  %eighth = lshr i64 %cap0, 3
+  %max_load = sub i64 %cap0, %eighth
+  %need = icmp sge i64 %proj, %max_load
+  br i1 %need, label %do_grow, label %loop_init
+
+do_grow:
+  %grc = call i32 @fp_set_grow(ptr %set)
+  %gbad = icmp slt i32 %grc, 0
+  br i1 %gbad, label %done, label %grow_loop
+
+loop_init:
+  %tbl        = load ptr, ptr %p_tbl, align 8
+  %cap        = load i64, ptr %p_cap, align 8
+  %keys_bytes = shl i64 %cap, 3
+  %ctrl       = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
+  %num_groups = lshr i64 %cap, 4
+  %gmask      = sub i64 %num_groups, 1
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %loop_init ], [ %next_i, %loop_next ]
+  %ahead_i = add nuw nsw i64 %i, 8
+  %has_ahead = icmp slt i64 %ahead_i, %n
+  br i1 %has_ahead, label %do_prefetch, label %do_insert
+
+do_prefetch:
+  %ap = getelementptr inbounds i64, ptr %fps, i64 %ahead_i
+  %afp = load i64, ptr %ap, align 8
+  %ah = call i64 @hash_mix64(i64 %afp)
+  %ag = and i64 %ah, %gmask
+  %abase = shl i64 %ag, 4
+  %actrl = getelementptr inbounds i8, ptr %ctrl, i64 %abase
+  %aslot = getelementptr inbounds i64, ptr %tbl, i64 %abase
+  call void @llvm.prefetch.p0(ptr %actrl, i32 1, i32 3, i32 1)
+  call void @llvm.prefetch.p0(ptr %aslot, i32 1, i32 3, i32 1)
+  br label %do_insert
+
+do_insert:
+  %fp_p = getelementptr inbounds i64, ptr %fps, i64 %i
+  %fp = load i64, ptr %fp_p, align 8
+  %is_zero = icmp eq i64 %fp, 0
+  br i1 %is_zero, label %handle_zero, label %probe_start
+
+handle_zero:
+  %hz = load i1, ptr %p_zero, align 1
+  br i1 %hz, label %loop_next, label %set_zero
+
+set_zero:
+  store i1 true, ptr %p_zero, align 1
+  %zc0 = load i64, ptr %p_cnt, align 8
+  %zc1 = add i64 %zc0, 1
+  store i64 %zc1, ptr %p_cnt, align 8
+  br label %loop_next
+
+probe_start:
+  %h = call i64 @hash_mix64(i64 %fp)
+  %h2_64 = lshr i64 %h, 57
+  %h2 = trunc i64 %h2_64 to i8
+  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %g0 = and i64 %h, %gmask
+  br label %probe_group
+
+probe_group:
+  %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
+  %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
+  %base = shl i64 %g, 4
+  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
+  %cvec = load <16 x i8>, ptr %gp, align 16
+  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <16 x i1> %eq_vec to i16
+  %has_match = icmp ne i16 %mmask0, 0
+  br i1 %has_match, label %match_loop, label %check_empty
+
+match_loop:
+  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
+  %tz64 = zext i16 %tz to i64
+  %slot = or i64 %base, %tz64
+  %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
+  %cur = load i64, ptr %kp, align 8
+  %eq = icmp eq i64 %cur, %fp
+  br i1 %eq, label %loop_next, label %match_next
+
+match_next:
+  %mm1 = sub i16 %mmask, 1
+  %mmask_next = and i16 %mmask, %mm1
+  %more_m = icmp ne i16 %mmask_next, 0
+  br i1 %more_m, label %match_loop, label %check_empty
+
+check_empty:
+  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
+  %emask = bitcast <16 x i1> %empty_vec to i16
+  %has_empty = icmp ne i16 %emask, 0
+  br i1 %has_empty, label %insert_new, label %next_group
+
+next_group:
+  %step_next = add nuw nsw i64 %step, 1
+  %g_add = add i64 %g, %step_next
+  %g_next = and i64 %g_add, %gmask
+  br label %probe_group
+
+insert_new:
+  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
+  %ez64 = zext i16 %ez to i64
+  %eslot = or i64 %base, %ez64
+  %ekp = getelementptr inbounds i64, ptr %tbl, i64 %eslot
+  %ecp = getelementptr inbounds i8, ptr %ctrl, i64 %eslot
+  store i64 %fp, ptr %ekp, align 8
+  store i8 %h2, ptr %ecp, align 1
+  %c0 = load i64, ptr %p_cnt, align 8
+  %c1 = add i64 %c0, 1
+  store i64 %c1, ptr %p_cnt, align 8
+  br label %loop_next
+
+loop_next:
+  %next_i = add nuw nsw i64 %i, 1
+  %more = icmp slt i64 %next_i, %n
+  br i1 %more, label %loop, label %done
+
+done:
+  ret void
+}
+
+define void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n) {
+entry:
+  %empty = icmp sle i64 %n, 0
+  br i1 %empty, label %done, label %loop_init
+
+loop_init:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %tbl   = load ptr, ptr %p_tbl, align 8
+  %cap   = load i64, ptr %p_cap, align 8
+  %mask  = sub i64 %cap, 1
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %loop_init ], [ %next_i, %do_insert ]
+  %ahead_i = add nuw nsw i64 %i, 8
+  %has_ahead = icmp slt i64 %ahead_i, %n
+  br i1 %has_ahead, label %do_prefetch, label %do_insert
+
+do_prefetch:
+  %ap = getelementptr inbounds i64, ptr %fps, i64 %ahead_i
+  %afp = load i64, ptr %ap, align 8
+  %ah = call i64 @hash_mix64(i64 %afp)
+  %aidx = and i64 %ah, %mask
+  %aslot = getelementptr inbounds i64, ptr %tbl, i64 %aidx
+  call void @llvm.prefetch.p0(ptr %aslot, i32 1, i32 3, i32 1)
+  br label %do_insert
+
+do_insert:
+  %fp_p = getelementptr inbounds i64, ptr %fps, i64 %i
+  %fp = load i64, ptr %fp_p, align 8
+  %rc = call i32 @fp_set_insert_atomic(ptr %set, i64 %fp)
+  %next_i = add nuw nsw i64 %i, 1
+  %more = icmp slt i64 %next_i, %n
+  br i1 %more, label %loop, label %done
+
+done:
   ret void
 }
 
@@ -577,3 +1035,5 @@ store_zero:
 ret_null:
   ret ptr null
 }
+
+attributes #0 = { "no-builtins" }

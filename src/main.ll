@@ -35,6 +35,8 @@ target triple = "arm64-apple-macosx14.0.0"
 ; -----------------------------------------------------------------------------
 ; External Runtime & Cross-Module Declarations
 ; -----------------------------------------------------------------------------
+declare i32  @sys_ncpu()
+
 declare i32  @arena_init(ptr, i64)
 declare ptr  @arena_alloc(ptr, i64)
 declare void @arena_destroy(ptr)
@@ -63,7 +65,10 @@ declare ptr  @lex_cfg(ptr, ptr, i64, ptr)
 declare ptr  @parse_module(ptr, ptr, i64)
 declare i32  @parse_cfg(ptr, ptr, i64, ptr)
 declare i32  @eval_bind_constants(ptr, ptr, ptr)
+declare void @checker_set_workers(i32)
+declare void @checker_set_no_trace(i32)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
+declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 
 ; -----------------------------------------------------------------------------
 ; String Constants
@@ -84,6 +89,9 @@ declare i32  @checker_run(ptr, ptr, ptr, ptr)
 @.fl_config        = private unnamed_addr constant [8 x i8] c"-config\00"
 @.fl_deadlock      = private unnamed_addr constant [10 x i8] c"-deadlock\00"
 @.fl_workers       = private unnamed_addr constant [9 x i8] c"-workers\00"
+@.fl_noTrace       = private unnamed_addr constant [9 x i8] c"-noTrace\00"
+@.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
+@.str_auto         = private unnamed_addr constant [5 x i8] c"auto\00"
 @.fl_nowarning     = private unnamed_addr constant [11 x i8] c"-nowarning\00"
 @.fl_terse         = private unnamed_addr constant [7 x i8] c"-terse\00"
 @.fl_depth         = private unnamed_addr constant [7 x i8] c"-depth\00"
@@ -692,9 +700,6 @@ fail_free:
 ; -----------------------------------------------------------------------------
 define internal i1 @flag_takes_value(ptr %arg) {
 entry:
-  %c1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_workers)
-  br i1 %c1, label %yes, label %t2
-t2:
   %c2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_metadir)
   br i1 %c2, label %yes, label %t3
 t3:
@@ -784,6 +789,9 @@ entry:
   %spec_arg_p   = alloca ptr, align 8
   %cfg_arg_p    = alloca ptr, align 8
   %deadlock_off_p = alloca i32, align 4
+  %workers_p    = alloca i32, align 4
+  %no_trace_p   = alloca i32, align 4
+  %aot_path_p   = alloca ptr, align 8
   %max_depth_p  = alloca i64, align 8
   %cli_flags_p  = alloca i32, align 4
   %arg_idx_p    = alloca i32, align 4
@@ -798,6 +806,9 @@ entry:
   store ptr null, ptr %spec_arg_p, align 8
   store ptr null, ptr %cfg_arg_p, align 8
   store i32 0, ptr %deadlock_off_p, align 4
+  store i32 1, ptr %workers_p, align 4
+  store i32 0, ptr %no_trace_p, align 4
+  store ptr null, ptr %aot_path_p, align 8
   store i64 0, ptr %max_depth_p, align 8
   store i32 0, ptr %cli_flags_p, align 4
   store i32 1, ptr %arg_idx_p, align 4
@@ -913,7 +924,78 @@ do_terse:
 
 chk_depth:
   %is_dp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_depth)
-  br i1 %is_dp, label %do_depth, label %chk_noop_flag
+  br i1 %is_dp, label %do_depth, label %chk_workers
+
+chk_workers:
+  %is_wk = call i1 @rt_cstreq(ptr %arg, ptr @.fl_workers)
+  br i1 %is_wk, label %do_workers, label %chk_no_trace
+
+chk_no_trace:
+  %is_nt = call i1 @rt_cstreq(ptr %arg, ptr @.fl_noTrace)
+  br i1 %is_nt, label %do_no_trace, label %chk_aot
+
+do_no_trace:
+  store i32 1, ptr %no_trace_p, align 4
+  %idx_nt1 = add i32 %idx, 1
+  store i32 %idx_nt1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_aot:
+  %is_aot = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aot)
+  br i1 %is_aot, label %do_aot, label %chk_noop_flag
+
+do_aot:
+  %aot_next = add i32 %idx, 1
+  %aot_oob = icmp sge i32 %aot_next, %argc
+  br i1 %aot_oob, label %err_missing_arg, label %read_aot_arg
+
+read_aot_arg:
+  %an64 = sext i32 %aot_next to i64
+  %an_slot = getelementptr inbounds ptr, ptr %argv, i64 %an64
+  %an_val = load ptr, ptr %an_slot, align 8
+  store ptr %an_val, ptr %aot_path_p, align 8
+  %idx_aot2 = add i32 %idx, 2
+  store i32 %idx_aot2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+do_workers:
+  %wk_next = add i32 %idx, 1
+  %wk_oob = icmp sge i32 %wk_next, %argc
+  br i1 %wk_oob, label %err_missing_arg, label %parse_workers_val
+
+parse_workers_val:
+  %wn64 = sext i32 %wk_next to i64
+  %wn_slot = getelementptr inbounds ptr, ptr %argv, i64 %wn64
+  %wn_str = load ptr, ptr %wn_slot, align 8
+  %is_auto = call i1 @rt_cstreq(ptr %wn_str, ptr @.str_auto)
+  br i1 %is_auto, label %set_workers_auto, label %parse_workers_num
+
+set_workers_auto:
+  %ncpu0 = call i32 @sys_ncpu()
+  %ncpu_lo = icmp slt i32 %ncpu0, 1
+  %ncpu1 = select i1 %ncpu_lo, i32 1, i32 %ncpu0
+  %ncpu_hi = icmp sgt i32 %ncpu1, 8
+  %ncpu2 = select i1 %ncpu_hi, i32 8, i32 %ncpu1
+  store i32 %ncpu2, ptr %workers_p, align 4
+  %idx_wk_a = add i32 %idx, 2
+  store i32 %idx_wk_a, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+parse_workers_num:
+  %wn_len = call i64 @rt_strlen(ptr %wn_str)
+  store i1 false, ptr %ok_p, align 1
+  %wval = call i64 @str_to_i64(ptr %wn_str, i64 %wn_len, ptr %ok_p)
+  %wok = load i1, ptr %ok_p, align 1
+  %wpos = icmp sge i64 %wval, 1
+  %wvalid = and i1 %wok, %wpos
+  %wclamped1 = select i1 %wvalid, i64 %wval, i64 1
+  %wtoo_hi = icmp sgt i64 %wclamped1, 16
+  %wclamped2 = select i1 %wtoo_hi, i64 16, i64 %wclamped1
+  %w32 = trunc i64 %wclamped2 to i32
+  store i32 %w32, ptr %workers_p, align 4
+  %idx_wk2 = add i32 %idx, 2
+  store i32 %idx_wk2, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_depth:
   %dp_next = add i32 %idx, 1
@@ -1209,6 +1291,22 @@ err_bind_consts:
   br label %cleanup_151
 
 run_checker:
+  %aot_out = load ptr, ptr %aot_path_p, align 8
+  %is_aot_mode = icmp ne ptr %aot_out, null
+  br i1 %is_aot_mode, label %do_aot_emit, label %do_run_checker
+
+do_aot_emit:
+  %aot_rc = call i32 @codegen_emit_ll(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %aot_out)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %aot_rc
+
+do_run_checker:
+  %w_final = load i32, ptr %workers_p, align 4
+  call void @checker_set_workers(i32 %w_final)
+  %nt_final = load i32, ptr %no_trace_p, align 4
+  call void @checker_set_no_trace(i32 %nt_final)
   %chk_rc = call i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)
