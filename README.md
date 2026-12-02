@@ -30,6 +30,9 @@
 
 </div>
 
+> **What is TLA+?**
+> [**TLA+**](https://lamport.azurewebsites.net/tla/tla.html) (Temporal Logic of Actions, created by Turing Award winner Leslie Lamport) is a formal specification language used by engineers at AWS, Microsoft, and across distributed-systems teams to design and verify concurrent algorithms (like Paxos, Raft, and two-phase commit) *before* writing production code. Its model checker, **TLC**, exhaustively explores every reachable execution state of a system to mathematically catch subtle race conditions, deadlocks, and safety violations — and prints the exact step-by-step counterexample trace when a bug exists. **IronTLA** is a fast, drop-in native replacement for Java TLC written 100% in `no_std` LLVM IR.
+
 ---
 
 ## Live Demo
