@@ -2103,6 +2103,7 @@ define internal i32 @checker_check_liveness(
     ptr %states_arr, i64 %V,
     ptr %edge_u, ptr %edge_v, i64 %E) {
 entry:
+  %live_arena = alloca %Arena, align 8
   %p_props = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 6
   %p_nprop = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
   %props   = load ptr, ptr %p_props, align 8
@@ -2110,23 +2111,47 @@ entry:
   %has_p   = icmp sgt i64 %nprops, 0
   %has_v   = icmp sgt i64 %V, 0
   %do_live = and i1 %has_p, %has_v
-  br i1 %do_live, label %build_csr, label %ret_ok
+  br i1 %do_live, label %init_live_arena, label %ret_ok
+
+init_live_arena:
+  ; Dedicated freshly-zeroed 4 GB demand-paged arena for CSR graph + iterative Tarjan SCC arrays
+  %la_rc = call i32 @arena_init(ptr %live_arena, i64 4294967296)
+  %la_err = icmp slt i32 %la_rc, 0
+  br i1 %la_err, label %live_oom_no_destroy, label %build_csr
+
+live_oom_no_destroy:
+  call void @io_write_cstr(i32 2, ptr @.str_err_oom)
+  ret i32 152
+
+live_oom:
+  call void @arena_destroy(ptr %live_arena)
+  call void @io_write_cstr(i32 2, ptr @.str_err_oom)
+  ret i32 152
 
 build_csr:
-  ; Build CSR adjacency list in scratch_arena
   %p_su = getelementptr inbounds %Arena, ptr %scratch_arena, i32 0, i32 1
   %saved_u = load i64, ptr %p_su, align 8
   %v1 = add i64 %V, 1
   %v1_b8 = shl i64 %v1, 3
-  %e_b8  = shl i64 %E, 3
-  %adj_off = call ptr @arena_alloc(ptr %scratch_arena, i64 %v1_b8)
-  %adj_cur = call ptr @arena_alloc(ptr %scratch_arena, i64 %v1_b8)
-  %adj_to  = call ptr @arena_alloc(ptr %scratch_arena, i64 %e_b8)
+  %e_b8_raw = shl i64 %E, 3
+  %e_zero = icmp sle i64 %e_b8_raw, 0
+  %e_b8 = select i1 %e_zero, i64 8, i64 %e_b8_raw
+  %adj_off = call ptr @arena_alloc(ptr %live_arena, i64 %v1_b8)
+  %adj_cur = call ptr @arena_alloc(ptr %live_arena, i64 %v1_b8)
+  %adj_to  = call ptr @arena_alloc(ptr %live_arena, i64 %e_b8)
+  %csr_n1 = icmp eq ptr %adj_off, null
+  %csr_n2 = icmp eq ptr %adj_cur, null
+  %csr_n3 = icmp eq ptr %adj_to, null
+  %csr_n12 = or i1 %csr_n1, %csr_n2
+  %csr_oom = or i1 %csr_n12, %csr_n3
+  br i1 %csr_oom, label %live_oom, label %build_csr_ok
+
+build_csr_ok:
   %has_e = icmp sgt i64 %E, 0
   br i1 %has_e, label %deg_loop, label %extract_fair
 
 deg_loop:
-  %di = phi i64 [ 0, %build_csr ], [ %di_n, %deg_loop ]
+  %di = phi i64 [ 0, %build_csr_ok ], [ %di_n, %deg_loop ]
   %up = getelementptr inbounds i64, ptr %edge_u, i64 %di
   %u = load i64, ptr %up, align 8
   %u_next = add i64 %u, 1
@@ -2194,17 +2219,17 @@ do_ext_fair2:
 alloc_work:
   %fair_cnt = load i32, ptr %fair_cnt_p, align 4
   %v_b8 = shl i64 %V, 3
-  %allow   = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %trigger = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %reach   = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %pmask   = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %in_scc  = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %dfn     = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  %low     = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  %on_stk  = call ptr @arena_alloc(ptr %scratch_arena, i64 %V)
-  %t_stk   = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  %scc_buf = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  %bfs_q   = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
+  %allow   = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %trigger = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %reach   = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %pmask   = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %in_scc  = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %dfn     = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %low     = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %on_stk  = call ptr @arena_alloc(ptr %live_arena, i64 %V)
+  %t_stk   = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %scc_buf = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %bfs_q   = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
   %env     = alloca %Env, align 8
   %t_timer_p = alloca i64, align 8
   %t_top_p   = alloca i64, align 8
@@ -2223,9 +2248,10 @@ alloc_work:
   %cur_bsym_p = alloca i32, align 4
   %cur_bval_p = alloca ptr, align 8
   %cur_node_p = alloca ptr, align 8
-  %call_u    = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  %call_e    = call ptr @arena_alloc(ptr %scratch_arena, i64 %v_b8)
-  br label %prop_loop
+  %call_u    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %call_e    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
+  %aw_oom = icmp eq ptr %call_e, null
+  br i1 %aw_oom, label %live_oom, label %prop_loop
 
 prop_loop:
   %pri = phi i64 [ 0, %alloc_work ], [ %pri_n, %prop_cont ]
@@ -3182,6 +3208,7 @@ liveness_violated:
   call void @checker_tool_end(i64 2121)
   call void @checker_print_lasso(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %states_arr, i64 %cu, ptr %adj_off, ptr %adj_to, ptr %in_scc, i64 %V)
   call void @checker_tool_end(i64 2116)
+  call void @arena_destroy(ptr %live_arena)
   store i64 %saved_u, ptr %p_su, align 8
   ret i32 13
 
@@ -3238,6 +3265,7 @@ un_print:
   call void @io_write_cstr(i32 2, ptr @.str_err_unsup_prop)
   call void @io_write_i64(i32 2, i64 %un_line)
   call void @io_write_cstr(i32 2, ptr @.str_rparen_nl)
+  call void @arena_destroy(ptr %live_arena)
   store i64 %saved_u, ptr %p_su, align 8
   ret i32 75
 
@@ -3260,6 +3288,7 @@ prop_cont:
   br i1 %pr_m, label %prop_loop, label %done_ok
 
 done_ok:
+  call void @arena_destroy(ptr %live_arena)
   store i64 %saved_u, ptr %p_su, align 8
   ret i32 0
 
@@ -5618,7 +5647,7 @@ entry:
   call void @checker_tool_end_text(i64 2185)
   ; Scratch arena (256 MB demand-paged mmap) reset after every BFS state expansion
   %scratch_arena = alloca %Arena, align 8
-  %sc_rc = call i32 @arena_init(ptr %scratch_arena, i64 268435456)
+  %sc_rc = call i32 @arena_init(ptr %scratch_arena, i64 4294967296)
   %sc_err = icmp slt i32 %sc_rc, 0
   br i1 %sc_err, label %err_oom_no_scratch, label %check_assumes
 
@@ -6863,6 +6892,10 @@ do_liveness_step:
   br i1 %live_viol, label %liveness_failed, label %chk_live_err
 
 chk_live_err:
+  %live_oom = icmp eq i32 %live_rc, 152
+  br i1 %live_oom, label %exit_oom, label %chk_live_err2
+
+chk_live_err2:
   %live_err = icmp ne i32 %live_rc, 0
   br i1 %live_err, label %exit_75, label %chk_postcond_step
 
@@ -8943,63 +8976,258 @@ miss:
 }
 
 ; Identifies which named action disjunct of %next_node produced %prev_st -> %cur_st
+define internal i1 @checker_test_action_match(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp) {
+entry:
+  %ctx = alloca [2 x i64], align 8
+  %c0 = getelementptr inbounds i64, ptr %ctx, i64 0
+  %c1 = getelementptr inbounds i64, ptr %ctx, i64 1
+  store i64 %tfp, ptr %c0, align 8
+  store i64 0, ptr %c1, align 8
+  %p_su = getelementptr inbounds %Arena, ptr %sc, i32 0, i32 1
+  %su = load i64, ptr %p_su, align 8
+  %nn = call i64 @eval_next_cb(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, ptr @checker_match_fp_cb, ptr %ctx)
+  call void @eval_clear_state_cache()
+  store i64 %su, ptr %p_su, align 8
+  %hit = load i64, ptr %c1, align 8
+  %res = icmp ne i64 %hit, 0
+  ret i1 %res
+}
+
+; Recursively finds the most specific named leaf action disjunct in %node that transitions %prev_st -> %tfp.
+define internal i1 @checker_find_action_rec(
+    ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp,
+    ptr %out_sym, ptr %out_line, i32 %depth) {
+entry:
+  %isn = icmp eq ptr %node, null
+  %tood = icmp sgt i32 %depth, 16
+  %stop = or i1 %isn, %tood
+  br i1 %stop, label %ret_no, label %chk
+
+chk:
+  %kp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %op = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %k = load i32, ptr %kp, align 4
+  %o = load i32, ptr %op, align 4
+  %d1 = add i32 %depth, 1
+  switch i32 %k, label %ret_no [
+    i32 13, label %k_or_list
+    i32 11, label %k_binary
+    i32 4,  label %k_ident
+    i32 40, label %k_call
+    i32 20, label %k_quant
+    i32 17, label %k_let
+  ]
+
+k_or_list:
+  %ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %items = load ptr, ptr %ip, align 8
+  %cnt = load i64, ptr %cp, align 8
+  %has_i = icmp sgt i64 %cnt, 0
+  br i1 %has_i, label %ol_loop, label %ret_no
+
+ol_loop:
+  %oi = phi i64 [ 0, %k_or_list ], [ %oi_n, %ol_cont ]
+  %osl = getelementptr inbounds ptr, ptr %items, i64 %oi
+  %och = load ptr, ptr %osl, align 8
+  %om = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %och, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %om, label %ret_yes, label %ol_cont
+
+ol_cont:
+  %oi_n = add i64 %oi, 1
+  %omore = icmp slt i64 %oi_n, %cnt
+  br i1 %omore, label %ol_loop, label %ret_no
+
+k_binary:
+  %is_or = icmp eq i32 %o, 2
+  br i1 %is_or, label %bin_or, label %ret_no
+
+bin_or:
+  %b0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %b1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %b0 = load ptr, ptr %b0p, align 8
+  %b1 = load ptr, ptr %b1p, align 8
+  %bm0 = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %b0, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %bm0, label %ret_yes, label %bin_or2
+
+bin_or2:
+  %bm1 = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %b1, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %bm1, label %ret_yes, label %ret_no
+
+k_ident:
+  ; First try recursing into the operator body (e.g. Next == StepA \/ StepB) for a more specific disjunct
+  %iop = call ptr @module_find_op(ptr %mod, i32 %o)
+  %has_iop = icmp ne ptr %iop, null
+  br i1 %has_iop, label %ki_rec, label %ki_test
+
+ki_rec:
+  %ibp = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 5
+  %ib = load ptr, ptr %ibp, align 8
+  %sub_m = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %ib, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %sub_m, label %ret_yes, label %ki_test
+
+ki_test:
+  %im = call i1 @checker_test_action_match(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp)
+  br i1 %im, label %ki_hit, label %ret_no
+
+ki_hit:
+  store i32 %o, ptr %out_sym, align 4
+  br i1 %has_iop, label %ki_def_ln, label %ki_node_ln
+
+ki_def_ln:
+  %ilp_d = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 2
+  %il32_d = load i32, ptr %ilp_d, align 4
+  %il64_d = sext i32 %il32_d to i64
+  store i64 %il64_d, ptr %out_line, align 8
+  ret i1 true
+
+ki_node_ln:
+  %ilp_n = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 2
+  %il32_n = load i32, ptr %ilp_n, align 4
+  %il64_n = sext i32 %il32_n to i64
+  store i64 %il64_n, ptr %out_line, align 8
+  ret i1 true
+
+k_call:
+  ; Calls can be wrapper operators too (Next(args) == A / B). Search their
+  ; definitions first so the outer wrapper is only the fallback label.
+  %cop0 = call ptr @module_find_op(ptr %mod, i32 %o)
+  %has_cop0 = icmp ne ptr %cop0, null
+  br i1 %has_cop0, label %kc_recurse, label %kc_test
+
+kc_recurse:
+  %cbp0 = getelementptr inbounds %AstNode, ptr %cop0, i32 0, i32 5
+  %cb0 = load ptr, ptr %cbp0, align 8
+  %cm_sub = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %cb0, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %cm_sub, label %ret_yes, label %kc_test
+
+kc_test:
+  %cm = call i1 @checker_test_action_match(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp)
+  br i1 %cm, label %kc_hit, label %ret_no
+
+kc_hit:
+  store i32 %o, ptr %out_sym, align 4
+  br i1 %has_cop0, label %kc_def_ln, label %kc_node_ln
+
+kc_def_ln:
+  %clp_d = getelementptr inbounds %AstNode, ptr %cop0, i32 0, i32 2
+  %cl32_d = load i32, ptr %clp_d, align 4
+  %cl64_d = sext i32 %cl32_d to i64
+  store i64 %cl64_d, ptr %out_line, align 8
+  ret i1 true
+
+kc_node_ln:
+  %clp_n = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 2
+  %cl32_n = load i32, ptr %clp_n, align 4
+  %cl64_n = sext i32 %cl32_n to i64
+  store i64 %cl64_n, ptr %out_line, align 8
+  ret i1 true
+
+k_quant:
+  ; \E x \in S : Body — first prune by testing the whole quantifier
+  %is_ex = icmp eq i32 %o, 2
+  br i1 %is_ex, label %kq_test, label %ret_no
+
+kq_test:
+  %qm = call i1 @checker_test_action_match(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp)
+  br i1 %qm, label %kq_unwrap, label %ret_no
+
+kq_unwrap:
+  %qbp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %qb = load ptr, ptr %qbp, align 8
+  %qb_null = icmp eq ptr %qb, null
+  br i1 %qb_null, label %ret_no, label %kq_chk_body
+
+kq_chk_body:
+  %qbk_p = getelementptr inbounds %AstNode, ptr %qb, i32 0, i32 0
+  %qbo_p = getelementptr inbounds %AstNode, ptr %qb, i32 0, i32 1
+  %qbk = load i32, ptr %qbk_p, align 4
+  %qbo = load i32, ptr %qbo_p, align 4
+  ; Direct named call/ident inside \E x \in S : Act(x)
+  %qb_is_id = icmp eq i32 %qbk, 4
+  %qb_is_call = icmp eq i32 %qbk, 40
+  %qb_named = or i1 %qb_is_id, %qb_is_call
+  br i1 %qb_named, label %kq_hit_named, label %kq_chk_or
+
+kq_hit_named:
+  store i32 %qbo, ptr %out_sym, align 4
+  %qop = call ptr @module_find_op(ptr %mod, i32 %qbo)
+  %has_qop = icmp ne ptr %qop, null
+  br i1 %has_qop, label %kq_def_ln, label %kq_node_ln
+
+kq_def_ln:
+  %qlp_d = getelementptr inbounds %AstNode, ptr %qop, i32 0, i32 2
+  %ql32_d = load i32, ptr %qlp_d, align 4
+  %ql64_d = sext i32 %ql32_d to i64
+  store i64 %ql64_d, ptr %out_line, align 8
+  ret i1 true
+
+kq_node_ln:
+  %qlp_n = getelementptr inbounds %AstNode, ptr %qb, i32 0, i32 2
+  %ql32_n = load i32, ptr %qlp_n, align 4
+  %ql64_n = sext i32 %ql32_n to i64
+  store i64 %ql64_n, ptr %out_line, align 8
+  ret i1 true
+
+kq_chk_or:
+  ; Disjunction inside \E x \in S : (Act1(x) \/ Act2(x)) — flatten and test synthetic \E clones!
+  %qleaves = alloca [64 x ptr], align 8
+  %qlcnt_p = alloca i32, align 4
+  %qsyn = alloca %AstNode, align 8
+  store i32 0, ptr %qlcnt_p, align 4
+  call void @checker_flatten_or(ptr %qb, ptr %qleaves, ptr %qlcnt_p, i32 0)
+  %qlcnt32 = load i32, ptr %qlcnt_p, align 4
+  %qlcnt = sext i32 %qlcnt32 to i64
+  %qhas_l = icmp sgt i64 %qlcnt, 1
+  br i1 %qhas_l, label %kq_or_init, label %ret_no
+
+kq_or_init:
+  call ptr @rt_memcpy(ptr %qsyn, ptr %node, i64 64)
+  %qsyn_c0 = getelementptr inbounds %AstNode, ptr %qsyn, i32 0, i32 5
+  br label %kq_or_loop
+
+kq_or_loop:
+  %qli = phi i64 [ 0, %kq_or_init ], [ %qli_n, %kq_or_cont ]
+  %qlsl = getelementptr inbounds ptr, ptr %qleaves, i64 %qli
+  %qlf = load ptr, ptr %qlsl, align 8
+  store ptr %qlf, ptr %qsyn_c0, align 8
+  %qlm = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %qsyn, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  br i1 %qlm, label %ret_yes, label %kq_or_cont
+
+kq_or_cont:
+  %qli_n = add i64 %qli, 1
+  %qlmore = icmp slt i64 %qli_n, %qlcnt
+  br i1 %qlmore, label %kq_or_loop, label %ret_no
+
+k_let:
+  %lm = call i1 @checker_test_action_match(ptr %sc, ptr %mod, ptr %node, ptr %prev_st, i64 %tfp)
+  br i1 %lm, label %kl_rec, label %ret_no
+
+kl_rec:
+  %lbp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %lb = load ptr, ptr %lbp, align 8
+  %lres = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %lb, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 %d1)
+  ret i1 %lres
+
+ret_yes:
+  ret i1 true
+
+ret_no:
+  ret i1 false
+}
+
 define internal i1 @checker_find_action(ptr %sc, ptr %mod, ptr %next_node, ptr %prev_st, ptr %cur_st, ptr %out_sym, ptr %out_line) {
 entry:
-  %leaves = alloca [64 x ptr], align 8
-  %lcnt_p = alloca i32, align 4
-  %ctx = alloca [2 x i64], align 8
   %ok1 = icmp ne ptr %next_node, null
   %ok2 = icmp ne ptr %prev_st, null
   %ok3 = icmp ne ptr %cur_st, null
   %ok12 = and i1 %ok1, %ok2
   %ok = and i1 %ok12, %ok3
-  br i1 %ok, label %flat, label %no
-flat:
-  store i32 0, ptr %lcnt_p, align 4
-  call void @checker_flatten_or(ptr %next_node, ptr %leaves, ptr %lcnt_p, i32 0)
-  %lcnt32 = load i32, ptr %lcnt_p, align 4
-  %lcnt = sext i32 %lcnt32 to i64
-  %has = icmp sgt i64 %lcnt, 0
-  br i1 %has, label %init_ctx, label %no
-init_ctx:
+  br i1 %ok, label %go, label %no
+go:
   %tfp = call i64 @state_fp(ptr %cur_st)
-  %c0 = getelementptr inbounds i64, ptr %ctx, i64 0
-  %c1 = getelementptr inbounds i64, ptr %ctx, i64 1
-  store i64 %tfp, ptr %c0, align 8
-  %p_su = getelementptr inbounds %Arena, ptr %sc, i32 0, i32 1
-  br label %loop
-loop:
-  %i = phi i64 [ 0, %init_ctx ], [ %i_n, %cont ]
-  %sl = getelementptr inbounds ptr, ptr %leaves, i64 %i
-  %lf = load ptr, ptr %sl, align 8
-  %kp = getelementptr inbounds %AstNode, ptr %lf, i32 0, i32 0
-  %k = load i32, ptr %kp, align 4
-  %is_id = icmp eq i32 %k, 4
-  %is_call = icmp eq i32 %k, 40
-  %named = or i1 %is_id, %is_call
-  br i1 %named, label %test_leaf, label %cont
-test_leaf:
-  store i64 0, ptr %c1, align 8
-  %su = load i64, ptr %p_su, align 8
-  %nn = call i64 @eval_next_cb(ptr %sc, ptr %mod, ptr %lf, ptr %prev_st, ptr @checker_match_fp_cb, ptr %ctx)
-  call void @eval_clear_state_cache()
-  store i64 %su, ptr %p_su, align 8
-  %hit_v = load i64, ptr %c1, align 8
-  %hit = icmp ne i64 %hit_v, 0
-  br i1 %hit, label %found, label %cont
-found:
-  %op_p = getelementptr inbounds %AstNode, ptr %lf, i32 0, i32 1
-  %ln_p = getelementptr inbounds %AstNode, ptr %lf, i32 0, i32 2
-  %sym = load i32, ptr %op_p, align 4
-  %ln32 = load i32, ptr %ln_p, align 4
-  %ln64 = sext i32 %ln32 to i64
-  store i32 %sym, ptr %out_sym, align 4
-  store i64 %ln64, ptr %out_line, align 8
-  ret i1 true
-cont:
-  %i_n = add i64 %i, 1
-  %more = icmp slt i64 %i_n, %lcnt
-  br i1 %more, label %loop, label %no
+  %res = call i1 @checker_find_action_rec(ptr %sc, ptr %mod, ptr %next_node, ptr %prev_st, i64 %tfp, ptr %out_sym, ptr %out_line, i32 0)
+  ret i1 %res
 no:
   ret i1 false
 }

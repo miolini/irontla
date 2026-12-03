@@ -97,7 +97,7 @@ All 3 tools pass **12/12** benchmarks — and **IronTLA beats BOTH Java TLC and 
 | **Factored Product-Group Symmetry** | Union-find decomposition `G = G0 × G1`, `%Val.flags` model-free subtree pruning, `<4 x i64>` SIMD per-element orbit cache (NEON / AVX2 `vpaddq` / RVV `vadd.vv`), plus O(\|state\|) canonical first-appearance fallback for `\|G\| > 256`. |
 | **Persistent Multi-Core Pool** | Raw OS `fork`/`clone` (and Win32 `CreateThread`/`CreateEventA`) + `MAP_SHARED` lock-free `cmpxchg` `%FpSet` + Darwin `ulock`/Linux `futex`/Win32 `Event` barriers, lazy fork (`frontier >= 64`), guided self-scheduling, `PROPERTY` liveness support under `-workers N`, and CPU auto-detection. |
 | **Nested LTL, Liveness & Refinement** | Tarjan SCC liveness checking (`<>`, `[]<>`, `<>[]`, `~>`, `[](P => <>Q)`, `(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, `<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, quantified `\A e \in S : <temporal>`, action liveness `[]<><<A>>_v`, `<>[] [A]_v`) with `WF_v(A)`/`SF_v(A)` & quantified fairness `\A e \in S : WF/SF_v(A(e))`, fail-loud `EC=75` on unsupported temporal `PROPERTY` nodes (never silent exit `0`), action-named traces (`<ActionName line L of module Mod>`), `-generateSpecTE`, and refinement mapping (`PROPERTY M!Spec`). |
-| **Full Drop-In TLA+ Toolchain** | Multi-process `fair process` PlusCal + `procedure`/`call`/`return` + `||` parallel assignment + `macro` + C-syntax `{ ... }` + in-place translation replacement, user infix (`++`, `--`, `&`, `|`, `^^`, `\oplus`) & postfix (`^+`, `^*`), SANY level + action-invariant checks (`EC=150`) & TLAPS proof skip, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), companion tools (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), and full-spec `--aot <out.ll>` (`@aot_init_native`/`@aot_next_native`). |
+| **Full Drop-In TLA+ Toolchain** | Multi-process `fair process` PlusCal + `procedure`/`call`/`return` + `||` parallel assignment + `macro` + C-syntax `{ ... }` + in-place translation replacement, user infix (`++`, `--`, `&`, `|`, `^^`, `\oplus`) & postfix (`^+`, `^*`), SANY level + action-invariant checks (`EC=150`), recursive declaration arity validation, TLAPS proof skip, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), companion tools (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), and full-spec `--aot <out.ll>` (`@aot_init_native`/`@aot_next_native`). |
 
 ---
 
@@ -231,3 +231,9 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 ./tests/test_corpus_sweep.sh
 ./tests/bench.sh
 ```
+
+## Recent TLC Parity Work
+
+IronTLA now retains each `RECURSIVE` declaration's declared arity and checks it against the operator definition during semantic analysis. A missing arity suffix is represented as an invalid declaration, so it cannot silently pass when the operator body is evaluated. Counterexample attribution also searches inside named operator calls before falling back to the wrapper name, helping traces identify the specific action that produced a transition.
+
+The current worktree also separates liveness graph and SCC storage into its own demand paged arena and increases the state arena capacity for wide models. A user reported a signal 11 failure on a large liveness model, but that report has not been reproduced; these memory changes are still being evaluated. See [PROGRESS.md](PROGRESS.md) for current implementation and validation status.

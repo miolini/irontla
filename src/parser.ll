@@ -38,7 +38,7 @@
 ; 4: err (i32)
 ; 5: col_depth (i32)
 ; 6: col_stack ([64 x i32])
-%ParseState = type { ptr, ptr, i64, i64, i32, i32, [64 x i32] }
+%ParseState = type { ptr, ptr, i64, i64, i32, i32, [64 x i32], ptr }
 
 ; External declarations
 declare ptr  @arena_alloc(ptr, i64)
@@ -66,6 +66,8 @@ declare ptr  @intern_get_str(i32, ptr)
 @.sany_dvar  = private unnamed_addr constant [33 x i8] c"SANY error: duplicate VARIABLE \00\00"
 @.sany_dcst  = private unnamed_addr constant [33 x i8] c"SANY error: duplicate CONSTANT \00\00"
 @.sany_dop   = private unnamed_addr constant [33 x i8] c"SANY error: duplicate operator \00\00"
+@.sany_rec_arity1 = private unnamed_addr constant [15 x i8] c"Definition of \00"
+@.sany_rec_arity2 = private unnamed_addr constant [54 x i8] c" has different arity than its RECURSIVE declaration.\0A\00"
 @.sany_arity = private unnamed_addr constant [36 x i8] c"SANY error: wrong arity in call to \00"
 @.sany_dprim = private unnamed_addr constant [45 x i8] c"SANY level error: double prime not allowed\0A\00\00"
 @.sany_lprim = private unnamed_addr constant [61 x i8] c"SANY level error: primed variable not allowed in ASSUME/Inv\0A\00"
@@ -588,6 +590,81 @@ fail:
   call void @buf_free(ptr %buf)
   store i64 0, ptr %out_cnt, align 8
   ret ptr null
+}
+
+; Parse one RECURSIVE name/signature and retain {symbol, declared arity} for
+; the semantic pass. A missing signature is recorded as arity zero so it is
+; diagnosed against the later operator definition.
+define private i32 @parse_recursive_item(ptr %ps) #0 {
+entry:
+  %sym = call i32 @ps_sym(ptr %ps, i64 0)
+  %id_ok = call i1 @ps_expect(ptr %ps, i32 10)
+  br i1 %id_ok, label %signature, label %fail
+signature:
+  %arity_p = alloca i64, align 8
+  %k = call i32 @ps_kind(ptr %ps, i64 0)
+  %lp = icmp eq i32 %k, 60
+  br i1 %lp, label %parse_sig, label %record_zero
+parse_sig:
+  %params = call ptr @parse_param_list(ptr %ps, ptr %arity_p)
+  %params_null = icmp eq ptr %params, null
+  br i1 %params_null, label %fail, label %record
+record_zero:
+  store i64 -1, ptr %arity_p, align 8
+  br label %record
+record:
+  %bufp = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  %buf = load ptr, ptr %bufp, align 8
+  %arity = load i64, ptr %arity_p, align 8
+  %arity32 = trunc i64 %arity to i32
+  call void @buf_push_i32(ptr %buf, i32 %sym)
+  call void @buf_push_i32(ptr %buf, i32 %arity32)
+  ret i32 0
+fail:
+  ret i32 1
+}
+
+; Attach a matching RECURSIVE declaration to an operator definition. Flag 32
+; means the declaration arity in int_val must be checked by SANY.
+define private void @parse_mark_recursive(ptr %ps, ptr %op) #0 {
+entry:
+  %bufp = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  %buf = load ptr, ptr %bufp, align 8
+  %p_len = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
+  %bytes = load i64, ptr %p_len, align 8
+  %count = udiv i64 %bytes, 8
+  %p_data = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 0
+  %data = load ptr, ptr %p_data, align 8
+  %sym_p = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 1
+  %sym = load i32, ptr %sym_p, align 4
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %step ]
+  %done = icmp sge i64 %i, %count
+  br i1 %done, label %ret, label %check
+check:
+  %base = mul i64 %i, 2
+  %sp = getelementptr inbounds i32, ptr %data, i64 %base
+  %decl_sym = load i32, ptr %sp, align 4
+  %match = icmp eq i32 %decl_sym, %sym
+  br i1 %match, label %mark, label %step
+mark:
+  %aidx = add i64 %base, 1
+  %arp = getelementptr inbounds i32, ptr %data, i64 %aidx
+  %arity = load i32, ptr %arp, align 4
+  %flags_p = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 3
+  %flags = load i32, ptr %flags_p, align 4
+  %new_flags = or i32 %flags, 32
+  store i32 %new_flags, ptr %flags_p, align 4
+  %ivp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 4
+  %arity64 = sext i32 %arity to i64
+  store i64 %arity64, ptr %ivp, align 8
+  ret void
+step:
+  %next = add i64 %i, 1
+  br label %loop
+ret:
+  ret void
 }
 
 ; Parse operator definition starting at IDENT:
@@ -2568,12 +2645,16 @@ init_bufs:
   %ops_buf    = alloca %Buf, align 8
   %inst_buf   = alloca %Buf, align 8
   %sub_buf    = alloca %Buf, align 8
+  %rec_buf    = alloca %Buf, align 8
   call i32 @buf_init(ptr %vars_buf, i64 64)
   call i32 @buf_init(ptr %consts_buf, i64 64)
   call i32 @buf_init(ptr %ext_buf, i64 64)
   call i32 @buf_init(ptr %ops_buf, i64 256)
   call i32 @buf_init(ptr %inst_buf, i64 64)
   call i32 @buf_init(ptr %sub_buf, i64 32)
+  call i32 @buf_init(ptr %rec_buf, i64 32)
+  %p_recbuf = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  store ptr %rec_buf, ptr %p_recbuf, align 8
   br label %unit_loop
 
 unit_loop:
@@ -2691,26 +2772,11 @@ u_recursive:
   br label %trec_loop
 trec_loop:
   %tr_ok = call i1 @ps_expect(ptr %ps, i32 10)
-  br i1 %tr_ok, label %trec_ho_chk, label %fail
-trec_ho_chk:
-  %trk = call i32 @ps_kind(ptr %ps, i64 0)
-  %tr_lp = icmp eq i32 %trk, 60
-  br i1 %tr_lp, label %trec_ho, label %trec_cm_chk
-trec_ho:
-  call void @ps_adv(ptr %ps)
-  br label %trho_l
-trho_l:
-  %trhk = call i32 @ps_kind(ptr %ps, i64 0)
-  %trh_rp = icmp eq i32 %trhk, 61
-  %trh_eof = icmp eq i32 %trhk, 0
-  %trh_d = or i1 %trh_rp, %trh_eof
-  br i1 %trh_d, label %trho_e, label %trho_s
-trho_s:
-  call void @ps_adv(ptr %ps)
-  br label %trho_l
-trho_e:
-  call i1 @ps_expect(ptr %ps, i32 61)
-  br label %trec_cm_chk
+  br i1 %tr_ok, label %trec_item, label %fail
+trec_item:
+  %trierr = call i32 @parse_recursive_item(ptr %ps)
+  %triok = icmp eq i32 %trierr, 0
+  br i1 %triok, label %trec_cm_chk, label %fail
 trec_cm_chk:
   %trk2 = call i32 @ps_kind(ptr %ps, i64 0)
   %tr_cm = icmp eq i32 %trk2, 68
@@ -2848,6 +2914,7 @@ local_op:
   %lopn = icmp eq ptr %lop, null
   br i1 %lopn, label %fail, label %push_lop
 push_lop:
+  call void @parse_mark_recursive(ptr %ps, ptr %lop)
   call i32 @buf_push_ptr(ptr %ops_buf, ptr %lop)
   br label %unit_loop
 
@@ -2886,6 +2953,7 @@ top_op:
   %opn = icmp eq ptr %op, null
   br i1 %opn, label %fail, label %push_op
 push_op:
+  call void @parse_mark_recursive(ptr %ps, ptr %op)
   call i32 @buf_push_ptr(ptr %ops_buf, ptr %op)
   br label %unit_loop
 
@@ -4120,15 +4188,35 @@ o_body:
   %skip1 = icmp ne i32 %is_as1, 0
   %le = call i32 @sany_check_levels(ptr %ob, i1 false, i1 %skip1)
   %oerr_a = add i32 %oerr_a0, %le
-  br i1 %skip1, label %o_onext, label %o_dup_init
+  br i1 %skip1, label %o_onext, label %o_chk_rec_arity
+o_chk_rec_arity:
+  %is_rec = and i32 %fl1, 32
+  %has_rec = icmp ne i32 %is_rec, 0
+  br i1 %has_rec, label %o_cmp_rec_arity, label %o_dup_init
+o_cmp_rec_arity:
+  %p_decl_arity = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 4
+  %decl_arity64 = load i64, ptr %p_decl_arity, align 8
+  %p_def_arity = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 9
+  %def_arity = load i64, ptr %p_def_arity, align 8
+  %bad_rec_arity = icmp ne i64 %decl_arity64, %def_arity
+  br i1 %bad_rec_arity, label %o_rec_arity_report, label %o_dup_init
+o_rec_arity_report:
+  call void @io_write_cstr(i32 2, ptr @.sany_rec_arity1)
+  %p_rec_sym = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 1
+  %rec_sym = load i32, ptr %p_rec_sym, align 4
+  call void @sany_print_sym(i32 2, i32 %rec_sym)
+  call void @io_write_cstr(i32 2, ptr @.sany_rec_arity2)
+  %oerr_rec1 = add i32 %oerr_a, 1
+  br label %o_dup_init
 o_dup_init:
+  %oerr_with_rec = phi i32 [ %oerr_a, %o_chk_rec_arity ], [ %oerr_a, %o_cmp_rec_arity ], [ %oerr_rec1, %o_rec_arity_report ]
   %p_os1 = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 1
   %sym1 = load i32, ptr %p_os1, align 4
   %oj0 = add i64 %oi, 1
   br label %o_inner
 o_inner:
   %oj = phi i64 [ %oj0, %o_dup_init ], [ %ojn, %o_inext ]
-  %oe = phi i32 [ %oerr_a, %o_dup_init ], [ %oen, %o_inext ]
+  %oe = phi i32 [ %oerr_with_rec, %o_dup_init ], [ %oen, %o_inext ]
   %ojdone = icmp sge i64 %oj, %no
   br i1 %ojdone, label %o_onext, label %o_cmp
 o_cmp:
