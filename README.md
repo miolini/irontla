@@ -138,7 +138,7 @@ flowchart LR
 | [`src/eval.ll`](src/eval.ll) | 13,679 | Expression & action-property evaluator, `RECURSIVE` ops, tuple-domain functions & multi-arg `EXCEPT`, `M!Spec` refinement, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
 | [`src/checker.ll`](src/checker.ll) | 8,901 | Zero-copy streaming BFS, `-dfid <N>`, Tarjan SCC nested LTL & action liveness (`<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, `(<>[]P) => ([]<>Q)`, `[]<><<A>>_v`, `WF`/`SF`), refinement `M!Spec`, true mid-BFS `-checkpoint`/`-recover`, `-disktrace <path>`, action-named traces + `-generateSpecTE`, `-coverage <N>`, factored symmetry, persistent futex worker pool, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
-| [`src/main.ll`](src/main.ll) | 1,880 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `-generateSpecTE`, `-disktrace`, SANY invariant check, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–151`) |
+| [`src/main.ll`](src/main.ll) | 1,880 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `-generateSpecTE`, `-disktrace`, SANY invariant check, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 601 | Self-contained `no_std` runtime test suite (syscalls, arenas, SwissTable, disk-backed `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `sys_ncpu`) |
 
 </details>
@@ -216,7 +216,7 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (74/74 PASS + 5 Corpus Models)
 
-Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **22/22** drop-in feature suite (`tests/test_dropin.sh`), the **19/19** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **21/21** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
+Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **25/25** drop-in feature suite (`tests/test_dropin.sh`), the **20/20** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **22/22** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
 
 ```sh
 mkdir -p vendor
@@ -236,7 +236,7 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 
 IronTLA now retains each `RECURSIVE` declaration's declared arity and checks it against the operator definition during semantic analysis. A missing arity suffix is represented as an invalid declaration, so it cannot silently pass when the operator body is evaluated. Counterexample attribution also searches inside named operator calls before falling back to the wrapper name, helping traces identify the specific action that produced a transition.
 
-The current worktree also separates liveness graph and SCC storage into its own demand paged arena and increases the state arena capacity for wide models. A user reported a signal 11 failure on a large liveness model, but that report has not been reproduced; these memory changes are still being evaluated. See [PROGRESS.md](PROGRESS.md) for current implementation and validation status.
+Liveness graph and SCC storage use a dedicated arena sized from the state and edge counts. Allocation failure or an unsupported size produces a liveness diagnostic and exit code 152. The reported 16 million state crash model has not yet been supplied for end to end verification. Trace labels include an action name and line when identified; full source column ranges are not currently printed. See [PROGRESS.md](PROGRESS.md) for validation details.
 
 ### Lambda scope in higher order operators
 

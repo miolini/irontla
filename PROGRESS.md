@@ -10,22 +10,18 @@ Updated December 3, 2026.
 
 ## Large liveness report
 
-A user reported a signal 11 termination on a wide model with about 1.5 million reached states and liveness properties. The model and a deterministic reproducer are not available yet, so the crash is not confirmed fixed.
+The reporter clarified that the crash occurred after enumeration of 16,057,231 distinct states when liveness checking began. The original model and configuration have been requested and are not yet available for direct verification.
 
-The current change set has a separate 4 GiB demand paged arena for liveness graph and SCC storage. The main state arena is increased from 4 GiB to 16 GiB. These capacity changes compile, but have not been validated against the reported model.
+The liveness CSR and SCC work arrays now use a dedicated arena sized from the graph. Size calculations are checked for overflow, every CSR and work allocation is checked, and allocation failure prints state and edge counts and requested bytes before returning exit code 152. Output is flushed before liveness checking. A constrained test build verified clean failure at both CSR and work array allocation stages.
+
+The earlier recursive declaration implementation was found to consume the declared name twice and to run its arity check only in the SANY subcommand. It now parses declared underscore signatures and checks arity during normal model loading, including loaded submodules. The supplied `RecArity` model exits 150 with the arity diagnostic; an existing valid factorial model passes. A focused trace regression identifies `FetchPiece` and its line. TLC style end line and column ranges are not yet recorded.
 
 ## Validation
 
-1. `make -j2` completed successfully for the macOS arm64 target.
-2. `git diff --check` completed without errors.
-3. Model test suites were not run for this update.
-
-## Follow up
-
-Obtain the model, configuration, exact command, and environment details for the large liveness crash. Reproduce it before treating the memory changes as a confirmed resolution.
+The macOS arm64 build succeeded. The drop in suite passed 25 checks, the Wave 3 suite passed 22 checks, and the 10 Gap suite passed 20 checks. `tests/test_liveness_oom.sh` passed both allocation failure cases using an instrumented build. A 100,000 state synthetic liveness cycle completed successfully. These checks do not reproduce the reporter's full 16 million state model. Java TLC comparison was unavailable because no Java runtime was installed.
 
 ## GitHub issue 1: captured lambda scope
 
-The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1.tla` and `tests/fixtures/chandy_lamport_issue1.cfg`. Running them with IronTLA reports `Function applied off-dom` at line 216 and exits with code 76.
+The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1.tla` and `tests/fixtures/chandy_lamport_issue1.cfg`. Before the lambda scope fix, running them with IronTLA reported `Function applied off-dom` at line 216 and exited with code 76.
 
 The evaluator now captures the defining environment for lambda arguments and uses it for calls and forwarding to higher order builtins. The reduced regression checks recursive shadowing and forwarding through `FoldSet`. The reporter’s model completed with 453,177 distinct states and no error in IronTLA. The Wave 3 suite passed all 21 checks, and the 10 Gap suite passed all 20 checks. Java TLC comparison could not be run because a Java runtime was unavailable.

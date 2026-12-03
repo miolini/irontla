@@ -207,6 +207,11 @@ declare void @eval_clear_state_cache()
 @.str_err_no_next    = private unnamed_addr constant [43 x i8] c"Error: NEXT operator not found in module.\0A\00"
 @.str_err_no_inv     = private unnamed_addr constant [29 x i8] c"Error: Invariant not found: \00"
 @.str_err_no_constr  = private unnamed_addr constant [30 x i8] c"Error: Constraint not found: \00"
+@.str_live_oom1 = private unnamed_addr constant [57 x i8] c"Error: Liveness graph memory allocation failed (states: \00"
+@.str_live_oom2 = private unnamed_addr constant [10 x i8] c", edges: \00"
+@.str_live_oom3 = private unnamed_addr constant [20 x i8] c", requested bytes: \00"
+@.str_live_oom4 = private unnamed_addr constant [4 x i8] c").\0A\00"
+@.str_live_overflow = private unnamed_addr constant [62 x i8] c"Error: Liveness graph size exceeds supported limits (states: \00"
 @.str_err_oom        = private unnamed_addr constant [34 x i8] c"Error: Out of memory during BFS.\0A\00"
 @.str_err_init_eval  = private unnamed_addr constant [43 x i8] c"Error: Failed to evaluate initial states.\0A\00"
 @.str_err_next_eval  = private unnamed_addr constant [40 x i8] c"Error: Failed to evaluate next states.\0A\00"
@@ -2114,18 +2119,50 @@ entry:
   br i1 %do_live, label %init_live_arena, label %ret_ok
 
 init_live_arena:
-  ; Dedicated freshly-zeroed 4 GB demand-paged arena for CSR graph + iterative Tarjan SCC arrays
-  %la_rc = call i32 @arena_init(ptr %live_arena, i64 4294967296)
+  ; CSR uses 16*(V+1)+8*max(E,1), and the work arrays use
+  ; 6*align8(V)+7*8*V. Leave room for alignment and mmap rounding.
+  %max_v = icmp ugt i64 %V, 118248359446855679
+  %neg_e = icmp slt i64 %E, 0
+  %bad_v = or i1 %max_v, %neg_e
+  br i1 %bad_v, label %live_size_overflow, label %size_edges
+
+size_edges:
+  %vertex_bytes = mul i64 %V, 78
+  %remaining = sub i64 9223372036854743000, %vertex_bytes
+  %max_edges = udiv i64 %remaining, 8
+  %too_many_edges = icmp ugt i64 %E, %max_edges
+  br i1 %too_many_edges, label %live_size_overflow, label %size_ready
+
+size_ready:
+  %edge_bytes = mul i64 %E, 8
+  %graph_bytes = add i64 %vertex_bytes, %edge_bytes
+  %live_bytes = add i64 %graph_bytes, 128
+  %la_rc = call i32 @arena_init(ptr %live_arena, i64 %live_bytes)
   %la_err = icmp slt i32 %la_rc, 0
   br i1 %la_err, label %live_oom_no_destroy, label %build_csr
 
-live_oom_no_destroy:
-  call void @io_write_cstr(i32 2, ptr @.str_err_oom)
+live_size_overflow:
+  call void @io_write_cstr(i32 2, ptr @.str_live_overflow)
+  call void @io_write_i64(i32 2, i64 %V)
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom2)
+  call void @io_write_i64(i32 2, i64 %E)
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom4)
+  call void @io_flush_all()
   ret i32 152
 
 live_oom:
   call void @arena_destroy(ptr %live_arena)
-  call void @io_write_cstr(i32 2, ptr @.str_err_oom)
+  br label %live_oom_no_destroy
+
+live_oom_no_destroy:
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom1)
+  call void @io_write_i64(i32 2, i64 %V)
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom2)
+  call void @io_write_i64(i32 2, i64 %E)
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom3)
+  call void @io_write_i64(i32 2, i64 %live_bytes)
+  call void @io_write_cstr(i32 2, ptr @.str_live_oom4)
+  call void @io_flush_all()
   ret i32 152
 
 build_csr:
@@ -2250,7 +2287,32 @@ alloc_work:
   %cur_node_p = alloca ptr, align 8
   %call_u    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
   %call_e    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
-  %aw_oom = icmp eq ptr %call_e, null
+  %aw_null0 = icmp eq ptr %allow, null
+  %aw_null1 = icmp eq ptr %trigger, null
+  %aw_any1 = or i1 %aw_null0, %aw_null1
+  %aw_null2 = icmp eq ptr %reach, null
+  %aw_any2 = or i1 %aw_any1, %aw_null2
+  %aw_null3 = icmp eq ptr %pmask, null
+  %aw_any3 = or i1 %aw_any2, %aw_null3
+  %aw_null4 = icmp eq ptr %in_scc, null
+  %aw_any4 = or i1 %aw_any3, %aw_null4
+  %aw_null5 = icmp eq ptr %dfn, null
+  %aw_any5 = or i1 %aw_any4, %aw_null5
+  %aw_null6 = icmp eq ptr %low, null
+  %aw_any6 = or i1 %aw_any5, %aw_null6
+  %aw_null7 = icmp eq ptr %on_stk, null
+  %aw_any7 = or i1 %aw_any6, %aw_null7
+  %aw_null8 = icmp eq ptr %t_stk, null
+  %aw_any8 = or i1 %aw_any7, %aw_null8
+  %aw_null9 = icmp eq ptr %scc_buf, null
+  %aw_any9 = or i1 %aw_any8, %aw_null9
+  %aw_null10 = icmp eq ptr %bfs_q, null
+  %aw_any10 = or i1 %aw_any9, %aw_null10
+  %aw_null11 = icmp eq ptr %call_u, null
+  %aw_any11 = or i1 %aw_any10, %aw_null11
+  %aw_null12 = icmp eq ptr %call_e, null
+  %aw_any12 = or i1 %aw_any11, %aw_null12
+  %aw_oom = or i1 %aw_any12, false
   br i1 %aw_oom, label %live_oom, label %prop_loop
 
 prop_loop:
@@ -6886,6 +6948,7 @@ chk_liveness_step:
   br i1 %has_props, label %do_liveness_step, label %chk_postcond_step
 
 do_liveness_step:
+  call void @io_flush_all()
   call void @arena_reset(ptr %scratch_arena)
   %live_rc = call i32 @checker_check_liveness(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges)
   %live_viol = icmp eq i32 %live_rc, 13
@@ -6893,7 +6956,7 @@ do_liveness_step:
 
 chk_live_err:
   %live_oom = icmp eq i32 %live_rc, 152
-  br i1 %live_oom, label %exit_oom, label %chk_live_err2
+  br i1 %live_oom, label %exit_live_oom, label %chk_live_err2
 
 chk_live_err2:
   %live_err = icmp ne i32 %live_rc, 0
@@ -6975,12 +7038,15 @@ exit_75:
 exit_76:
   br label %exit_cleanup
 
+exit_live_oom:
+  br label %exit_cleanup
+
 exit_oom:
   call void @io_write_cstr(i32 2, ptr @.str_err_oom)
   br label %exit_cleanup
 
 exit_cleanup:
-  %ret_code = phi i32 [ 0, %bfs_print_success ], [ %fin_ferr, %exit_first_err ], [ 10, %exit_10 ], [ 1, %exit_1 ], [ 11, %exit_11 ], [ 12, %exit_12 ], [ 13, %exit_13 ], [ 75, %exit_75 ], [ 76, %exit_76 ], [ 152, %exit_oom ]
+  %ret_code = phi i32 [ 0, %bfs_print_success ], [ %fin_ferr, %exit_first_err ], [ 10, %exit_10 ], [ 1, %exit_1 ], [ 11, %exit_11 ], [ 12, %exit_12 ], [ 13, %exit_13 ], [ 75, %exit_75 ], [ 76, %exit_76 ], [ 152, %exit_oom ], [ 152, %exit_live_oom ]
   ; Shut down & reap persistent workers ONCE before freeing shared memory
   %wf = load i32, ptr %workers_forked_p, align 4
   %has_wf = icmp ne i32 %wf, 0

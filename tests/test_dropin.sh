@@ -122,6 +122,15 @@ FP_FILE="$TMPDIR_RUN/hc.fp"
 run_case "cli_diskfp (-diskfp mmap-backed SwissTable -> 12 distinct)" "0" "12 distinct states found" -- \
   "$BIN" -diskfp "$FP_FILE" -workers 1 -cleanup -config "$HC_CFG" "$HC_TLA"
 
+run_case "recursive_missing_arity (rejected during model checking)" "150" "Definition of SumCount has different arity" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/RecArity.cfg tests/fixtures/RecArity.tla
+sed -e 's/MODULE RecArity /MODULE RecArityMismatch /' -e 's/RECURSIVE SumCount$/RECURSIVE SumCount(_, _)/' tests/fixtures/RecArity.tla > "$TMPDIR_RUN/RecArityMismatch.tla"
+run_case "recursive_mismatched_arity" "150" "Definition of SumCount has different arity" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/RecArity.cfg "$TMPDIR_RUN/RecArityMismatch.tla"
+
+run_case "recursive_missing_arity_sany" "150" "Definition of SumCount has different arity" -- \
+  "$BIN" sany tests/fixtures/RecArity.tla
+
 echo "[5/6] RECURSIVE Operators, TLCGet, & Community Stdlib"
 run_case "recursive_stdlib (Fact(5)=120, TLCGet, SequencesExt, FiniteSetsExt, Functions)" "0" "3 distinct states found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/RecursiveStdlib.cfg tests/fixtures/RecursiveStdlib.tla

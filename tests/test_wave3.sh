@@ -87,6 +87,9 @@ echo "[5/8] Modern Community Modules (Bitwise, Json, CSV, TLCExt)"
 run_case "wave3_modern_modules (Bitwise/Json/CSV/TLCExt -> EC=0)" "0" "No error has been found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/Wave3Modules.cfg tests/fixtures/Wave3Modules.tla
 
+run_case "trace_names_taken_action" "12" "State 2: <FetchPiece line 7 of module NamedAction>" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/NamedAction.cfg tests/fixtures/NamedAction.tla
+
 echo "[6/8] Action-Named Counterexample Traces & -generateSpecTE"
 run_case "wave3_action_named_trace (DieHard trace shows action + line)" "12" "State 2: <.*line [0-9]+|State 2: <[A-Za-z]" -- \
   "$BIN" -workers 1 -cleanup -config "$DH_CFG" "$DH_TLA"

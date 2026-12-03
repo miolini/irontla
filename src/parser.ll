@@ -593,8 +593,7 @@ fail:
 }
 
 ; Parse one RECURSIVE name/signature and retain {symbol, declared arity} for
-; the semantic pass. A missing signature is recorded as arity zero so it is
-; diagnosed against the later operator definition.
+; the semantic pass. A missing signature is recorded as invalid arity -1.
 define private i32 @parse_recursive_item(ptr %ps) #0 {
 entry:
   %sym = call i32 @ps_sym(ptr %ps, i64 0)
@@ -606,9 +605,25 @@ signature:
   %lp = icmp eq i32 %k, 60
   br i1 %lp, label %parse_sig, label %record_zero
 parse_sig:
-  %params = call ptr @parse_param_list(ptr %ps, ptr %arity_p)
-  %params_null = icmp eq ptr %params, null
-  br i1 %params_null, label %fail, label %record
+  call void @ps_adv(ptr %ps)
+  store i64 0, ptr %arity_p, align 8
+  br label %sig_item
+sig_item:
+  %underscore = call i1 @ps_expect(ptr %ps, i32 74)
+  br i1 %underscore, label %sig_count, label %fail
+sig_count:
+  %old_count = load i64, ptr %arity_p, align 8
+  %new_count = add i64 %old_count, 1
+  store i64 %new_count, ptr %arity_p, align 8
+  %sig_kind = call i32 @ps_kind(ptr %ps, i64 0)
+  %sig_comma = icmp eq i32 %sig_kind, 68
+  br i1 %sig_comma, label %sig_next, label %sig_close
+sig_next:
+  call void @ps_adv(ptr %ps)
+  br label %sig_item
+sig_close:
+  %sig_end = call i1 @ps_expect(ptr %ps, i32 61)
+  br i1 %sig_end, label %record, label %fail
 record_zero:
   store i64 -1, ptr %arity_p, align 8
   br label %record
@@ -2771,9 +2786,6 @@ u_recursive:
   call void @ps_adv(ptr %ps)
   br label %trec_loop
 trec_loop:
-  %tr_ok = call i1 @ps_expect(ptr %ps, i32 10)
-  br i1 %tr_ok, label %trec_item, label %fail
-trec_item:
   %trierr = call i32 @parse_recursive_item(ptr %ps)
   %triok = icmp eq i32 %trierr, 0
   br i1 %triok, label %trec_cm_chk, label %fail
@@ -4062,6 +4074,51 @@ ret_s0:
   ret i32 %base_e
 ok:
   ret i32 0
+}
+
+; Validate recursive declarations during ordinary model checking as well as SANY.
+define i32 @sany_check_recursive(ptr %mod) #0 {
+entry:
+  %ops_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 8
+  %ops = load ptr, ptr %ops_p, align 8
+  %count_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
+  %count = load i64, ptr %count_p, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next_i, %next ]
+  %errs = phi i32 [ 0, %entry ], [ %next_errs, %next ]
+  %done = icmp uge i64 %i, %count
+  br i1 %done, label %finish, label %check
+check:
+  %slot = getelementptr inbounds ptr, ptr %ops, i64 %i
+  %op = load ptr, ptr %slot, align 8
+  %fp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 3
+  %flags = load i32, ptr %fp, align 4
+  %recbit = and i32 %flags, 32
+  %has = icmp ne i32 %recbit, 0
+  br i1 %has, label %compare, label %next
+compare:
+  %dp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 4
+  %decl = load i64, ptr %dp, align 8
+  %ap = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
+  %arity = load i64, ptr %ap, align 8
+  %bad = icmp ne i64 %decl, %arity
+  br i1 %bad, label %report, label %next
+report:
+  call void @io_write_cstr(i32 2, ptr @.sany_rec_arity1)
+  %sp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 1
+  %sym = load i32, ptr %sp, align 4
+  call void @sany_print_sym(i32 2, i32 %sym)
+  call void @io_write_cstr(i32 2, ptr @.sany_rec_arity2)
+  br label %next
+next:
+  %next_errs = phi i32 [ %errs, %check ], [ %errs, %compare ], [ 1, %report ]
+  %next_i = add i64 %i, 1
+  br label %loop
+finish:
+  %failed = icmp ne i32 %errs, 0
+  %result = select i1 %failed, i32 150, i32 0
+  ret i32 %result
 }
 
 define i32 @sany_check_module(ptr %mod) #0 {

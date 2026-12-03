@@ -67,6 +67,7 @@ declare i32  @eval_bind_constants(ptr, ptr, ptr)
 declare void @eval_set_seed(i64)
 declare i32  @eval_repl(ptr, ptr, ptr)
 declare i32  @sany_check_module(ptr)
+declare i32  @sany_check_recursive(ptr)
 declare i32  @sany_check_invariants(ptr, ptr)
 declare i32  @pcal_transpile(ptr, ptr, i64, ptr)
 declare void @checker_set_workers(i32)
@@ -569,7 +570,12 @@ do_parse:
   %ntoks = load i64, ptr %sub_ntok_p, align 8
   %sub_mod = call ptr @parse_module(ptr %arena, ptr %toks, i64 %ntoks)
   %m_null = icmp eq ptr %sub_mod, null
-  br i1 %m_null, label %err_parse, label %do_recurse
+  br i1 %m_null, label %err_parse, label %check_sub_recursive
+
+check_sub_recursive:
+  %sub_rec_rc = call i32 @sany_check_recursive(ptr %sub_mod)
+  %sub_rec_bad = icmp ne i32 %sub_rec_rc, 0
+  br i1 %sub_rec_bad, label %fail, label %do_recurse
 
 err_parse:
   call void @io_write_cstr(i32 2, ptr @.err_parse_spec)
@@ -1656,7 +1662,7 @@ do_alloc_cvals:
 
 chk_sany_subcmd:
   %is_sany_cmd = icmp eq i32 %subcmd, 1
-  br i1 %is_sany_cmd, label %do_sany_subcmd, label %load_cfg
+  br i1 %is_sany_cmd, label %do_sany_subcmd, label %check_recursive_decls
 
 do_sany_subcmd:
   %sany_rc = call i32 @sany_check_module(ptr %mod)
@@ -1664,6 +1670,12 @@ do_sany_subcmd:
   call void @arena_destroy(ptr %perm_arena)
   call void @io_flush_all()
   ret i32 %sany_rc
+
+; Reject recursive declaration arity errors before evaluating the model.
+check_recursive_decls:
+  %recursive_rc = call i32 @sany_check_recursive(ptr %mod)
+  %recursive_err = icmp ne i32 %recursive_rc, 0
+  br i1 %recursive_err, label %cleanup_150, label %load_cfg
 
 ; --- Discover & load .cfg file ---
 load_cfg:
