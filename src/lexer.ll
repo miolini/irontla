@@ -1572,6 +1572,14 @@ do_star:
   br label %main_loop
 
 tok_mod:
+  %is_mod_pair = icmp eq i8 %c1, 37
+  br i1 %is_mod_pair, label %do_mod_pair, label %do_mod_single
+do_mod_pair:
+  call void @lex_adv(ptr %ls, i64 2)
+  %mod_pair_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 120, i32 %mod_pair_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
+do_mod_single:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 96, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop

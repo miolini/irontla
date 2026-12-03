@@ -39,7 +39,11 @@ For each pair, run from its containing directory (replace the names and paths):
 java -XX:+UseParallelGC -Xmx1g -cp /path/to/tla2tools.jar tlc2.TLC -metadir /tmp/unique-metadata -workers 1 -config model.cfg model.tla
 ```
 
-## Findings
+## Follow-up fixes
+
+The table records the original sweep. A later change considers implicit stuttering for singleton SCCs in `<>[]P`: `wire` now exits 13 with the same state counts as TLC. The lexer also recognizes `%%`, so the five models that previously failed to parse progress beyond `PT.tla`. `binary_search` and `max` match TLC verdicts and counts; `map_reduce` matches its violation and counts but prints a primed-variable diagnostic; `knapsack` matches its success verdict and distinct count but reports 3,420 generated versus TLC's 8,112; `leftpad` reports an assertion failure while TLC succeeds. Other findings below remain open. See `PROGRESS.md` for validation.
+
+## Original findings
 
 - `wire`: TLC exits 13 with a temporal-property violation and stuttering counterexample; IronTLA exits 0 despite matching the complete generated and distinct counts. This is an unresolved liveness false negative for this model.
 - `binary_search`, `max`, `map_reduce`, `knapsack`, and `leftpad`: IronTLA rejects `PT.tla` at line 81; TLC checks these models (and reports a temporal violation for `map_reduce`).

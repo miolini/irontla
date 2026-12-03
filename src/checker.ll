@@ -3193,9 +3193,12 @@ scc_pop_loop:
   br i1 %done_pop, label %scc_analyze, label %scc_pop_loop
 
 scc_analyze:
-  ; Check if SCC is non-trivial (ssz > 1, OR self-loop, OR terminal state out_deg == 0)
+  ; Every state permits a stuttering step under [][Next]_vars. Fairness is
+  ; checked separately below and can rule out an infinite stuttering run.
   %gt1 = icmp sgt i64 %ssz1, 1
-  br i1 %gt1, label %scc_chk_mode, label %scc_chk_single
+  %is_eventually_always = icmp eq i32 %lmode, 4
+  %cycle_or_stutter = or i1 %gt1, %is_eventually_always
+  br i1 %cycle_or_stutter, label %scc_chk_mode, label %scc_chk_single
 
 scc_chk_single:
   ; Single node cu: check if terminal (out_deg == 0) or self-loop (cu -> cu)

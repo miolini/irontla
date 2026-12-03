@@ -252,4 +252,6 @@ Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regressio
 
 ### Additional upstream models
 
-A sweep of other models from the issue reporter’s repository found compatibility gaps, including a temporal violation that TLC reports for `wire` while IronTLA returns success. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.
+A sweep of other models from the issue reporter’s repository found compatibility gaps. IronTLA now reports the `wire` temporal violation and parses the `%%` operator used by several models; other discrepancies remain. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.
+
+Run `bash tests/test_upstream_fixes.sh` for the stuttering and user-defined `%%` regressions.

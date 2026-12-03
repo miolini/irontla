@@ -49,3 +49,11 @@ On December 3, 2026, cloned `kevburnsjr/tla-plus` at `2d362c6dd9386f8f5a73492627
 ## Additional upstream model sweep
 
 Compared 27 other same-named spec/config pairs from the issue reporter’s repository with TLC using one worker and a 30-second per-process limit. The [results](docs/upstream-issue1-sweep.md) record every outcome. Most urgently, TLC reports a temporal violation for `wire` while IronTLA exits successfully with the same state counts. Parser, initialization, and other differences remain unresolved; timeouts are inconclusive. No implementation changes were made.
+
+## Upstream sweep fixes
+
+The liveness checker now considers implicit stuttering for singleton SCCs when evaluating `<>[]P`, subject to its fairness check. The upstream `wire` model now exits 13 like TLC, with 332 generated and 222 distinct states. A reduced test and a weak-fairness variant agree with TLC (exits 13 and 0). This targeted change does not establish complete temporal-logic parity.
+
+The lexer recognizes `%%` as a user-defined infix operator while retaining `%` as modulo. `binary_search` and `max` match TLC verdicts and state counts; `map_reduce` matches its violation verdict and counts but emits a primed-variable diagnostic. `knapsack` matches the success verdict and distinct count but not generated count; `leftpad` now parses but IronTLA reports an assertion failure where TLC completes. Other discrepancies in the sweep remain unresolved.
+
+Validation: `tests/test_upstream_fixes.sh` passed, with all three reduced cases independently compared with TLC 2.19. The golden suite passed 12/12; drop-in passed 25/25; Wave 3 passed 22/22; 10-Gap passed 22/22; and `tests/test_issue1.sh` passed.
