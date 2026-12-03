@@ -249,3 +249,7 @@ The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tre
 Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regression and the full reported model, including its generated and distinct state counts and search depth.
 
 `EXCEPT` now reports an evaluation error when applied to a nonfunction value; an out of domain key on a function leaves the function unchanged.
+
+### Additional upstream models
+
+A sweep of other models from the issue reporter’s repository found compatibility gaps, including a temporal violation that TLC reports for `wire` while IronTLA returns success. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.

@@ -45,3 +45,7 @@ Issue 1 was the only open GitHub issue. Its lambda scope fix was previously comm
 ## Fresh upstream issue 1 comparison
 
 On December 3, 2026, cloned `kevburnsjr/tla-plus` at `2d362c6dd9386f8f5a73492627e2f2768ad027fc`. The Chandy Lamport spec and config have the same blob IDs recorded above. Ran the upstream files directly with one worker: IronTLA and Java TLC 2.19 both exited 0, reporting 2,399,005 generated states, 453,177 distinct states, and depth 27. TLC completed temporal checking and warned about symmetry during liveness checking, the changed PlusCal translation, and EXCEPT on non-existing fields at line 167. The earlier TLC simulation divergence remains unresolved; matching exhaustive counts does not resolve it. `bash tests/test_issue1.sh` also passed.
+
+## Additional upstream model sweep
+
+Compared 27 other same-named spec/config pairs from the issue reporter’s repository with TLC using one worker and a 30-second per-process limit. The [results](docs/upstream-issue1-sweep.md) record every outcome. Most urgently, TLC reports a temporal violation for `wire` while IronTLA exits successfully with the same state counts. Parser, initialization, and other differences remain unresolved; timeouts are inconclusive. No implementation changes were made.
