@@ -244,7 +244,7 @@ Lambdas passed to operators retain their defining environment, including when fo
 
 ### Chandy Lamport model check
 
-The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tree/main/distributed-algorithms/3.1%20Chandy-Lamport) completed with its supplied invariant, temporal property, and symmetry configuration on commit `edff453`. IronTLA reported 453,177 distinct states and no error. Java SANY completed semantic analysis. TLC random simulation reports an `EXCEPT` exception for this model while IronTLA reports no error, so the difference remains unresolved. Exhaustive Java TLC checking was blocked by the sandbox socket restriction. See [PROGRESS.md](PROGRESS.md) for the exact files, command conditions, and comparison limitations.
+The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tree/main/distributed-algorithms/3.1%20Chandy-Lamport) completed with its supplied invariant, temporal property, and symmetry configuration on commit `edff453`. IronTLA reported 453,177 distinct states and no error. Java SANY completed semantic analysis. TLC random simulation reports an `EXCEPT` exception for this model while IronTLA reports no error, so the difference remains unresolved. A subsequent exhaustive Java TLC 2.19 run also completed with the same generated and distinct state counts and depth; TLC warned about symmetry with liveness and an out-of-domain EXCEPT. See [PROGRESS.md](PROGRESS.md) for the exact files, command conditions, and comparison limitations.
 
 Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regression and the full reported model, including its generated and distinct state counts and search depth.
 
