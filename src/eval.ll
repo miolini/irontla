@@ -104,6 +104,7 @@ declare void @val_print(ptr)
 @.str_err_pfx      = private unnamed_addr constant [8 x i8]  c"Error: \00"
 @.str_err_line     = private unnamed_addr constant [8 x i8]  c" (line \00"
 @.str_err_rparen   = private unnamed_addr constant [3 x i8]  c")\0A\00"
+@.str_err_except_type = private unnamed_addr constant [33 x i8] c"EXCEPT applied to a non-function\00"
 @.str_err_type     = private unnamed_addr constant [22 x i8] c"Type error in eval\00\00\00\00"
 @.str_err_div0     = private unnamed_addr constant [17 x i8] c"Division by zero\00"
 @.str_err_undef    = private unnamed_addr constant [21 x i8] c"Undefined identifier\00"
@@ -2595,6 +2596,22 @@ ret_err:
 ; -----------------------------------------------------------------------------
 define internal ptr @eval_except_path(ptr %arena, ptr %env, ptr %cur_func, ptr %path_items, i64 %p_idx, i64 %p_len, ptr %val_ast, i32 %line) {
 entry:
+  ; A missing key is ignored only for a function, record, or sequence.
+  ; Applying EXCEPT to any other value is an evaluation error.
+  %type_p = getelementptr inbounds %Val, ptr %cur_func, i32 0, i32 0
+  %type_tag = load i32, ptr %type_p, align 4
+  %is_seq = icmp eq i32 %type_tag, 5
+  %is_rec = icmp eq i32 %type_tag, 6
+  %is_func = icmp eq i32 %type_tag, 7
+  %is_seq_or_rec = or i1 %is_seq, %is_rec
+  %is_function = or i1 %is_seq_or_rec, %is_func
+  br i1 %is_function, label %eval_path, label %err_except_type
+
+err_except_type:
+  %type_err = call ptr @eval_err(ptr @.str_err_except_type, i32 %line)
+  ret ptr %type_err
+
+eval_path:
   %pslot = getelementptr inbounds ptr, ptr %path_items, i64 %p_idx
   %pnode = load ptr, ptr %pslot, align 8
   %key_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %pnode)

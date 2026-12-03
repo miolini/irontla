@@ -102,6 +102,11 @@ echo "[8/10] Tuple-Domain Functions & Multi-Arg Tuple EXCEPT"
 run_case "tuple_except ([<<a,b>> \\in S \\X T |-> ...] & ![1,2] = 99)" "0" "No error has been found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/TupleExcept.cfg tests/fixtures/TupleExcept.tla
 
+run_case "except_non_function_errors" "75" "EXCEPT applied to a non-function" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/ExceptType.cfg tests/fixtures/ExceptType.tla
+run_case "except_off_domain_is_unchanged" "0" "No error has been found" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/ExceptOffDomain.cfg tests/fixtures/ExceptOffDomain.tla
+
 echo "[9/10] DFID (-dfid) & Parallel -workers 4 with PROPERTY"
 run_case "dfid_twophase (-dfid 12 on TwoPhase -> EC=0)" "0" "No error has been found|288 distinct" -- \
   "$BIN" -dfid 12 -workers 1 -cleanup -config "$TP_CFG" "$TP_TLA"

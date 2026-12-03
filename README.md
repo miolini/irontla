@@ -216,7 +216,7 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (74/74 PASS + 5 Corpus Models)
 
-Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **25/25** drop-in feature suite (`tests/test_dropin.sh`), the **20/20** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **22/22** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
+Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **25/25** drop-in feature suite (`tests/test_dropin.sh`), the **22/22** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **22/22** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
 
 ```sh
 mkdir -p vendor
@@ -241,3 +241,11 @@ Liveness graph and SCC storage use a dedicated arena sized from the state and ed
 ### Lambda scope in higher order operators
 
 Lambdas passed to operators retain their defining environment, including when forwarded to a built in operator. This fixes the captured parameter shadowing reported in [issue 1](https://github.com/miolini/irontla/issues/1). See [PROGRESS.md](PROGRESS.md) for validation details.
+
+### Chandy Lamport model check
+
+The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tree/main/distributed-algorithms/3.1%20Chandy-Lamport) completed with its supplied invariant, temporal property, and symmetry configuration on commit `edff453`. IronTLA reported 453,177 distinct states and no error. Java SANY completed semantic analysis. TLC random simulation reports an `EXCEPT` exception for this model while IronTLA reports no error, so the difference remains unresolved. Exhaustive Java TLC checking was blocked by the sandbox socket restriction. See [PROGRESS.md](PROGRESS.md) for the exact files, command conditions, and comparison limitations.
+
+Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regression and the full reported model, including its generated and distinct state counts and search depth.
+
+`EXCEPT` now reports an evaluation error when applied to a nonfunction value; an out of domain key on a function leaves the function unchanged.

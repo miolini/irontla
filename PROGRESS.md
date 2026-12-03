@@ -25,3 +25,19 @@ The macOS arm64 build succeeded. The drop in suite passed 25 checks, the Wave 3 
 The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1.tla` and `tests/fixtures/chandy_lamport_issue1.cfg`. Before the lambda scope fix, running them with IronTLA reported `Function applied off-dom` at line 216 and exited with code 76.
 
 The evaluator now captures the defining environment for lambda arguments and uses it for calls and forwarding to higher order builtins. The reduced regression checks recursive shadowing and forwarding through `FoldSet`. The reporter’s model completed with 453,177 distinct states and no error in IronTLA. The Wave 3 suite passed all 21 checks, and the 10 Gap suite passed all 20 checks. Java TLC comparison could not be run because a Java runtime was unavailable.
+
+## Chandy Lamport upstream check
+
+On December 3, 2026, the current `main` spec and configuration from `kevburnsjr/tla-plus`, `distributed-algorithms/3.1 Chandy-Lamport`, were run on macOS arm64 with IronTLA commit `edff453` and one worker. The files had Git blob IDs `e8a476f602fd78ee2cef535d0adb855327c2733b` (spec) and `655a5a631319b3388a3644a63432a3b9f6f7d33c` (config). Existing fixtures differ only by an extra trailing blank line.
+
+The supplied configuration includes `SnapshotCorrect`, `SnapshotTerminates`, and `Symmetry`. IronTLA reported no error and exited 0 after 2,399,005 generated and 453,177 distinct states, at depth 27. Measured wall time was 4.92 seconds. OpenJDK 25.0.2 was found at `/opt/homebrew/Cellar/openjdk/25.0.2/libexec/openjdk.jdk/Contents/Home/bin/java`, and Java SANY completed semantic analysis with exit 0. SANY warned that the PlusCal translation had changed since its last translation. TLC 2.19 rev 5a47802 started but could not initialize its fingerprint store because the execution sandbox denied the local RMI listening socket (`SocketException: Operation not permitted`); it exited 255 before model checking. Verdict parity remains unverified.
+
+## TLC simulation comparison and EXCEPT evaluation
+
+Java TLC 2.19 rev 5a47802 can run random simulation in this environment without the local socket required by exhaustive model checking. With the upstream Chandy Lamport configuration and seed `-1892387809525915192`, TLC simulation exits 255 after warnings at line 167 and an exception applying `EXCEPT` to the string `Done`. IronTLA still exits 0 on the supplied complete model after the change below. The cause of this remaining divergence has not been established; simulation is not an exhaustive TLC verdict.
+
+A separate reduced model showed that IronTLA silently accepted a nested `EXCEPT` applied to a string while TLC simulation raised an exception. The evaluator now rejects `EXCEPT` when the current value is not a function, record, or sequence, while an out of domain key on a function still leaves it unchanged. The new regression fixtures exercise both cases. The 10 Gap suite passed 22 checks, the drop in suite passed 25, and the Wave 3 suite passed 22.
+
+## GitHub issue review, December 3, 2026
+
+Issue 1 was the only open GitHub issue. Its lambda scope fix was previously committed in `9505698`. Added `tests/test_issue1.sh` to run the reduced scope fixture and the full reported model, and assert the expected 2,399,005 generated states, 453,177 distinct states, depth 27, and successful completion. These counts match the reporter's TLC 2.16 output; they are not an independent exhaustive TLC comparison in this environment. Reproduced the TLC 2.19 simulation exception with seed `-1892387809525915192`; the cause remains undetermined. The reported PlusCal algorithm also assigns the result of membership tests to `src` and `dst`, which is relevant to the off-domain EXCEPT warning at line 167. The correctness of the intended algorithm is outside what matching state counts establish.
