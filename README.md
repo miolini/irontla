@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-460_KB_LTO-22c55e?style=for-the-badge" alt="460 KB binary" />
-  <img src="https://img.shields.io/badge/tests-69%2F69_PASS-8b5cf6?style=for-the-badge" alt="69/69 tests pass" />
+  <img src="https://img.shields.io/badge/tests-74%2F74_PASS-8b5cf6?style=for-the-badge" alt="74/74 tests pass" />
   <img src="https://img.shields.io/badge/speedup-up_to_113×-f59e0b?style=for-the-badge" alt="up to 113x speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64" />
@@ -96,7 +96,7 @@ All 3 tools pass **12/12** benchmarks — and **IronTLA beats BOTH Java TLC and 
 | **Scalar Pools & Record Hash-Consing** | Static canonical pools for `Bool`, small `Int`, `Str`, `ModelVal` + lock-free 4096-slot `MAP_SHARED` hash-consing for canonical-scalar `VAL_RECORD`s (1-cycle pointer equality & zero-copy sharing). |
 | **Factored Product-Group Symmetry** | Union-find decomposition `G = G0 × G1`, `%Val.flags` model-free subtree pruning, `<4 x i64>` SIMD per-element orbit cache (NEON / AVX2 `vpaddq` / RVV `vadd.vv`), plus O(\|state\|) canonical first-appearance fallback for `\|G\| > 256`. |
 | **Persistent Multi-Core Pool** | Raw OS `fork`/`clone` (and Win32 `CreateThread`/`CreateEventA`) + `MAP_SHARED` lock-free `cmpxchg` `%FpSet` + Darwin `ulock`/Linux `futex`/Win32 `Event` barriers, lazy fork (`frontier >= 64`), guided self-scheduling, `PROPERTY` liveness support under `-workers N`, and CPU auto-detection. |
-| **Nested LTL, Liveness & Refinement** | Tarjan SCC liveness checking (`<>`, `[]<>`, `<>[]`, `~>`, `(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, `<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, action liveness `[]<><<A>>_v`, `<>[] [A]_v`) with `WF_v(A)`/`SF_v(A)` fairness, action-named traces (`<ActionName line L of module Mod>`), `-generateSpecTE`, and refinement mapping (`PROPERTY M!Spec`). |
+| **Nested LTL, Liveness & Refinement** | Tarjan SCC liveness checking (`<>`, `[]<>`, `<>[]`, `~>`, `[](P => <>Q)`, `(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, `<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, quantified `\A e \in S : <temporal>`, action liveness `[]<><<A>>_v`, `<>[] [A]_v`) with `WF_v(A)`/`SF_v(A)` & quantified fairness `\A e \in S : WF/SF_v(A(e))`, fail-loud `EC=75` on unsupported temporal `PROPERTY` nodes (never silent exit `0`), action-named traces (`<ActionName line L of module Mod>`), `-generateSpecTE`, and refinement mapping (`PROPERTY M!Spec`). |
 | **Full Drop-In TLA+ Toolchain** | Multi-process `fair process` PlusCal + `procedure`/`call`/`return` + `||` parallel assignment + `macro` + C-syntax `{ ... }` + in-place translation replacement, user infix (`++`, `--`, `&`, `|`, `^^`, `\oplus`) & postfix (`^+`, `^*`), SANY level + action-invariant checks (`EC=150`) & TLAPS proof skip, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), companion tools (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), and full-spec `--aot <out.ll>` (`@aot_init_native`/`@aot_next_native`). |
 
 ---
@@ -147,8 +147,8 @@ flowchart LR
 
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
-| `arm64-darwin` | `build/irontla` | 460 KB | **0** | Mach-O arm64 | **69/69 PASS live** (12/12 golden + 22/22 drop-in + 19/19 gaps + 16/16 wave-3) + 5 corpus models; NEON SwissTable + `<4 x i64>` orbit SIMD |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 465 KB | **0** | Mach-O x86_64 | **69/69 PASS live** (Rosetta 2, incl. `-workers 4` & wave-3); AVX2/BMI2/POPCNT |
+| `arm64-darwin` | `build/irontla` | 460 KB | **0** | Mach-O arm64 | **74/74 PASS live** (12/12 golden + 22/22 drop-in + 19/19 gaps + 21/21 wave-3) + 5 corpus models; NEON SwissTable + `<4 x i64>` orbit SIMD |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 465 KB | **0** | Mach-O x86_64 | **74/74 PASS live** (Rosetta 2, incl. `-workers 4` & wave-3); AVX2/BMI2/POPCNT |
 | `x86_64-linux` | `build/irontla-x86_64-linux` | 465 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, raw `syscall` |
 | `riscv64-linux` | `build/irontla-riscv64-linux` | 326 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, raw `ecall` |
 | `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 327 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
@@ -214,9 +214,9 @@ make test-runtime TARGET=x86_64-darwin
 
 ---
 
-## Differential & Drop-In Verification (69/69 PASS + 5 Corpus Models)
+## Differential & Drop-In Verification (74/74 PASS + 5 Corpus Models)
 
-Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **22/22** drop-in feature suite (`tests/test_dropin.sh`), the **19/19** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **16/16** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
+Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **22/22** drop-in feature suite (`tests/test_dropin.sh`), the **19/19** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **21/21** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), and the head-to-head benchmark suite (`tests/bench.sh`):
 
 ```sh
 mkdir -p vendor

@@ -132,6 +132,18 @@ else
   fail "wave3_win64_multicore_obj" "$WIN_OBJ not found"
 fi
 
+echo "[9/9] Temporal Soundness & Box-Implies-Diamond / Quantified Liveness Regressions"
+run_case "wave3_dead_leaves_playing_fail ([](~sourceAlive => <>(status /= playing)) -> EC=13)" "13" "Back to state|Temporal" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/DeadLeavesPlayingFail.cfg tests/fixtures/DeadLeavesPlayingFail.tla
+run_case "wave3_dead_leaves_playing_pass (with WF_vars(Stop) -> EC=0)" "0" "No error has been found" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/DeadLeavesPlayingPass.cfg tests/fixtures/DeadLeavesPlayingPass.tla
+run_case "wave3_fatal_handled_fail (\\A e \\in Fatal : [](e \\in posted => <>(e \\in handled)) -> EC=13)" "13" "Back to state|Temporal" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/FatalHandledFail.cfg tests/fixtures/FatalHandledFail.tla
+run_case "wave3_fatal_handled_pass (with WF -> EC=0)" "0" "No error has been found" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/FatalHandledPass.cfg tests/fixtures/FatalHandledPass.tla
+run_case "wave3_unsupported_temporal_fails_loudly (never silent exit 0)" "75|77|10|150" "Temporal property not checked|Unsupported|Error:" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/UnsupportedTemporal.cfg tests/fixtures/UnsupportedTemporal.tla
+
 echo "------------------------------------------------------------"
 echo "Wave-3 Suite Summary: $PASS passed, $FAIL failed."
 [[ "$FAIL" -eq 0 ]]
