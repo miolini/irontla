@@ -21,4 +21,5 @@ trap 'rm -f "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"' EXIT
 check 13 tests/fixtures/StutterEventually.cfg tests/fixtures/StutterEventually.tla
 check 0 tests/fixtures/StutterEventuallyFair.cfg tests/fixtures/StutterEventually.tla
 check 0 tests/fixtures/UserPercent.cfg tests/fixtures/UserPercent.tla
+check 0 tests/fixtures/UpstreamValues.cfg tests/fixtures/UpstreamValues.tla
 echo 'Upstream fixes regressions passed.'

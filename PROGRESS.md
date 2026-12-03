@@ -57,3 +57,11 @@ The liveness checker now considers implicit stuttering for singleton SCCs when e
 The lexer recognizes `%%` as a user-defined infix operator while retaining `%` as modulo. `binary_search` and `max` match TLC verdicts and state counts; `map_reduce` matches its violation verdict and counts but emits a primed-variable diagnostic. `knapsack` matches the success verdict and distinct count but not generated count; `leftpad` now parses but IronTLA reports an assertion failure where TLC completes. Other discrepancies in the sweep remain unresolved.
 
 Validation: `tests/test_upstream_fixes.sh` passed, with all three reduced cases independently compared with TLC 2.19. The golden suite passed 12/12; drop-in passed 25/25; Wave 3 passed 22/22; 10-Gap passed 22/22; and `tests/test_issue1.sh` passed.
+
+## Further upstream example fixes
+
+Corrected `SUBSET` precedence relative to set difference, function-backed sequence concatenation and Head/Tail, and chained Cartesian products (explicit parentheses preserve nested products). `leftpad` now matches TLC at 125,632 generated / 95,028 distinct; `tortoise_and_hare` at 2,248 / 2,028; and the original `recycler` at 9,323,626 / 7,250,026, depth 6. TLC 2.19 used four workers for recycler; IronTLA used one. A smaller recycler configuration also matched.
+
+The `UpstreamValues` fixture checks the precedence, grouped and ungrouped products, and function-backed sequences against TLC. The golden suite passed 12/12, drop-in 25/25, Wave 3 22/22, 10-Gap 22/22, and the issue 1 and upstream fixes regression scripts passed.
+
+Not all examples pass: `library` still reports unsupported nested quantified liveness; `linked_list_main` has no initial specification and IronTLA rejects its config while TLC completes vacuously; `async.tla` has a module/file-name mismatch rejected by TLC; and `twophase` lacks an imported module. The count and diagnostic discrepancies and earlier timeout results in the sweep remain unresolved.

@@ -1126,7 +1126,7 @@ mk_neg:
 
 u_subset:
   call void @ps_adv(ptr %ps)
-  %e_sub = call ptr @parse_expr_bp(ptr %ps, i32 80)
+  %e_sub = call ptr @parse_expr_bp(ptr %ps, i32 81)
   %n_sub = icmp eq ptr %e_sub, null
   br i1 %n_sub, label %fail, label %mk_sub
 mk_sub:
@@ -1904,6 +1904,23 @@ p_rp:
   %rpok = call i1 @ps_expect(ptr %ps, i32 61) ; ')'
   br i1 %rpok, label %p_ret, label %ret_null
 p_ret:
+  ; Preserve grouping for Cartesian products: (A \X B) \X C
+  ; differs from the unparenthesized three-factor product.
+  %pk = load i32, ptr %pe, align 4
+  %is_bin_paren = icmp eq i32 %pk, 11
+  br i1 %is_bin_paren, label %paren_check_cross, label %paren_return
+paren_check_cross:
+  %pop_p = getelementptr inbounds %AstNode, ptr %pe, i32 0, i32 1
+  %pop = load i32, ptr %pop_p, align 4
+  %is_cross_paren = icmp eq i32 %pop, 24
+  br i1 %is_cross_paren, label %paren_mark_cross, label %paren_return
+paren_mark_cross:
+  %pfl_p = getelementptr inbounds %AstNode, ptr %pe, i32 0, i32 3
+  %pfl = load i32, ptr %pfl_p, align 4
+  %pfl_new = or i32 %pfl, 65536
+  store i32 %pfl_new, ptr %pfl_p, align 4
+  br label %paren_return
+paren_return:
   ret ptr %pe
 
 p_tuple:

@@ -252,6 +252,8 @@ Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regressio
 
 ### Additional upstream models
 
-A sweep of other models from the issue reporter’s repository found compatibility gaps. IronTLA now reports the `wire` temporal violation and parses the `%%` operator used by several models; other discrepancies remain. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.
+A sweep of other models from the issue reporter’s repository found compatibility gaps. IronTLA now reports the `wire` temporal violation and parses the `%%` operator used by several models; `leftpad`, `tortoise_and_hare`, and `recycler` now also match TLC on their complete state counts. Other discrepancies remain. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.
 
 Run `bash tests/test_upstream_fixes.sh` for the stuttering and user-defined `%%` regressions.
+
+Function-backed sequences are accepted by concatenation, `Head`, and `Tail`; chained Cartesian products produce flat tuples while explicit parentheses preserve nesting.

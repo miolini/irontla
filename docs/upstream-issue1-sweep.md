@@ -43,6 +43,10 @@ java -XX:+UseParallelGC -Xmx1g -cp /path/to/tla2tools.jar tlc2.TLC -metadir /tmp
 
 The table records the original sweep. A later change considers implicit stuttering for singleton SCCs in `<>[]P`: `wire` now exits 13 with the same state counts as TLC. The lexer also recognizes `%%`, so the five models that previously failed to parse progress beyond `PT.tla`. `binary_search` and `max` match TLC verdicts and counts; `map_reduce` matches its violation and counts but prints a primed-variable diagnostic; `knapsack` matches its success verdict and distinct count but reports 3,420 generated versus TLC's 8,112; `leftpad` reports an assertion failure while TLC succeeds. Other findings below remain open. See `PROGRESS.md` for validation.
 
+## Further follow-up
+
+`leftpad` now completes with the same counts as TLC (125,632 / 95,028), as does `tortoise_and_hare` (2,248 / 2,028). The full `recycler` also completes in both tools with 9,323,626 / 7,250,026 at depth 6 (IronTLA one worker; TLC four). Fixes cover function-backed sequences, `SUBSET` precedence, and flat Cartesian product chains with parenthesized nesting preserved. `library` remains unsupported because its temporal property has nested quantifiers; the table and findings below record historical runs, including timeouts.
+
 ## Original findings
 
 - `wire`: TLC exits 13 with a temporal-property violation and stuttering counterexample; IronTLA exits 0 despite matching the complete generated and distinct counts. This is an unresolved liveness false negative for this model.

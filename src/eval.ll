@@ -1456,6 +1456,21 @@ diff_inv:
   ret i32 %md1_r
 
 do_cross_mem:
+  %cm_left_p = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 5
+  %cm_left = load ptr, ptr %cm_left_p, align 8
+  %cm_kind = load i32, ptr %cm_left, align 4
+  %cm_bin = icmp eq i32 %cm_kind, 11
+  %cm_op_p = getelementptr inbounds %AstNode, ptr %cm_left, i32 0, i32 1
+  %cm_op = load i32, ptr %cm_op_p, align 4
+  %cm_cross = icmp eq i32 %cm_op, 24
+  %cm_flag_p = getelementptr inbounds %AstNode, ptr %cm_left, i32 0, i32 3
+  %cm_flag = load i32, ptr %cm_flag_p, align 4
+  %cm_group_bit = and i32 %cm_flag, 65536
+  %cm_ungrouped = icmp eq i32 %cm_group_bit, 0
+  %cm_nested = and i1 %cm_bin, %cm_cross
+  %cm_flat = and i1 %cm_nested, %cm_ungrouped
+  br i1 %cm_flat, label %fallback, label %cross_binary_mem
+cross_binary_mem:
   ; elem_v \in A \X B: elem_v must be a 2-tuple (VAL_SEQ len 2) with elem[0] \in A and elem[1] \in B
   %etag6 = load i32, ptr %elem_v, align 4
   %is_seq6 = icmp eq i32 %etag6, 5
@@ -1980,7 +1995,7 @@ finish:
   ret ptr %res
 }
 
-define internal ptr @eval_set_cross(ptr %arena, ptr %lhs, ptr %rhs) {
+define internal ptr @eval_set_cross(ptr %arena, ptr %lhs, ptr %rhs, i1 %flatten) {
 entry:
   %n1_p = alloca i64, align 8
   %n2_p = alloca i64, align 8
@@ -2005,7 +2020,7 @@ outer_body:
   br label %inner
 
 inner:
-  %j = phi i64 [ 0, %outer_body ], [ %nj, %inner_body ]
+  %j = phi i64 [ 0, %outer_body ], [ %nj, %cross_push_tuple ]
   %idone = icmp sge i64 %j, %n2
   br i1 %idone, label %outer_next, label %inner_body
 
@@ -2014,7 +2029,26 @@ inner_body:
   %e2 = load ptr, ptr %s2, align 8
   %p1 = getelementptr inbounds [2 x ptr], ptr %pair, i64 0, i64 1
   store ptr %e2, ptr %p1, align 8
-  %tup = call ptr @val_make_seq(ptr %arena, ptr %pair, i64 2)
+  br i1 %flatten, label %cross_flat_tuple, label %cross_pair_tuple
+cross_pair_tuple:
+  %pair_tup = call ptr @val_make_seq(ptr %arena, ptr %pair, i64 2)
+  br label %cross_push_tuple
+cross_flat_tuple:
+  %oldlen_p = getelementptr inbounds %Val, ptr %e1, i32 0, i32 3
+  %oldlen = load i64, ptr %oldlen_p, align 8
+  %olddata_p = getelementptr inbounds %Val, ptr %e1, i32 0, i32 5
+  %olddata = load ptr, ptr %olddata_p, align 8
+  %newlen = add i64 %oldlen, 1
+  %newbytes = shl i64 %newlen, 3
+  %tupledata = call ptr @arena_alloc(ptr %arena, i64 %newbytes)
+  %oldbytes = shl i64 %oldlen, 3
+  call ptr @rt_memcpy(ptr %tupledata, ptr %olddata, i64 %oldbytes)
+  %newslot = getelementptr inbounds ptr, ptr %tupledata, i64 %oldlen
+  store ptr %e2, ptr %newslot, align 8
+  %flat_tup = call ptr @val_make_seq(ptr %arena, ptr %tupledata, i64 %newlen)
+  br label %cross_push_tuple
+cross_push_tuple:
+  %tup = phi ptr [ %pair_tup, %cross_pair_tuple ], [ %flat_tup, %cross_flat_tuple ]
   call void @ptrvec_push(ptr %arena, ptr %vec, ptr %tup)
   %nj = add i64 %j, 1
   br label %inner
@@ -2121,47 +2155,50 @@ concat_str:
   ret ptr %sres
 
 concat_seq:
-  ; Handle VAL_SEQ (5) or empty VAL_FUNC (7) / VAL_RECORD (6)
+  ; Sequences are functions with domain 1..n, including functions produced
+  ; by function constructors. Read each element through function application.
+  %a_lo = icmp sge i32 %ta, 5
+  %a_hi = icmp sle i32 %ta, 7
+  %b_lo = icmp sge i32 %tb, 5
+  %b_hi = icmp sle i32 %tb, 7
+  %a_func = and i1 %a_lo, %a_hi
+  %b_func = and i1 %b_lo, %b_hi
+  %both_func = and i1 %a_func, %b_func
+  br i1 %both_func, label %concat_lengths, label %concat_error
+concat_lengths:
   %p_lena = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
   %lena = load i64, ptr %p_lena, align 8
   %p_lenb = getelementptr inbounds %Val, ptr %b, i32 0, i32 3
   %lenb = load i64, ptr %p_lenb, align 8
-  %p_da = getelementptr inbounds %Val, ptr %a, i32 0, i32 5
-  %da = load ptr, ptr %p_da, align 8
-  %p_db = getelementptr inbounds %Val, ptr %b, i32 0, i32 5
-  %db = load ptr, ptr %p_db, align 8
   %tot = add i64 %lena, %lenb
-  %is_z = icmp sle i64 %tot, 0
-  br i1 %is_z, label %ret_empty_seq, label %alloc_seq
-
-ret_empty_seq:
-  %es = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
-  ret ptr %es
-
-alloc_seq:
   %bytes = shl i64 %tot, 3
   %arr = call ptr @arena_alloc(ptr %arena, i64 %bytes)
-  %ha = icmp sgt i64 %lena, 0
-  br i1 %ha, label %cp_a, label %chk_b
-
-cp_a:
-  %ba = shl i64 %lena, 3
-  call ptr @rt_memcpy(ptr %arr, ptr %da, i64 %ba)
-  br label %chk_b
-
-chk_b:
-  %hb = icmp sgt i64 %lenb, 0
-  br i1 %hb, label %cp_b, label %mk_seq
-
-cp_b:
-  %db_dst = getelementptr inbounds ptr, ptr %arr, i64 %lena
-  %bb = shl i64 %lenb, 3
-  call ptr @rt_memcpy(ptr %db_dst, ptr %db, i64 %bb)
-  br label %mk_seq
-
-mk_seq:
+  br label %concat_loop
+concat_loop:
+  %i = phi i64 [ 0, %concat_lengths ], [ %next_i, %concat_store ]
+  %more = icmp ult i64 %i, %tot
+  br i1 %more, label %concat_get, label %concat_done
+concat_get:
+  %from_a = icmp ult i64 %i, %lena
+  %b_index = sub i64 %i, %lena
+  %index = select i1 %from_a, i64 %i, i64 %b_index
+  %one_index = add i64 %index, 1
+  %key = call ptr @val_make_int(ptr %arena, i64 %one_index)
+  %source = select i1 %from_a, ptr %a, ptr %b
+  %element = call ptr @val_func_apply(ptr %source, ptr %key)
+  %missing = icmp eq ptr %element, null
+  br i1 %missing, label %concat_error, label %concat_store
+concat_store:
+  %slot = getelementptr inbounds ptr, ptr %arr, i64 %i
+  store ptr %element, ptr %slot, align 8
+  %next_i = add i64 %i, 1
+  br label %concat_loop
+concat_done:
   %qres = call ptr @val_make_seq(ptr %arena, ptr %arr, i64 %tot)
   ret ptr %qres
+concat_error:
+  %err = call ptr @eval_err(ptr @.str_err_type, i32 %line)
+  ret ptr %err
 }
 
 ; Recursive helper for [f1 : S1, ..., fk : Sk] (record set enumeration)
@@ -4552,10 +4589,15 @@ bi_head_chk:
   br i1 %h_empty, label %err_emptyseq, label %bi_head_ok
 
 bi_head_ok:
-  %p_hd = getelementptr inbounds %Val, ptr %v0_h, i32 0, i32 5
-  %hd = load ptr, ptr %p_hd, align 8
-  %h0 = load ptr, ptr %hd, align 8
+  %head_key = call ptr @val_make_int(ptr %arena, i64 1)
+  %h0 = call ptr @val_func_apply(ptr %v0_h, ptr %head_key)
+  %head_missing = icmp eq ptr %h0, null
+  br i1 %head_missing, label %seq_type_error, label %head_return
+head_return:
   ret ptr %h0
+seq_type_error:
+  %seq_err = call ptr @eval_err(ptr @.str_err_type, i32 %line)
+  ret ptr %seq_err
 
   ; --- Sequences: Tail(s) ---
 chk_tail:
@@ -4577,7 +4619,12 @@ bi_tail_chk:
   br i1 %t_empty, label %err_emptyseq, label %bi_tail_ok
 
 bi_tail_ok:
-  %p_td = getelementptr inbounds %Val, ptr %v0_t, i32 0, i32 5
+  %tail_empty = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  %tail_seq = call ptr @eval_seq_concat(ptr %arena, ptr %tail_empty, ptr %v0_t, i32 %line)
+  %tail_invalid = icmp eq ptr %tail_seq, null
+  br i1 %tail_invalid, label %ret_null, label %bi_tail_normalized
+bi_tail_normalized:
+  %p_td = getelementptr inbounds %Val, ptr %tail_seq, i32 0, i32 5
   %td = load ptr, ptr %p_td, align 8
   %t_sub = getelementptr inbounds ptr, ptr %td, i64 1
   %t_nlen = sub i64 %tl, 1
@@ -8675,7 +8722,18 @@ b_setminus:
   ret ptr %rv_sm
 
 b_cross:
-  %rv_cr = call ptr @eval_set_cross(ptr %arena, ptr %lv, ptr %rv)
+  %cross_lkind = load i32, ptr %bc0, align 4
+  %cross_is_bin = icmp eq i32 %cross_lkind, 11
+  %cross_lop_p = getelementptr inbounds %AstNode, ptr %bc0, i32 0, i32 1
+  %cross_lop = load i32, ptr %cross_lop_p, align 4
+  %cross_is_op = icmp eq i32 %cross_lop, 24
+  %cross_flag_p = getelementptr inbounds %AstNode, ptr %bc0, i32 0, i32 3
+  %cross_flag = load i32, ptr %cross_flag_p, align 4
+  %cross_group_bit = and i32 %cross_flag, 65536
+  %cross_ungrouped = icmp eq i32 %cross_group_bit, 0
+  %cross_nested = and i1 %cross_is_bin, %cross_is_op
+  %cross_flatten = and i1 %cross_nested, %cross_ungrouped
+  %rv_cr = call ptr @eval_set_cross(ptr %arena, ptr %lv, ptr %rv, i1 %cross_flatten)
   ret ptr %rv_cr
 
 b_concat:
