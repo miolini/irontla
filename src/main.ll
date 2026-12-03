@@ -187,6 +187,7 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.err_read_cfg     = private unnamed_addr constant [33 x i8] c"Error: Cannot read config file: \00"
 @.err_lex_spec     = private unnamed_addr constant [31 x i8] c"Error: Lexical error in spec: \00"
 @.err_parse_spec   = private unnamed_addr constant [29 x i8] c"Error: Parse error in spec: \00"
+@.err_module_name  = private unnamed_addr constant [46 x i8] c"Error: Module name does not match file name.\0A\00"
 @.err_lex_cfg      = private unnamed_addr constant [33 x i8] c"Error: Lexical error in config: \00"
 @.err_parse_cfg    = private unnamed_addr constant [31 x i8] c"Error: Parse error in config: \00"
 @.err_bind_consts  = private unnamed_addr constant [34 x i8] c"Error: Failed to bind constants.\0A\00"
@@ -338,6 +339,67 @@ copy_dir:
 no_dir:
   store i64 0, ptr %out_dir_len, align 8
   ret ptr @.str_empty
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @is_stdlib_module(ptr %name, i64 %len) -> i1
+; -----------------------------------------------------------------------------
+; A TLA+ module's top-level name must equal its .tla file's basename.
+define internal i1 @module_name_matches_path(ptr %mod, ptr %path, i64 %path_len) {
+entry:
+  %short_path = icmp slt i64 %path_len, 4
+  br i1 %short_path, label %ret_false, label %module_name
+
+module_name:
+  %module_sym_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 0
+  %module_sym = load i32, ptr %module_sym_p, align 4
+  %module_len_p = alloca i64, align 8
+  store i64 0, ptr %module_len_p, align 8
+  %module_text = call ptr @intern_get_str(i32 %module_sym, ptr %module_len_p)
+  %module_null = icmp eq ptr %module_text, null
+  br i1 %module_null, label %ret_false, label %scan_init
+
+scan_init:
+  %last = sub i64 %path_len, 1
+  br label %scan
+
+scan:
+  %i = phi i64 [ %last, %scan_init ], [ %prev, %scan_continue ]
+  %ch_p = getelementptr inbounds i8, ptr %path, i64 %i
+  %ch = load i8, ptr %ch_p, align 1
+  %is_slash = icmp eq i8 %ch, 47
+  %is_backslash = icmp eq i8 %ch, 92
+  %is_separator = or i1 %is_slash, %is_backslash
+  br i1 %is_separator, label %scan_found, label %scan_continue
+
+scan_continue:
+  %prev = sub i64 %i, 1
+  %has_prev = icmp sge i64 %prev, 0
+  br i1 %has_prev, label %scan, label %scan_no_separator
+
+scan_found:
+  %base_start_sep = add i64 %i, 1
+  br label %compare
+
+scan_no_separator:
+  br label %compare
+
+compare:
+  %base_start = phi i64 [ %base_start_sep, %scan_found ], [ 0, %scan_no_separator ]
+  %base_len_with_ext = sub i64 %path_len, %base_start
+  %base_len = sub i64 %base_len_with_ext, 4
+  %module_len = load i64, ptr %module_len_p, align 8
+  %same_len = icmp eq i64 %module_len, %base_len
+  br i1 %same_len, label %compare_bytes, label %ret_false
+
+compare_bytes:
+  %base_ptr = getelementptr inbounds i8, ptr %path, i64 %base_start
+  %cmp = call i32 @rt_memcmp(ptr %module_text, ptr %base_ptr, i64 %module_len)
+  %same = icmp eq i32 %cmp, 0
+  ret i1 %same
+
+ret_false:
+  ret i1 false
 }
 
 ; -----------------------------------------------------------------------------
@@ -570,7 +632,18 @@ do_parse:
   %ntoks = load i64, ptr %sub_ntok_p, align 8
   %sub_mod = call ptr @parse_module(ptr %arena, ptr %toks, i64 %ntoks)
   %m_null = icmp eq ptr %sub_mod, null
-  br i1 %m_null, label %err_parse, label %check_sub_recursive
+  br i1 %m_null, label %err_parse, label %check_sub_name
+
+check_sub_name:
+  %path_len = call i64 @rt_strlen(ptr %path)
+  %sub_name_ok = call i1 @module_name_matches_path(ptr %sub_mod, ptr %path, i64 %path_len)
+  br i1 %sub_name_ok, label %check_sub_recursive, label %err_module_name
+
+err_module_name:
+  call void @io_write_cstr(i32 2, ptr @.err_module_name)
+  call void @io_write_cstr(i32 2, ptr %path)
+  call void @io_write_nl(i32 2)
+  ret i32 150
 
 check_sub_recursive:
   %sub_rec_rc = call i32 @sany_check_recursive(ptr %sub_mod)
@@ -1632,7 +1705,17 @@ parse_main:
   %ntoks = load i64, ptr %ntok_p, align 8
   %mod = call ptr @parse_module(ptr %perm_arena, ptr %toks, i64 %ntoks)
   %mod_null = icmp eq ptr %mod, null
-  br i1 %mod_null, label %err_parse_spec, label %load_subs
+  br i1 %mod_null, label %err_parse_spec, label %check_main_name
+
+check_main_name:
+  %module_name_ok = call i1 @module_name_matches_path(ptr %mod, ptr %spec_tla, i64 %spec_tla_len)
+  br i1 %module_name_ok, label %load_subs, label %err_main_module_name
+
+err_main_module_name:
+  call void @io_write_cstr(i32 2, ptr @.err_module_name)
+  call void @io_write_cstr(i32 2, ptr %spec_tla)
+  call void @io_write_nl(i32 2)
+  br label %cleanup_150
 
 err_parse_spec:
   call void @io_write_cstr(i32 2, ptr @.err_parse_spec)

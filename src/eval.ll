@@ -4852,6 +4852,12 @@ bi_card_norm:
 
 bi_card_ok:
   %cn = call i64 @val_set_card(ptr %v0_c)
+  %card_invalid = icmp slt i64 %cn, 0
+  br i1 %card_invalid, label %bi_card_type_error, label %bi_card_return
+bi_card_type_error:
+  %card_err = call ptr @eval_err(ptr @.str_err_type, i32 %line)
+  ret ptr %card_err
+bi_card_return:
   %r_card = call ptr @val_make_int(ptr %arena, i64 %cn)
   ret ptr %r_card
 

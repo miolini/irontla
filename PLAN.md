@@ -1,0 +1,23 @@
+# Compatibility work plan
+
+## Objective
+
+Match IronTLA's verdicts and state-space behavior with the 27 same-named models in `kevburnsjr/tla-plus` at commit `2d362c6dd9386f8f5a73492627e2f2768ad027fc`, while preserving the existing golden, drop-in, Wave-3, and gap suites.
+
+## Current status
+
+- All 23 one-worker TLC runs that completed within 30 seconds had matching IronTLA verdicts. TLC's four-worker `library` run also completed successfully and matched IronTLA's verdict and distinct-state count.
+- The reported Append crash no longer reproduces: the invalid `Cardinality(sequence)` model fails with a type error, and a corrected `Len` plus `Append` model passes 12 repeated runs.
+- Nested quantified liveness, implicit stuttering for the upstream `wire` case, constants-only model configuration behavior, and module/file name validation are covered by fixes and regressions.
+- The main regression suites pass on macOS arm64. Full results are recorded in `PROGRESS.md` and `docs/upstream-issue1-sweep.md`.
+
+## Remaining work
+
+1. Get completed TLC comparisons for `pantopic/config-bus/spec.cfg`, `atomic.cfg`, and `simple.cfg`; the first timed out in both tools, while TLC timed out on the latter two.
+2. Reconcile generated and partial distinct-state counts for `cache`, `message_queue`, `map_reduce`, and `knapsack` where the latest comparison shows a difference. For early exits, first compare complete reachable graphs or explain traversal-dependent partial counts.
+3. Investigate the `Primed variable not assigned` diagnostic IronTLA prints after the matching `map_reduce` temporal-property violation.
+4. `lamport/twophase/twophase.cfg` references a missing `TCommit.tla`; both TLC and IronTLA exit 150 on the checked-out repository. Recheck if the repository later supplies the missing module.
+
+## Verification loop
+
+After compatibility changes, run `make`, `sh tests/test_upstream_fixes.sh`, `bash tests/verify.sh`, `bash tests/test_issue1.sh`, `bash tests/test_dropin.sh`, `bash tests/test_wave3.sh`, `bash tests/test_all_gaps.sh`, and `bash tests/test_liveness_oom.sh`. Then refresh the full pinned repository sweep and update `PROGRESS.md`, `README.md`, and `docs/upstream-issue1-sweep.md` with measured results.

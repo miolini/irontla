@@ -22,7 +22,7 @@ The macOS arm64 build succeeded. The drop in suite passed 25 checks, the Wave 3 
 
 ## GitHub issue 1: captured lambda scope
 
-The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1.tla` and `tests/fixtures/chandy_lamport_issue1.cfg`. Before the lambda scope fix, running them with IronTLA reported `Function applied off-dom` at line 216 and exited with code 76.
+The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1/spec.tla` and `tests/fixtures/chandy_lamport_issue1/spec.cfg`, preserving the module name `spec` and TLC's required filename match. Before the lambda scope fix, running them with IronTLA reported `Function applied off-dom` at line 216 and exited with code 76.
 
 The evaluator now captures the defining environment for lambda arguments and uses it for calls and forwarding to higher order builtins. The reduced regression checks recursive shadowing and forwarding through `FoldSet`. The reporter’s model completed with 453,177 distinct states and no error in IronTLA. The Wave 3 suite passed all 21 checks, and the 10 Gap suite passed all 20 checks. Java TLC comparison could not be run because a Java runtime was unavailable.
 
@@ -64,4 +64,18 @@ Corrected `SUBSET` precedence relative to set difference, function-backed sequen
 
 The `UpstreamValues` fixture checks the precedence, grouped and ungrouped products, and function-backed sequences against TLC. The golden suite passed 12/12, drop-in 25/25, Wave 3 22/22, 10-Gap 22/22, and the issue 1 and upstream fixes regression scripts passed.
 
-Not all examples pass: `library` still reports unsupported nested quantified liveness; `linked_list_main` has no initial specification and IronTLA rejects its config while TLC completes vacuously; `async.tla` has a module/file-name mismatch rejected by TLC; and `twophase` lacks an imported module. The count and diagnostic discrepancies and earlier timeout results in the sweep remain unresolved.
+That paragraph records an earlier sweep state. The current status is updated below.
+
+## Current upstream compatibility and Append crash update
+
+The latest build was checked against all 27 same-named `.tla`/`.cfg` pairs in `kevburnsjr/tla-plus` at `2d362c6dd9386f8f5a73492627e2f2768ad027fc`. IronTLA's verdict matched TLC for all 23 models whose one-worker TLC runs completed within 30 seconds. TLC completed the `library` model separately with four workers (exit 0, 660,042 generated and 114,210 distinct states), matching IronTLA's verdict and distinct count. The full current matrix and limitations are in [docs/upstream-issue1-sweep.md](docs/upstream-issue1-sweep.md).
+
+The new Append report was reproduced. In its supplied model, `q` is a sequence but `Cardinality` is a finite-set operator; the model also omits `EXTENDS FiniteSets`. The old evaluator returned `-1` for the invalid value, making the bound true forever and allowing the sequence to grow until deep-copy allocation failed. `Cardinality(sequence)` now returns a type error, shared deep-copy allocation failures propagate as null, and the existing checker allocation path stops cleanly. The corrected bounded sequence predicate uses `Len(q) < 3`; the TLC and IronTLA fixture pair completes with 6 generated / 3 distinct states. `tests/test_upstream_fixes.sh` repeats the valid Append model 12 times.
+
+Nested quantified liveness now handles the upstream `library` property. The checker also treats implicit stuttering in singleton SCCs for `~>` and `<>[]` conditions; upstream `wire` now reports the same violation as TLC. Constants-only `linked_list_main.cfg` completes with zero states, matching TLC. Main and imported TLA+ modules are checked against their filenames, so upstream `async.tla` now exits 150 like TLC because it declares `MODULE simple`.
+
+The fresh single-worker sweep leaves three configurations inconclusive: `pantopic/config-bus/spec.cfg` timed out in both tools, and TLC timed out on `atomic.cfg` and `simple.cfg`. TLC's one-worker `library.cfg` run also timed out, though the separate four-worker run completed. `twophase.cfg` exits 150 in both tools because its imported `TCommit.tla` is absent. Generated counts differ on `cache` and `knapsack` despite matching distinct counts; `message_queue` and `map_reduce` stop at early errors with traversal-dependent partial counts. IronTLA prints a primed-variable diagnostic for `map_reduce` after the matching temporal violation. These cases need further parity work or a completed TLC run before claiming full-state parity.
+
+## Latest validation
+
+`make` succeeded. `tests/test_upstream_fixes.sh`, `tests/verify.sh` (12/12), `tests/test_issue1.sh`, `tests/test_dropin.sh` (25/25), `tests/test_wave3.sh` (22/22), `tests/test_all_gaps.sh` (22/22), and `tests/test_liveness_oom.sh` (both constrained allocation cases) passed. These results are for the macOS arm64 build; the full reporter-repository sweep is reported separately in `docs/upstream-issue1-sweep.md`.

@@ -202,6 +202,10 @@ declare void @eval_clear_state_cache()
 @.str_state_action   = private unnamed_addr constant [12 x i8] c": <Action>\0A\00"
 
 @.str_err_no_spec    = private unnamed_addr constant [58 x i8] c"Error: Configuration must specify INIT or SPECIFICATION.\0A\00"
+@.str_no_states_init = private unnamed_addr constant [29 x i8] c"Computing initial states...\0A\00"
+@.str_no_states_done = private unnamed_addr constant [64 x i8] c"Finished computing initial states: 0 distinct state generated.\0A\00"
+@.str_model_ok       = private unnamed_addr constant [52 x i8] c"Model checking completed. No error has been found.\0A\00"
+@.str_zero_state_counts = private unnamed_addr constant [70 x i8] c"0 states generated, 0 distinct states found, 0 states left on queue.\0A\00"
 @.str_err_resolve    = private unnamed_addr constant [50 x i8] c"Error: Failed to resolve SPECIFICATION operator.\0A\00"
 @.str_err_no_init    = private unnamed_addr constant [43 x i8] c"Error: INIT operator not found in module.\0A\00"
 @.str_err_no_next    = private unnamed_addr constant [43 x i8] c"Error: NEXT operator not found in module.\0A\00"
@@ -2285,6 +2289,14 @@ alloc_work:
   %cur_bsym_p = alloca i32, align 4
   %cur_bval_p = alloca ptr, align 8
   %cur_node_p = alloca ptr, align 8
+  %outer_env = alloca %Env, align 8
+  %outer_sym_p = alloca i32, align 4
+  %outer_val_p = alloca ptr, align 8
+  %inner_arr_p = alloca ptr, align 8
+  %inner_len_p = alloca i64, align 8
+  %inner_idx_p = alloca i64, align 8
+  %inner_sym_p = alloca i32, align 4
+  %inner_body_p = alloca ptr, align 8
   %call_u    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
   %call_e    = call ptr @arena_alloc(ptr %live_arena, i64 %v_b8)
   %aw_null0 = icmp eq ptr %allow, null
@@ -2332,6 +2344,9 @@ prop_classify:
   store ptr null, ptr %q_body_p, align 8
   store i32 0, ptr %cur_bsym_p, align 4
   store ptr null, ptr %cur_bval_p, align 8
+  store i32 0, ptr %outer_sym_p, align 4
+  store ptr null, ptr %outer_val_p, align 8
+  store i64 0, ptr %inner_len_p, align 8
   %qsu0 = load i64, ptr %p_su, align 8
   store i64 %qsu0, ptr %q_save_u_p, align 8
   %pbp = getelementptr inbounds %AstNode, ptr %pop, i32 0, i32 5
@@ -2412,9 +2427,77 @@ q_iter_step:
   %q_el = load ptr, ptr %q_el_p, align 8
   %q_sym2 = load i32, ptr %q_sym_p, align 4
   %q_b2 = load ptr, ptr %q_body_p, align 8
+  %nested_k = load i32, ptr %q_b2, align 4
+  %nested_op_p = getelementptr inbounds %AstNode, ptr %q_b2, i32 0, i32 1
+  %nested_op = load i32, ptr %nested_op_p, align 4
+  %nested_is_quant = icmp eq i32 %nested_k, 20
+  %nested_is_forall = icmp eq i32 %nested_op, 1
+  %nested_is_all = and i1 %nested_is_quant, %nested_is_forall
+  br i1 %nested_is_all, label %q_inner_setup, label %q_single_step
+q_single_step:
+  store i32 0, ptr %outer_sym_p, align 4
+  store i64 0, ptr %inner_len_p, align 8
   store i32 %q_sym2, ptr %cur_bsym_p, align 4
   store ptr %q_el, ptr %cur_bval_p, align 8
   store ptr %q_b2, ptr %cur_node_p, align 8
+  store i32 0, ptr %m9_ph_p, align 4
+  br label %chk_kind
+q_inner_setup:
+  store ptr %q_b2, ptr %cur_node_p, align 8
+  %inner_count_p = getelementptr inbounds %AstNode, ptr %q_b2, i32 0, i32 9
+  %inner_count = load i64, ptr %inner_count_p, align 8
+  %inner_one = icmp eq i64 %inner_count, 1
+  br i1 %inner_one, label %q_inner_bound, label %prop_unsupported
+q_inner_bound:
+  %inner_items_p = getelementptr inbounds %AstNode, ptr %q_b2, i32 0, i32 8
+  %inner_items = load ptr, ptr %inner_items_p, align 8
+  %inner_bound = load ptr, ptr %inner_items, align 8
+  %inner_dom_p = getelementptr inbounds %AstNode, ptr %inner_bound, i32 0, i32 5
+  %inner_dom = load ptr, ptr %inner_dom_p, align 8
+  %inner_bcount_p = getelementptr inbounds %AstNode, ptr %inner_bound, i32 0, i32 9
+  %inner_bcount = load i64, ptr %inner_bcount_p, align 8
+  %inner_has_items = icmp sgt i64 %inner_bcount, 0
+  br i1 %inner_has_items, label %q_inner_sym_items, label %q_inner_sym_op
+q_inner_sym_items:
+  %inner_bit_p = getelementptr inbounds %AstNode, ptr %inner_bound, i32 0, i32 8
+  %inner_bit = load ptr, ptr %inner_bit_p, align 8
+  %inner_sym_items = load i32, ptr %inner_bit, align 4
+  br label %q_inner_eval
+q_inner_sym_op:
+  %inner_bop_p = getelementptr inbounds %AstNode, ptr %inner_bound, i32 0, i32 1
+  %inner_sym_op = load i32, ptr %inner_bop_p, align 4
+  br label %q_inner_eval
+q_inner_eval:
+  %inner_sym = phi i32 [ %inner_sym_items, %q_inner_sym_items ], [ %inner_sym_op, %q_inner_sym_op ]
+  call void @checker_init_env_bound(ptr %env, ptr %mod, ptr null, i32 %q_sym2, ptr %q_el)
+  %inner_dom_v = call ptr @eval_expr(ptr %scratch_arena, ptr %env, ptr %inner_dom)
+  %inner_dom_null = icmp eq ptr %inner_dom_v, null
+  br i1 %inner_dom_null, label %prop_unsupported, label %q_inner_array
+q_inner_array:
+  %inner_arr = call ptr @val_set_to_array(ptr %scratch_arena, ptr %inner_dom_v, ptr %inner_len_p)
+  %inner_len = load i64, ptr %inner_len_p, align 8
+  %inner_has = icmp sgt i64 %inner_len, 0
+  br i1 %inner_has, label %q_inner_init, label %q_outer_next
+q_inner_init:
+  %inner_bp = getelementptr inbounds %AstNode, ptr %q_b2, i32 0, i32 5
+  %inner_body = load ptr, ptr %inner_bp, align 8
+  store ptr %inner_arr, ptr %inner_arr_p, align 8
+  store i32 %inner_sym, ptr %inner_sym_p, align 4
+  store ptr %inner_body, ptr %inner_body_p, align 8
+  store i64 0, ptr %inner_idx_p, align 8
+  store i32 %q_sym2, ptr %outer_sym_p, align 4
+  store ptr %q_el, ptr %outer_val_p, align 8
+  br label %q_inner_step
+q_inner_step:
+  %inner_i = load i64, ptr %inner_idx_p, align 8
+  %inner_array = load ptr, ptr %inner_arr_p, align 8
+  %inner_slot = getelementptr inbounds ptr, ptr %inner_array, i64 %inner_i
+  %inner_value = load ptr, ptr %inner_slot, align 8
+  %inner_s = load i32, ptr %inner_sym_p, align 4
+  %inner_node = load ptr, ptr %inner_body_p, align 8
+  store i32 %inner_s, ptr %cur_bsym_p, align 4
+  store ptr %inner_value, ptr %cur_bval_p, align 8
+  store ptr %inner_node, ptr %cur_node_p, align 8
   store i32 0, ptr %m9_ph_p, align 4
   br label %chk_kind
 
@@ -2422,7 +2505,7 @@ chk_kind_direct:
   br label %chk_kind
 
 chk_kind:
-  %pbody = phi ptr [ %pbody0, %chk_kind_direct ], [ %q_b2, %q_iter_step ]
+  %pbody = phi ptr [ %pbody0, %chk_kind_direct ], [ %q_b2, %q_single_step ], [ %inner_node, %q_inner_step ]
   %pk_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 0
   %po_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 1
   %pk = load i32, ptr %pk_p, align 4
@@ -2635,6 +2718,9 @@ mask_eval:
   %m_bsym = load i32, ptr %cur_bsym_p, align 4
   %m_bval = load ptr, ptr %cur_bval_p, align 8
   call void @checker_init_env_bound(ptr %env, ptr %mod, ptr %mst, i32 %m_bsym, ptr %m_bval)
+  %outer_sym_0 = load i32, ptr %outer_sym_p, align 4
+  %outer_val_0 = load ptr, ptr %outer_val_p, align 8
+  call void @checker_add_outer_env(ptr %env, ptr %outer_env, ptr %mod, ptr %mst, i32 %outer_sym_0, ptr %outer_val_0)
   %rp = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred_p)
   call void @eval_clear_state_cache()
   store i64 %msu, ptr %p_su, align 8
@@ -2661,6 +2747,9 @@ mask_chk910:
 
 mask_m910:
   call void @checker_init_env_bound(ptr %env, ptr %mod, ptr %mst, i32 %m_bsym, ptr %m_bval)
+  %outer_sym_1 = load i32, ptr %outer_sym_p, align 4
+  %outer_val_1 = load ptr, ptr %outer_val_p, align 8
+  call void @checker_add_outer_env(ptr %env, ptr %outer_env, ptr %mod, ptr %mst, i32 %outer_sym_1, ptr %outer_val_1)
   %rq9 = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred_q)
   call void @eval_clear_state_cache()
   store i64 %msu, ptr %p_su, align 8
@@ -2683,6 +2772,9 @@ mask_m910_ok:
 
 mask_m78:
   call void @checker_init_env_bound(ptr %env, ptr %mod, ptr %mst, i32 %m_bsym, ptr %m_bval)
+  %outer_sym_2 = load i32, ptr %outer_sym_p, align 4
+  %outer_val_2 = load ptr, ptr %outer_val_p, align 8
+  call void @checker_add_outer_env(ptr %env, ptr %outer_env, ptr %mod, ptr %mst, i32 %outer_sym_2, ptr %outer_val_2)
   %rq7 = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred_q)
   call void @eval_clear_state_cache()
   store i64 %msu, ptr %p_su, align 8
@@ -2695,6 +2787,9 @@ mask_m78_ok:
 
 mask_m8r:
   call void @checker_init_env_bound(ptr %env, ptr %mod, ptr %mst, i32 %m_bsym, ptr %m_bval)
+  %outer_sym_3 = load i32, ptr %outer_sym_p, align 4
+  %outer_val_3 = load ptr, ptr %outer_val_p, align 8
+  call void @checker_add_outer_env(ptr %env, ptr %outer_env, ptr %mod, ptr %mst, i32 %outer_sym_3, ptr %outer_val_3)
   %rr8 = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred_r)
   call void @eval_clear_state_cache()
   store i64 %msu, ptr %p_su, align 8
@@ -2718,6 +2813,9 @@ mask_m78_join:
 
 mask_m2:
   call void @checker_init_env_bound(ptr %env, ptr %mod, ptr %mst, i32 %m_bsym, ptr %m_bval)
+  %outer_sym_4 = load i32, ptr %outer_sym_p, align 4
+  %outer_val_4 = load ptr, ptr %outer_val_p, align 8
+  call void @checker_add_outer_env(ptr %env, ptr %outer_env, ptr %mod, ptr %mst, i32 %outer_sym_4, ptr %outer_val_4)
   %rq = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred_q)
   call void @eval_clear_state_cache()
   store i64 %msu, ptr %p_su, align 8
@@ -3196,8 +3294,10 @@ scc_analyze:
   ; Every state permits a stuttering step under [][Next]_vars. Fairness is
   ; checked separately below and can rule out an infinite stuttering run.
   %gt1 = icmp sgt i64 %ssz1, 1
+  %is_state_leadsto = icmp eq i32 %lmode, 2
   %is_eventually_always = icmp eq i32 %lmode, 4
-  %cycle_or_stutter = or i1 %gt1, %is_eventually_always
+  %is_stutter_sensitive = or i1 %is_state_leadsto, %is_eventually_always
+  %cycle_or_stutter = or i1 %gt1, %is_stutter_sensitive
   br i1 %cycle_or_stutter, label %scc_chk_mode, label %scc_chk_single
 
 scc_chk_single:
@@ -3335,6 +3435,20 @@ un_print:
   ret i32 75
 
 q_iter_next:
+  %active_inner_len = load i64, ptr %inner_len_p, align 8
+  %active_inner = icmp sgt i64 %active_inner_len, 0
+  br i1 %active_inner, label %q_inner_next, label %q_outer_next
+q_inner_next:
+  %old_inner_idx = load i64, ptr %inner_idx_p, align 8
+  %next_inner_idx = add i64 %old_inner_idx, 1
+  store i64 %next_inner_idx, ptr %inner_idx_p, align 8
+  %inner_more = icmp slt i64 %next_inner_idx, %active_inner_len
+  br i1 %inner_more, label %q_inner_step, label %q_inner_done
+q_inner_done:
+  store i64 0, ptr %inner_len_p, align 8
+  store i32 0, ptr %outer_sym_p, align 4
+  br label %q_outer_next
+q_outer_next:
   %qn_len = load i64, ptr %q_len_p, align 8
   %qn_idx = load i64, ptr %q_idx_p, align 8
   %qn_next = add i64 %qn_idx, 1
@@ -5765,9 +5879,14 @@ use_init_next:
 
 err_no_spec:
   call void @arena_destroy(ptr %scratch_arena)
-  call void @io_write_cstr(i32 2, ptr @.str_err_no_spec)
+  ; TLC accepts a constants-only configuration as an empty model and reports
+  ; successful completion with zero generated states.
+  call void @io_write_cstr(i32 1, ptr @.str_no_states_init)
+  call void @io_write_cstr(i32 1, ptr @.str_no_states_done)
+  call void @io_write_cstr(i32 1, ptr @.str_model_ok)
+  call void @io_write_cstr(i32 1, ptr @.str_zero_state_counts)
   call void @io_flush_all()
-  ret i32 151
+  ret i32 0
 
 lookup_init:
   %init_op = call ptr @module_find_op(ptr %mod, i32 %init_sym)
@@ -9500,6 +9619,19 @@ entry:
   %has_b = icmp ne i32 %bsym, 0
   %fl = select i1 %has_b, i32 32, i32 0
   store i32 %fl, ptr %p6, align 4
+  ret void
+}
+
+define internal void @checker_add_outer_env(ptr %env, ptr %outer, ptr %mod, ptr %state, i32 %sym, ptr %val) {
+entry:
+  %has = icmp ne i32 %sym, 0
+  br i1 %has, label %bind, label %done
+bind:
+  call void @checker_init_env_bound(ptr %outer, ptr %mod, ptr %state, i32 %sym, ptr %val)
+  %parent = getelementptr inbounds %Env, ptr %env, i32 0, i32 3
+  store ptr %outer, ptr %parent, align 8
+  br label %done
+done:
   ret void
 }
 
