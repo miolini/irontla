@@ -95,6 +95,9 @@ echo "[7/10] Community Stdlib (Any, Max, Min, FoldSet, Snoc, Cons, Restrict, Bag
 run_case "community_stdlib (all ops pass -> EC=0)" "0" "No error has been found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/CommunityStdlib.cfg tests/fixtures/CommunityStdlib.tla
 
+run_case "lambda_lexical_scope (recursive shadowing and FoldSet forwarding)" "0" "No error has been found" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/Issue1Scope.cfg tests/fixtures/Issue1Scope.tla
+
 echo "[8/10] Tuple-Domain Functions & Multi-Arg Tuple EXCEPT"
 run_case "tuple_except ([<<a,b>> \\in S \\X T |-> ...] & ![1,2] = 99)" "0" "No error has been found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/TupleExcept.cfg tests/fixtures/TupleExcept.tla

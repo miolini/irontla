@@ -567,6 +567,7 @@ declare i32  @abi_verify_sizes()
    - `@val_set_insert_one` and `@val_func_except` update commutative hash sums (`%Val.b`) and cached hashes in **O(1)**; `@val_set_contains`, `@val_func_apply`, and `@val_func_except` use direct `i64` scalar fast-paths; `@val_set_subseteq` and `@val_set_intersect` use 64-bit bitmasks for small (`<= 64`) homogeneous `VAL_INT`/`VAL_MODEL` sets (`a < 64`).
 
 2. **Load-Time Resolution, Bytecode VM & Zero-Copy Streaming Evaluation (`src/eval.ll`)**:
+   - Lambda operator arguments carry their defining environment as a closure. Calls and supported higher order builtins use that environment, with local fast paths disabled while the closure body is evaluated so shadowing cannot change captured bindings.
    - `@eval_resolve_module` annotates ASTs with `AST_FLAG_RES_*` and `AST_FLAG_RES_LOCAL` (indexed into a flat `@g_loc_vals[1024]` register file) and compiles hot predicates, guards, `AST_SET_FILTER` bodies, and single-bound `\A`/`\E` quantifiers into linear 16-byte `%BcInst` bytecode (`BC_LOAD_LOCAL_FIELD`, `BC_FORALL`, `BC_EXISTS`, etc.) stored in `@g_bc_keys`/`@g_bc_chunks` (`AST_FLAG_HAS_BC = 4096`).
    - `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save (`alloca [32 x ptr]`) and streams candidates directly into `%cb_fn` with zero `%StateList` allocations and zero cloning on duplicate/pruned branches.
    - Pure 0-arg module operators are memoized in `perm_arena`; state-dependent pure 0-arg operators are cached per `cur_state` and invalidated via `@eval_clear_state_cache()`.

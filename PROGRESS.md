@@ -23,3 +23,9 @@ The current change set has a separate 4 GiB demand paged arena for liveness grap
 ## Follow up
 
 Obtain the model, configuration, exact command, and environment details for the large liveness crash. Reproduce it before treating the memory changes as a confirmed resolution.
+
+## GitHub issue 1: captured lambda scope
+
+The reporter's Chandy Lamport specification and configuration are saved in `tests/fixtures/chandy_lamport_issue1.tla` and `tests/fixtures/chandy_lamport_issue1.cfg`. Running them with IronTLA reports `Function applied off-dom` at line 216 and exits with code 76.
+
+The evaluator now captures the defining environment for lambda arguments and uses it for calls and forwarding to higher order builtins. The reduced regression checks recursive shadowing and forwarding through `FoldSet`. The reporter’s model completed with 453,177 distinct states and no error in IronTLA. The Wave 3 suite passed all 21 checks, and the 10 Gap suite passed all 20 checks. Java TLC comparison could not be run because a Java runtime was unavailable.

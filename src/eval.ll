@@ -30,6 +30,7 @@
 ; === END IRON_TLA_ABI_TYPES ===
 
 ; Private internal structs (never cross ABI)
+%OperatorClosure = type { ptr, ptr }
 %SubstBinding   = type { ptr, ptr }         ; { rhs_ast_node, outer_env }
 %RecFuncBinding = type { ptr, ptr, i64 }    ; { op_def, %KVEntry* memo_entries, count }
 %ThunkBinding   = type { ptr, ptr }         ; { op_def, cached_val }
@@ -910,6 +911,15 @@ ret_subst:
   ret ptr %v
 
 chk_op:
+  %closure_flag = and i32 %fl, 64
+  %is_closure = icmp ne i32 %closure_flag, 0
+  br i1 %is_closure, label %ret_closure, label %chk_plain_op
+
+ret_closure:
+  store i32 64, ptr %out_kind, align 4
+  ret ptr %v
+
+chk_plain_op:
   %is_op = and i32 %fl, 2
   %b_op = icmp ne i32 %is_op, 0
   %k = select i1 %b_op, i32 2, i32 1
@@ -2659,7 +2669,7 @@ bind_param:
   ; Check if anode is a LAMBDA (AST_OP_DEF = 42) or bare AST_IDENT naming an operator (higher-order arg)
   %ak = load i32, ptr %anode, align 4
   %is_lam = icmp eq i32 %ak, 42
-  br i1 %is_lam, label %bind_ho_op, label %chk_is_id
+  br i1 %is_lam, label %bind_lambda, label %chk_is_id
 
 chk_is_id:
   %is_id = icmp eq i32 %ak, 4
@@ -2671,6 +2681,10 @@ chk_ho:
   %lk_p = alloca i32, align 4
   %loc = call ptr @env_lookup_local(ptr %call_env, i32 %asym, ptr %lk_p)
   %lk = load i32, ptr %lk_p, align 4
+  %loc_is_closure = icmp eq i32 %lk, 64
+  br i1 %loc_is_closure, label %forward_closure, label %chk_plain_ho
+
+chk_plain_ho:
   %loc_is_op = icmp eq i32 %lk, 2
   br i1 %loc_is_op, label %bind_ho_op, label %chk_ho_mod
 
@@ -2695,8 +2709,28 @@ chk_ho_arity:
   %is_paramed = icmp sgt i64 %mcnt, 0
   br i1 %is_paramed, label %bind_ho_op, label %eval_arg
 
+bind_lambda:
+  %closure = alloca %OperatorClosure, align 8
+  store ptr %anode, ptr %closure, align 8
+  %closure_envp = getelementptr inbounds %OperatorClosure, ptr %closure, i32 0, i32 1
+  store ptr %call_env, ptr %closure_envp, align 8
+  br label %bind_closure
+
+forward_closure:
+  br label %bind_closure
+
+bind_closure:
+  %bound_closure = phi ptr [ %closure, %bind_lambda ], [ %loc, %forward_closure ]
+  %nenv_closure = alloca %Env, align 8
+  call void @env_push(ptr %nenv_closure, ptr %body_env, i32 %psym, ptr %bound_closure, i32 64)
+  %old_closure = call ptr @loc_swap(i32 %psym, ptr null)
+  %next_closure = add i64 %idx, 1
+  %result_closure = call ptr @eval_call_op_bind(ptr %arena, ptr %call_env, ptr %nenv_closure, ptr %param_syms, i64 %nparams, i64 %next_closure, ptr %arg_nodes, i64 %argc, ptr %op_body)
+  call void @loc_restore(i32 %psym, ptr %old_closure)
+  ret ptr %result_closure
+
 bind_ho_op:
-  %ho_op = phi ptr [ %anode, %bind_param ], [ %loc, %chk_ho ], [ %mop, %chk_ho_arity ]
+  %ho_op = phi ptr [ %loc, %chk_plain_ho ], [ %mop, %chk_ho_arity ]
   %nenv_ho = alloca %Env, align 8
   call void @env_push(ptr %nenv_ho, ptr %body_env, i32 %psym, ptr %ho_op, i32 2)
   %old_ho = call ptr @loc_swap(i32 %psym, ptr null)
@@ -2736,6 +2770,18 @@ lookup_id:
   %lk_p = alloca i32, align 4
   %loc = call ptr @env_lookup_local(ptr %env, i32 %sym, ptr %lk_p)
   %lk = load i32, ptr %lk_p, align 4
+  %is_ho_closure = icmp eq i32 %lk, 64
+  br i1 %is_ho_closure, label %lookup_closure, label %lookup_plain
+
+lookup_closure:
+  %ho_closure_op = load ptr, ptr %loc, align 8
+  %ho_closure_ep = getelementptr inbounds %OperatorClosure, ptr %loc, i32 0, i32 1
+  %ho_closure_outer = load ptr, ptr %ho_closure_ep, align 8
+  %ho_closure_env = alloca %Env, align 8
+  call void @env_push(ptr %ho_closure_env, ptr %ho_closure_outer, i32 0, ptr null, i32 32)
+  br label %have_op
+
+lookup_plain:
   %is_loc_op = icmp eq i32 %lk, 2
   br i1 %is_loc_op, label %have_op, label %lookup_mod
 
@@ -2750,14 +2796,15 @@ err_op:
   ret ptr %e
 
 have_op:
-  %op_def = phi ptr [ %op_arg_node, %entry ], [ %loc, %lookup_id ], [ %mop, %lookup_mod ]
+  %op_def = phi ptr [ %op_arg_node, %entry ], [ %loc, %lookup_plain ], [ %mop, %lookup_mod ], [ %ho_closure_op, %lookup_closure ]
+  %op_env = phi ptr [ %env, %entry ], [ %env, %lookup_plain ], [ %env, %lookup_mod ], [ %ho_closure_env, %lookup_closure ]
   %p_psyms = getelementptr inbounds %AstNode, ptr %op_def, i32 0, i32 8
   %psyms = load ptr, ptr %p_psyms, align 8
   %p_body = getelementptr inbounds %AstNode, ptr %op_def, i32 0, i32 5
   %body = load ptr, ptr %p_body, align 8
   %s0 = load i32, ptr %psyms, align 4
   %e1 = alloca %Env, align 8
-  call void @env_push(ptr %e1, ptr %env, i32 %s0, ptr %v0, i32 0)
+  call void @env_push(ptr %e1, ptr %op_env, i32 %s0, ptr %v0, i32 0)
   %old_h0 = call ptr @loc_swap(i32 %s0, ptr %v0)
   %has2 = icmp sge i64 %nvals, 2
   br i1 %has2, label %push2, label %run1
@@ -9397,8 +9444,20 @@ call_slow:
   %clk_p = alloca i32, align 4
   %cloc = call ptr @env_lookup_local(ptr %env, i32 %csym, ptr %clk_p)
   %clk = load i32, ptr %clk_p, align 4
+  %cl_is_closure = icmp eq i32 %clk, 64
+  br i1 %cl_is_closure, label %call_closure, label %call_chk_local_op
+
+call_chk_local_op:
   %cl_is_op = icmp eq i32 %clk, 2
   br i1 %cl_is_op, label %call_found_op, label %call_chk_mod
+
+call_closure:
+  %closure_op = load ptr, ptr %cloc, align 8
+  %closure_ep = getelementptr inbounds %OperatorClosure, ptr %cloc, i32 0, i32 1
+  %closure_outer = load ptr, ptr %closure_ep, align 8
+  %closure_body_env = alloca %Env, align 8
+  call void @env_push(ptr %closure_body_env, ptr %closure_outer, i32 0, ptr null, i32 32)
+  br label %call_found_op
 
 call_chk_mod:
   %ccmod = load ptr, ptr %env, align 8
@@ -9407,14 +9466,15 @@ call_chk_mod:
   br i1 %has_cmop, label %call_found_op, label %call_chk_builtin
 
 call_found_op:
-  %target_op = phi ptr [ %cf_target, %call_fast_op ], [ %cloc, %call_slow ], [ %cmop, %call_chk_mod ]
+  %target_op = phi ptr [ %cf_target, %call_fast_op ], [ %cloc, %call_chk_local_op ], [ %cmop, %call_chk_mod ], [ %closure_op, %call_closure ]
+  %target_env = phi ptr [ %env, %call_fast_op ], [ %env, %call_chk_local_op ], [ %env, %call_chk_mod ], [ %closure_body_env, %call_closure ]
   %p_opsyms = getelementptr inbounds %AstNode, ptr %target_op, i32 0, i32 8
   %opsyms = load ptr, ptr %p_opsyms, align 8
   %p_opnp = getelementptr inbounds %AstNode, ptr %target_op, i32 0, i32 9
   %opnp = load i64, ptr %p_opnp, align 8
   %p_opbody = getelementptr inbounds %AstNode, ptr %target_op, i32 0, i32 5
   %opbody = load ptr, ptr %p_opbody, align 8
-  %rv_op = call ptr @eval_call_op_bind(ptr %arena, ptr %env, ptr %env, ptr %opsyms, i64 %opnp, i64 0, ptr %cargs, i64 %cargc, ptr %opbody)
+  %rv_op = call ptr @eval_call_op_bind(ptr %arena, ptr %env, ptr %target_env, ptr %opsyms, i64 %opnp, i64 0, ptr %cargs, i64 %cargc, ptr %opbody)
   ret ptr %rv_op
 
 call_chk_builtin:

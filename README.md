@@ -237,3 +237,7 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 IronTLA now retains each `RECURSIVE` declaration's declared arity and checks it against the operator definition during semantic analysis. A missing arity suffix is represented as an invalid declaration, so it cannot silently pass when the operator body is evaluated. Counterexample attribution also searches inside named operator calls before falling back to the wrapper name, helping traces identify the specific action that produced a transition.
 
 The current worktree also separates liveness graph and SCC storage into its own demand paged arena and increases the state arena capacity for wide models. A user reported a signal 11 failure on a large liveness model, but that report has not been reproduced; these memory changes are still being evaluated. See [PROGRESS.md](PROGRESS.md) for current implementation and validation status.
+
+### Lambda scope in higher order operators
+
+Lambdas passed to operators retain their defining environment, including when forwarded to a built in operator. This fixes the captured parameter shadowing reported in [issue 1](https://github.com/miolini/irontla/issues/1). See [PROGRESS.md](PROGRESS.md) for validation details.
