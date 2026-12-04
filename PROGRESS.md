@@ -176,3 +176,13 @@ Closed the remaining drop-in gaps and optimized multi-core parallel BFS + livene
   - `-workers 1`: `6.28s`, `453.8 MB` RSS
   - `-workers 2`: `5.65s`, `462.7 MB` RSS *(~496 MB RSS reduction from `959.3 MB`)*
   - `-workers 4`: **`3.49s`** (**1.80×** speedup), `465.1 MB` RSS *(down from `962.4 MB`)*
+
+## 3-way benchmark: Java TLC v1.7.4 vs `warpspec 0.2.1` vs IronTLA
+
+Updated `tests/bench.sh` and `tests/bench_results.md` with a 3-way head-to-head benchmark against official Java TLC v1.7.4 (`TLC2 Version 2.19`, OpenJDK 25.0.2) and `warpspec 0.2.1` (prebuilt arm64-darwin release, `29.2 MB`, Cranelift JIT + C/Rust fallback):
+
+- **12 golden benchmarks (`-workers 1`, median of 3 runs):** all 3 tools passed **12/12**. IronTLA finished in `146.0 ms` total vs `warpspec 0.2.1` `2,816.7 ms` cold (**19.3×** faster) and `999.9 ms` warm (**6.8×** total, **3.3×** median; `simplified_paxos` `60.87 ms` / `6.91 MB` vs `725.88 ms` / `265.8 MB` = **11.9×** faster, **38.5×** lower RSS), and vs Java TLC `9,524.2 ms` (**65.2×** total, **97.4×** median, **63.3×** lower RSS).
+- **Multi-core (`-workers 4`):** `simplified_paxos` `46.59 ms` (`22.50 MB`) vs `warpspec 0.2.1` `722.27 ms` (`266.1 MB`, **15.5×** faster) vs Java TLC `1,193.5 ms` (`435.2 MB`, **25.6×** faster); `inner_fifo` `56.29 ms` vs `warpspec` `31.08 ms` vs Java `733.1 ms`.
+- **Large-scale stress (`3.1 Chandy-Lamport`, `3,500,791` generated / `604,236` distinct, depth `28`):**
+  - `-workers 1`: IronTLA **`5,741.9 ms`** (`453.8 MB`) vs Java TLC `245,019.1 ms` (`3,085.6 MB`, **42.67×** faster, **6.8×** lower RSS); `warpspec 0.2.1` **`TIMEOUT`** (`tla-gpu-gen` codegen hung `>7m42s` / `>3.2 GB` RAM).
+  - `-workers 4`: IronTLA **`4,347.3 ms`** (`464.3 MB`) vs Java TLC `198,061.3 ms` (`3,008.0 MB`, **45.56×** faster, **6.5×** lower RSS); `warpspec 0.2.1` **`TIMEOUT`**.

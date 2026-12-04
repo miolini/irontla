@@ -7,10 +7,10 @@
 <p>
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
-  <img src="https://img.shields.io/badge/binary-476_KB_LTO-22c55e?style=for-the-badge" alt="476 KB binary" />
+  <img src="https://img.shields.io/badge/binary-477_KB_LTO-22c55e?style=for-the-badge" alt="477 KB binary" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-90%2F90_(100%25)-22c55e?style=for-the-badge" alt="90/90 100% tlaplus Examples" />
   <img src="https://img.shields.io/badge/tests-118%2F118_PASS-8b5cf6?style=for-the-badge" alt="118/118 tests pass" />
-  <img src="https://img.shields.io/badge/speedup-up_to_113×-f59e0b?style=for-the-badge" alt="up to 113x speedup" />
+  <img src="https://img.shields.io/badge/speedup-up_to_116×-f59e0b?style=for-the-badge" alt="up to 116x speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64" />
 </p>
@@ -22,7 +22,7 @@
 
 <p>
   <a href="#live-demo">Demo</a> &bull;
-  <a href="#benchmarks-java-tlc-vs-warpspec-vs-irontla">Benchmarks</a> &bull;
+  <a href="#benchmarks-java-tlc-vs-warpspec-021-vs-irontla">Benchmarks</a> &bull;
   <a href="#key-performance-highlights">Highlights</a> &bull;
   <a href="#architecture">Architecture</a> &bull;
   <a href="#quick-start">Quick Start</a> &bull;
@@ -44,45 +44,47 @@
 
 ---
 
-## Benchmarks: Java TLC vs `warpspec` vs IronTLA
+## Benchmarks: Java TLC vs `warpspec 0.2.1` vs IronTLA
 
-All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.1.0** (Rust AOT model checker, both cold first-run and warm cached runner) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples) on Apple Silicon (`arm64`), verifying **100% exact exit codes and distinct state counts**.
+All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.2.1** (Cranelift JIT + C/Rust fallback, both cold first-run and warm cached) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples) plus `3.1 Chandy-Lamport` (`3.5M` generated / `604,236` distinct states) on Apple Silicon (`arm64`), verifying **100% exact exit codes and distinct state counts**.
 
-All 3 tools pass **12/12** benchmarks — and **IronTLA beats BOTH Java TLC and `warpspec` (even warm cached AOT Rust) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
+All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java TLC and `warpspec 0.2.1` (even warm cached Cranelift JIT) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
 
 <div align="center">
   <img src="docs/assets/benchmarks.png" alt="IronTLA vs Java TLC Wall-Clock Time and Peak RSS Benchmarks" width="100%" />
 </div>
 
-### Single-Worker (`-workers 1` / `--threads 1`, median of 3 runs)
+### Single-Worker (`-workers 1` / `--cpu --threads 1`, median of 3 runs)
 
-| Benchmark | Exit | Distinct | Java TLC (ms) | `warpspec` Cold (ms) | `warpspec` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` (Warm) | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
+| Benchmark | Exit | Distinct | Java TLC (ms) | `warpspec 0.2.1` Cold (ms) | `warpspec 0.2.1` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` (Warm) | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `hour_clock` | `0` | 12 | 610.7 | 2,192 | 12.8 | **5.60** | **109.1×** | **2.3×** | 124.1 / 4.3 / **1.84** |
-| `cigarette_smokers` | `0` | 6 | 637.5 | 2,349 | 13.3 | **7.00** | **91.1×** | **1.9×** | 125.4 / 4.6 / **1.94** |
-| `asynch_interface` | `0` | 12 | 613.2 | 2,159 | 12.9 | **5.41** | **113.4×** | **2.4×** | 122.5 / 4.4 / **1.88** |
-| `die_hard` | `12` | 14 | 607.8 | 2,209 | 13.8 | **5.44** | **111.6×** | **2.5×** | 124.4 / 4.6 / **1.92** |
-| `tcommit` | `0` | 34 | 607.4 | 2,241 | 13.5 | **5.79** | **104.9×** | **2.3×** | 122.5 / 4.7 / **1.91** |
-| `tcommit_deadlock` | `11` | 30 | 611.3 | 2,172 | 14.8 | **5.66** | **108.0×** | **2.6×** | 122.8 / 4.7 / **1.94** |
-| `dining_philosophers` | `0` | 58 | 695.5 | 2,443 | 16.3 | **7.03** | **98.9×** | **2.3×** | 140.3 / 5.2 / **2.77** |
-| `missionaries_and_cannibals` | `12` | 61 | 662.5 | 2,214 | 16.2 | **6.25** | **106.0×** | **2.6×** | 130.5 / 4.8 / **1.97** |
-| `echo` | `0` | 75 | 737.9 | 2,500 | 29.0 | **6.52** | **113.2×** | **4.5×** | 150.1 / 6.5 / **2.05** |
-| `two_phase` | `0` | 288 | 674.0 | 2,571 | 14.8 | **6.83** | **98.7×** | **2.2×** | 128.7 / 7.2 / **2.02** |
-| `simplified_paxos` | `0` | 1,207 | 1,596.1 | 25,267 | 1,219.3 | **52.54** | **30.4×** | **23.2×** | 441.2 / 54.4 / **6.80** |
-| `inner_fifo` | `0` | 3,864 | 726.1 | 2,414 | 22.1 | **12.28** | **59.1×** | **1.8×** | 144.3 / 61.5 / **2.62** |
-| **Total (all 12 specs)** | — | — | **8,780.0** | **50,731** | **1,388.8** | **126.4** | **69.5×** | **11.0×** | — |
+| `hour_clock` | `0` | 12 | 710.2 | 30.7 | 16.61 | **6.09** | **116.7×** | **2.7×** | 120.3 / 10.1 / **1.89** |
+| `cigarette_smokers` | `0` | 6 | 674.3 | 39.1 | 21.27 | **6.87** | **98.2×** | **3.1×** | 121.2 / 11.0 / **1.98** |
+| `asynch_interface` | `0` | 12 | 663.7 | 33.6 | 19.67 | **6.30** | **105.3×** | **3.1×** | 120.3 / 10.5 / **1.91** |
+| `die_hard` | `12` | 14 | 664.3 | 37.6 | 21.53 | **6.23** | **106.6×** | **3.5×** | 124.2 / 11.5 / **1.95** |
+| `tcommit` | `0` | 34 | 648.4 | 44.9 | 21.77 | **6.28** | **103.2×** | **3.5×** | 123.0 / 11.7 / **1.94** |
+| `tcommit_deadlock` | `11` | 30 | 637.5 | 42.8 | 24.80 | **7.30** | **87.3×** | **3.4×** | 123.0 / 12.8 / **1.98** |
+| `dining_philosophers` | `0` | 58 | 729.7 | 97.3 | 40.60 | **9.14** | **79.8×** | **4.4×** | 140.6 / 23.6 / **2.86** |
+| `missionaries_and_cannibals` | `12` | 61 | 731.1 | 41.2 | 23.18 | **7.56** | **96.7×** | **3.1×** | 130.5 / 12.4 / **2.02** |
+| `echo` | `0` | 75 | 804.6 | 105.5 | 35.21 | **9.20** | **87.4×** | **3.8×** | 149.1 / 18.7 / **2.09** |
+| `two_phase` | `0` | 288 | 804.9 | 43.2 | 21.75 | **7.82** | **102.9×** | **2.8×** | 127.8 / 14.3 / **2.05** |
+| `simplified_paxos` | `0` | 1,207 | 1,718.7 | 2,246.1 | 725.88 | **60.87** | **28.2×** | **11.9×** | 439.9 / 265.8 / **6.91** |
+| `inner_fifo` | `0` | 3,864 | 736.6 | 54.8 | 27.62 | **12.32** | **59.8×** | **2.2×** | 146.2 / 23.3 / **2.66** |
+| **Total (all 12 specs)** | — | — | **9,524.2** | **2,816.7** | **999.9** | **146.0** | **65.2×** | **6.8×** | — |
 
-### Multi-Core Parallel BFS (`-workers 4` / `--threads 4`)
+### Multi-Core (`-workers 4` / `--threads 4`) & Large-Scale Stress (`3.1 Chandy-Lamport`)
 
-| Benchmark | Java TLC (ms) | `warpspec` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
-| :--- | ---: | ---: | ---: | ---: | ---: | :---: |
-| `simplified_paxos` | 1,158.3 | 1,231.0 | **51.08** | **22.7×** | **24.1×** | 435.7 / 54.4 / **14.39** |
-| `inner_fifo` | 699.8 | 21.6 | **10.13** | **69.1×** | **2.1×** | 146.4 / 61.7 / **10.41** |
+| Benchmark | Workers | Java TLC (ms) | `warpspec 0.2.1` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `simplified_paxos` | `4` | 1,193.5 | 722.27 | **46.59** | **25.6×** | **15.5×** | 435.2 / 266.1 / **22.50** |
+| `inner_fifo` | `4` | 733.1 | 31.08 | **56.29** | **13.0×** | 0.6× | 146.1 / 23.4 / **17.69** |
+| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `1` | 245,019.1 | `TIMEOUT` | **5,741.9** | **42.7×** | — | 3,085.6 / — / **453.8** |
+| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `4` | 198,061.3 | `TIMEOUT` | **4,347.3** | **45.6×** | — | 3,008.0 / — / **464.3** |
 
 > **Takeaways & Footprint:**
-> - **Cold first-run:** **126.4 ms** total vs `warpspec` **50,731 ms** (**401×** faster — zero `cargo`/`rustc` AOT compile wait) and Java TLC **8,780.0 ms** (**69.5×** faster).
-> - **Warm cached AOT:** **11.0×** faster total than `warpspec` (**23.2×–24.1×** faster on `simplified_paxos`), with **2.2×–23.5× lower peak RSS** (`2.62 MB` vs `61.5 MB` on `inner_fifo`; `6.80 MB` vs `54.4 MB` on `simplified_paxos`).
-> - **Binary size:** `460 KB` standalone `no_std` binary (`0` libc symbols) vs `warpspec` `5.8 MB` (`warpspec` + `tla-gpu-gen`, requires `cargo`/`rustc` at runtime) vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
+> - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
+> - **Large-Scale Stress (`3.1 Chandy-Lamport`):** **42.7×** faster than Java TLC at `-workers 1` (**45.6×** at `-workers 4`) with **6.5×–6.8× lower peak RSS**; `warpspec 0.2.1` timed out in `tla-gpu-gen` codegen (`>7m42s`, `>3.2 GB` RAM).
+> - **Binary size:** `477 KB` standalone `no_std` binary (`0` libc symbols) vs `warpspec 0.2.1` `29.2 MB` (`warpspec` `20.7 MB` + `tla-gpu-gen` `8.5 MB`) vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
 
 ---
 
