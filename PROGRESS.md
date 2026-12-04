@@ -243,3 +243,4 @@ Resolved all 7 remaining models in `vendor/tla-examples/specifications/` to reac
   - `21` `IRON_ONLY_OK` (`CommunityModules` specs where standalone Java TLC failed).
   - `37` TLC-skipped specs completed cleanly `<=15s` (including `28` exact `manifest.json` `distinctStates` matches + `ewd998/EWD998ChanTrace` `rc=0`).
   - `47` huge/multi-minute specs exploring cleanly past `15s`.
+- **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix (`88` TLC parity, `25` manifest parity, `24` IronTLA-only, `7` completed `<=15s`, `48` exploring cleanly `>15s`; `0` failures, `0` errors, `0` crashes, `0` divergences) to `README.md`.
