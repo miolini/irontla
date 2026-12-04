@@ -183,7 +183,9 @@ In addition to full TLC v1.7.4 flag compatibility (including `-dfid <N>`, `-chec
 | Flag | Argument | Semantics |
 | :--- | :--- | :--- |
 | `-workers auto` | *(keyword)* | Queries available CPU cores via `@sys_ncpu()` (Darwin `SYS_sysctl` / Linux `sched_getaffinity` / Win32 `GetSystemInfo`), clamped to `min(ncpu, 8)`, and runs the persistent futex-synchronized parallel BFS worker pool (supporting `PROPERTY` liveness). |
-| `-noTrace` | *(none)* | Enables frontier-only ping-pong state arenas (`ping_arena` / `pong_arena`), reclaiming explored BFS levels immediately after each depth completes for minimal peak RSS (counterexample trace reconstruction is disabled). |
+| `-noTrace` | *(none)* | Enables frontier-only ping-pong state arenas (`ping_arena` / `pong_arena`), reclaiming explored BFS levels immediately after each depth completes for minimal peak RSS (automatically disabled when `PROPERTY` or `-dump dot` requires states for post-BFS checking). |
+| `-TLA-Library` | `<dir1:dir2:...>` | Additional colon-separated search directories for `EXTENDS`/`INSTANCE` modules (searched after spec directory; also honors `TLA_LIBRARY` environment variable via `@sys_getenv`). |
+| `-checkpoint` | `<minutes\|path>` | Saves periodic checkpoints every `<minutes>` (default `irontla.ckpt`) or writes an explicit binary BFS snapshot to `<path>`. |
 | `--aot` | `<out.ll>` | Invokes IronTLA's AOT spec-to-LLVM-IR compiler (`@codegen_emit_ll` in `src/codegen.ll`) to emit a standalone compilable LLVM IR module (`@aot_init_native`/`@aot_next_native`) for the loaded spec & config, exiting `0` on success. |
 | `-diskfp` | `<path>` | Uses a file-backed `mmap` SwissTable fingerprint set (`@fp_set_init_file`) for multi-GB state spaces. |
 | `-disktrace` | `<path>` | Backs the `(fp, parent_idx, depth, action_sym, action_line)` trace store on disk via `@sys_ftruncate` + `@sys_mmap_file` (`MAP_SHARED`). |

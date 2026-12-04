@@ -51,7 +51,7 @@ All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4*
 All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java TLC and `warpspec 0.2.1` (even warm cached Cranelift JIT) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
 
 <div align="center">
-  <img src="docs/assets/benchmarks.png" alt="IronTLA vs Java TLC Wall-Clock Time and Peak RSS Benchmarks" width="100%" />
+  <img src="docs/assets/benchmarks.png" alt="3-Way Benchmarks: Java TLC v1.7.4 vs warpspec 0.2.1 vs IronTLA (Wall-Clock Time, Peak RSS, and Chandy-Lamport Stress)" width="100%" />
 </div>
 
 ### Single-Worker (`-workers 1` / `--cpu --threads 1`, median of 3 runs)
@@ -98,9 +98,9 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 | **Zero-Copy Streaming BFS & DFID** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet`, plus `-dfid <N>`, true mid-BFS binary `-checkpoint`/`-recover` (full `%FpSet` + frontier `%Val` codec), and `-disktrace <path>` `mmap` trace store. |
 | **Scalar Pools & Record Hash-Consing** | Static canonical pools for `Bool`, small `Int`, `Str`, `ModelVal` + lock-free 4096-slot `MAP_SHARED` hash-consing for canonical-scalar `VAL_RECORD`s (1-cycle pointer equality & zero-copy sharing). |
 | **Factored Product-Group Symmetry** | Union-find decomposition `G = G0 × G1`, `%Val.flags` model-free subtree pruning, `<4 x i64>` SIMD per-element orbit cache (NEON / AVX2 `vpaddq` / RVV `vadd.vv`), plus O(\|state\|) canonical first-appearance fallback for `\|G\| > 256`. |
-| **Persistent Multi-Core Pool** | Raw OS `fork`/`clone` (and Win32 `CreateThread`/`CreateEventA`) + `MAP_SHARED` lock-free `cmpxchg` `%FpSet` + Darwin `ulock`/Linux `futex`/Win32 `Event` barriers, lazy fork (`frontier >= 64`), guided self-scheduling, `PROPERTY` liveness support under `-workers N`, and CPU auto-detection. |
-| **Nested LTL, Liveness & Refinement** | Tarjan SCC liveness checking (`<>`, `[]<>`, `<>[]`, `~>`, `[](P => <>Q)`, `(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, `<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, quantified `\A e \in S : <temporal>`, action liveness `[]<><<A>>_v`, `<>[] [A]_v`) with `WF_v(A)`/`SF_v(A)` & quantified fairness `\A e \in S : WF/SF_v(A(e))`, fail-loud `EC=75` on unsupported temporal `PROPERTY` nodes (never silent exit `0`), action-named traces (`<ActionName line L of module Mod>`), `-generateSpecTE`, and refinement mapping (`PROPERTY M!Spec`). |
-| **Full Drop-In TLA+ Toolchain** | Multi-process `fair process` PlusCal + `procedure`/`call`/`return` + `||` parallel assignment + `macro` + C-syntax `{ ... }` + in-place translation replacement, user infix (`++`, `--`, `&`, `|`, `^^`, `\oplus`) & postfix (`^+`, `^*`), SANY level + action-invariant checks (`EC=150`), recursive declaration arity validation, TLAPS proof skip, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), companion tools (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), and full-spec `--aot <out.ll>` (`@aot_init_native`/`@aot_next_native`). |
+| **Persistent Multi-Core Pool** | Raw OS `fork`/`clone` (and Win32 `CreateThread`/`CreateEventA`) + barrier-grown `MAP_SHARED` lock-free `%FpSet` (`@fp_set_grow_shared`, 2M initial slots -> grows 2× at level barriers) + parallel transition-graph pass (`@checker_graph_pass_par`, **1.80×** speedup on `Chandy-Lamport` with `PROPERTY`) + Darwin `ulock`/Linux `futex`/Win32 `Event` barriers. |
+| **Nested LTL, Liveness & Refinement** | Tarjan SCC liveness checking (`<>`, `[]<>`, `<>[]`, `~>`, `[](P => <>Q)`, `(<>[]P) => ([]<>Q)`, `[](P => (Q ~> R))`, arbitrary `K`-stage nested `<>(P0 /\ <>(P1 /\ ...))`, `[]<>(P /\ []<>Q)`, quantified `\A e \in S : <temporal>`, `WF`/`SF` as `PROPERTY`, action liveness `[]<><<A>>_v`, `<>[] [A]_v`), fail-loud `EC=75` on unsupported temporal `PROPERTY` nodes, full TLC trace spans (`<ActionName line L1, col C1 to line L2, col C2 of module Mod>`), `-generateSpecTE`, and refinement mapping (`PROPERTY M!Spec`). |
+| **Full Drop-In TLA+ Toolchain** | Multi-process `fair`/`fair+` (`SF_`) PlusCal + `procedure`/`call`/`return` + `||` + nested `either`/`with` in `while` + C-syntax `goto` + in-place replacement, `-TLA-Library` / `TLA_LIBRARY`, numeric `-checkpoint <minutes>`, SANY level/arity/action-inv checks (`EC=150`), TLAPS skip, `CommunityModules` (`SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), companion tools (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), multi-platform CI, and `--aot <out.ll>`. |
 
 ---
 
@@ -114,35 +114,35 @@ flowchart LR
     Parser --> Codegen["codegen.ll<br/>--aot Spec-to-LLVM-IR"]
     Eval <--> Value["value.ll<br/>Scalar Pools + Hash-Consing + Bitsets"]
     Eval --> Checker["checker.ll<br/>SwissTable + Factored Symmetry + Futex Pool"]
-    Checker --> Runtime["runtime/sys_*.ll<br/>Raw Syscalls: arm64 / x86_64 / riscv64 (0 libc)"]
+    Checker --> Runtime["runtime/sys_*.ll<br/>Raw Syscalls: arm64 / x86_64 / riscv64 / win64 (0 libc)"]
 ```
 
 <details>
-<summary><strong>Module Breakdown (19 pure <code>.ll</code> files, 45,209 lines)</strong></summary>
+<summary><strong>Module Breakdown (19 pure <code>.ll</code> files, 50,538 lines)</strong></summary>
 
 <br />
 
 | Module | Lines | Responsibility |
 | :--- | ---: | :--- |
-| [`runtime/sys_arm64_darwin.ll`](runtime/sys_arm64_darwin.ll) | 320 | Raw macOS arm64 `svc #0x80` syscalls, `cntvct_el0` `@sys_time_ms`, `ulock_wait`/`ulock_wake_all`, `sysctl`, and `_start` |
-| [`runtime/sys_x86_64_darwin.ll`](runtime/sys_x86_64_darwin.ll) | 325 | Raw macOS x86_64 `syscall` (`0x2000000 + nr`, `~{flags}` clobber, `SYS_gettimeofday` `@sys_time_ms`, `SYS_ulock_*`, `SYS_sysctl`) and Mach-O `_start` |
-| [`runtime/sys_x86_64_linux.ll`](runtime/sys_x86_64_linux.ll) | 310 | Raw Linux x86_64 `syscall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `futex`, `sched_getaffinity`+`ctpop`, `exit_group`) and static ELF `_start` trampoline |
-| [`runtime/sys_riscv64_linux.ll`](runtime/sys_riscv64_linux.ll) | 310 | Raw Linux riscv64 `ecall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `clone(SIGCHLD)`, `futex`, `sched_getaffinity`+`ctpop`, Zihintpause) and static ELF `_start` trampoline |
-| [`runtime/sys_x86_64_windows.ll`](runtime/sys_x86_64_windows.ll) | 521 | Win64 `no_std` backend (`x86_64-pc-windows-msvc`, 0 CRT/libc): strictly 22 `kernel32.dll` Win32 APIs (incl. `CreateThread`, `CreateEventA`, `GetTickCount64`), Event-backed `@sys_ulock_*`, `@start` CLI parser, and native `@__chkstk` |
-| [`runtime/mem.ll`](runtime/mem.ll) | 543 | `mmap`-backed auto-chaining `%Arena` (256 MB demand chunks past 16 GB), growable `%Buf`, and `"no-builtins"` memory/string primitives |
+| [`runtime/sys_arm64_darwin.ll`](runtime/sys_arm64_darwin.ll) | 333 | Raw macOS arm64 `svc #0x80` syscalls, `cntvct_el0` `@sys_time_ms`, `@sys_get_envp`, `ulock_wait`/`ulock_wake_all`, `sysctl`, and `_start` |
+| [`runtime/sys_x86_64_darwin.ll`](runtime/sys_x86_64_darwin.ll) | 337 | Raw macOS x86_64 `syscall` (`0x2000000 + nr`, `~{flags}` clobber, `SYS_gettimeofday` `@sys_time_ms`, `@sys_get_envp`, `SYS_ulock_*`, `SYS_sysctl`) and Mach-O `_start` |
+| [`runtime/sys_x86_64_linux.ll`](runtime/sys_x86_64_linux.ll) | 322 | Raw Linux x86_64 `syscall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `@sys_get_envp`, `futex`, `sched_getaffinity`+`ctpop`, `exit_group`) and static ELF `_start` trampoline |
+| [`runtime/sys_riscv64_linux.ll`](runtime/sys_riscv64_linux.ll) | 322 | Raw Linux riscv64 `ecall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `@sys_get_envp`, `clone(SIGCHLD)`, `futex`, `sched_getaffinity`+`ctpop`, Zihintpause) and static ELF `_start` trampoline |
+| [`runtime/sys_x86_64_windows.ll`](runtime/sys_x86_64_windows.ll) | 526 | Win64 `no_std` backend (`x86_64-pc-windows-msvc`, 0 CRT/libc): strictly 22 `kernel32.dll` Win32 APIs (incl. `CreateThread`, `CreateEventA`, `GetTickCount64`), Event-backed `@sys_ulock_*`, `@start` CLI parser, and native `@__chkstk` |
+| [`runtime/mem.ll`](runtime/mem.ll) | 609 | `mmap`-backed auto-chaining `%Arena` (256 MB demand chunks past 16 GB), overflow-safe growable `%Buf`, `@sys_getenv`, and `"no-builtins"` memory/string primitives |
 | [`runtime/io.ll`](runtime/io.ll) | 329 | Buffered stdout/stderr writer, `i64`/`u64` formatting, file reader, and `str_to_i64` |
-| [`runtime/hash.ll`](runtime/hash.ll) | 1,090 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
+| [`runtime/hash.ll`](runtime/hash.ll) | 1,185 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, barrier-grown shared `%FpSet` (`@fp_set_grow_shared`), lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
 | [`src/abi.ll`](src/abi.ll) | 309 | Shared zero-padding LLVM IR struct layouts, enum constants, and size verification |
-| [`src/lexer.ll`](src/lexer.ll) | 1,951 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, layout-sensitive `/\` and `\/`, digit-prefixed identifiers, backslash & parenthesized infix ops `(+)`, `(-)`, `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
-| [`src/parser.ll`](src/parser.ll) | 4,410 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`ACTION_CONSTRAINT`, `VIEW`, `ALIAS`, `POSTCONDITION`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip, postfix `^+`/`^*`) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
-| [`src/pcal.ll`](src/pcal.ll) | 2,596 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair process`, `procedure`/`call`/`return`, `||` parallel assignment, `macro` expansion, in-place `BEGIN/END TRANSLATION` replacement) |
+| [`src/lexer.ll`](src/lexer.ll) | 2,021 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, CRLF `\r\n`, layout-sensitive `/\` and `\/`, digit-prefixed identifiers, backslash & parenthesized infix ops `(+)`, `(-)`, `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
+| [`src/parser.ll`](src/parser.ll) | 4,606 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`%AstSpan` `@ast_get_span`, `col_stack[64]` & 512-level expr depth guards, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
+| [`src/pcal.ll`](src/pcal.ll) | 2,662 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair`/`fair+`, `procedure`/`call`/`return`, `||` parallel assignment, nested `either`/`with` in `while`, C-syntax `goto`, `macro`, in-place `BEGIN/END TRANSLATION` replacement) |
 | [`src/tlatex.ll`](src/tlatex.ll) | 318 | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` directly via raw syscalls |
-| [`src/value.ll`](src/value.ll) | 4,698 | Canonical TLA+ dynamic values, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and pointer-sharing deep copy with allocation-failure propagation |
-| [`src/eval.ll`](src/eval.ll) | 15,023 | Expression & action-property evaluator, `RECURSIVE` ops, call-by-name state-var params (`Lose(msgQ)`), `1..n` canonical `VAL_SEQ`, sub-module/enclosing-module `INSTANCE` lookup, lazy `UNION`/`FUNC_SET`/`MODULE_REF`, constant `RandomElement` caching, tuple-domain functions & multi-arg `EXCEPT`, `M!Spec` refinement, `CommunityModules`, checked `Cardinality`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
-| [`src/checker.ll`](src/checker.ll) | 10,473 | Zero-copy streaming BFS, `-dfid <N>`, recursive `PROPERTY` expander & Tarjan SCC liveness (modes `1..18`: `P => <>Q`, `[](P => []Q)`, `P => []Q`, `([]P) => <>Q`, `[](P => <>[]Q)`, `WF`/`SF` as `PROPERTY`, `([]<>P) \/ ([]<><<A>>_v)`, multi-bound quantified fairness, state-level `[]P` checked once per distinct state), refinement `M!Spec`, true mid-BFS `-checkpoint`/`-recover`, `-disktrace <path>`, action-named traces + `-generateSpecTE`, `-coverage <N>`, factored symmetry, persistent futex worker pool, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
+| [`src/value.ll`](src/value.ll) | 4,793 | Canonical TLA+ dynamic values, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and null-safe pointer-sharing deep copy |
+| [`src/eval.ll`](src/eval.ll) | 16,251 | Expression & action-property evaluator, `RECURSIVE` ops, call-by-name state-var params (`Lose(msgQ)`), `1..n` canonical `VAL_SEQ`, sub-module/enclosing-module `INSTANCE` lookup, lazy `UNION`/`FUNC_SET`/`MODULE_REF`, constant `RandomElement` caching, `CommunityModules` (`SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `VAL_SEQ` fast-path `Tail`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
+| [`src/checker.ll`](src/checker.ll) | 11,541 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`), recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..18`, `WF`/`SF` as `PROPERTY`, state-level `[]P` optimization), refinement `M!Spec`, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, barrier-grown shared `%FpSet` worker pool, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
-| [`src/main.ll`](src/main.ll) | 1,975 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
-| [`runtime/test_main.ll`](runtime/test_main.ll) | 601 | Self-contained `no_std` runtime test suite (syscalls, arenas, SwissTable, disk-backed `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `sys_ncpu`) |
+| [`src/main.ll`](src/main.ll) | 2,121 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
+| [`runtime/test_main.ll`](runtime/test_main.ll) | 681 | Self-contained `no_std` runtime test suite (syscalls, auto-chaining arenas, SwissTable, disk-backed & barrier-grown shared `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `@sys_time_ms`, `@sys_getenv`, `sys_ncpu`) |
 
 </details>
 
@@ -150,12 +150,12 @@ flowchart LR
 
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
-| `arm64-darwin` | `build/irontla` | 476 KB | **0** | Mach-O arm64 | **90/90 (100.0%) `tlaplus/Examples` PASS** + **86/86 regression PASS** (`verify.sh` 12/12, `test_dropin.sh` 25/25, `test_all_gaps.sh` 22/22, `test_wave3.sh` 25/25, `test_liveness_oom.sh` 2/2); NEON SwissTable + `<4 x i64>` orbit SIMD |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 490 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`); AVX2/BMI2/POPCNT |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | 489 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, raw `syscall` |
-| `riscv64-linux` | `build/irontla-riscv64-linux` | 347 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, raw `ecall` |
-| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 348 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 605 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 21 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
+| `arm64-darwin` | `build/irontla` | 477 KB | **0** | Mach-O arm64 | **90/90 (100.0%) `tlaplus/Examples` PASS** + **118/118 regression PASS** across all 9 suites; NEON SwissTable + `<4 x i64>` orbit SIMD |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 487 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | 489 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
+| `riscv64-linux` | `build/irontla-riscv64-linux` | 387 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
+| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 388 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
+| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 499 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
 - [`docs/architecture.md`](docs/architecture.md): Struct layouts, GEP indices, and cross-module ABI
@@ -170,7 +170,7 @@ For full ABI specs, memory layouts, and syscall conventions, see:
 **Requirements:** Homebrew LLVM (`/opt/homebrew/opt/llvm/bin/{llvm-as,llvm-link,opt,llc}` + `ld.lld` for Linux ELFs) and Xcode Command Line Tools (`/usr/bin/clang` for macOS Mach-O).
 
 ```sh
-# 1. Build default arm64-darwin LTO binary (build/irontla, 460 KB)
+# 1. Build default arm64-darwin LTO binary (build/irontla, 477 KB)
 make
 
 # 2. Build & verify 0 undefined libc/CRT symbols across ALL 6 targets (arm64, x86_64, riscv64, win64)
@@ -204,7 +204,8 @@ make test-runtime TARGET=x86_64-darwin
 | `-workers <N\|auto>` | Number of BFS workers (`auto` detects host CPUs via `SYS_sysctl`) |
 | `-deadlock` | Disable deadlock checking (overrides `CHECK_DEADLOCK TRUE`) |
 | `-depth <N>` / `-dfid <N>` | Bound simulation/BFS depth or run depth-first iterative deepening (`-dfid <N>`) |
-| `-checkpoint <path>` / `-recover <path>` | Save and restore binary BFS state-graph checkpoints |
+| `-checkpoint <min\|path>` / `-recover <path>` | Periodic or explicit binary BFS checkpoint save & recovery |
+| `-TLA-Library <dir1:dir2:...>` | Additional search directories for `EXTENDS`/`INSTANCE` modules (also honors `TLA_LIBRARY` env var) |
 | `-coverage <N>` | Print per-action disjunct firing counts (`The coverage statistics: ...`) |
 | `-noTrace` | Frontier-only ping-pong state arenas (reclaims explored states each level) |
 | `-diskfp <path>` / `-disktrace <path>` | Disk-backed `mmap` SwissTable fingerprint set & disk-backed trace store |
@@ -242,7 +243,7 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 
 IronTLA now retains each `RECURSIVE` declaration's declared arity and checks it against the operator definition during semantic analysis. A missing arity suffix is represented as an invalid declaration, so it cannot silently pass when the operator body is evaluated. Counterexample attribution also searches inside named operator calls before falling back to the wrapper name, helping traces identify the specific action that produced a transition.
 
-Liveness graph and SCC storage use a dedicated arena sized from the state and edge counts. Allocation failure or an unsupported size produces a liveness diagnostic and exit code 152. The reported 16 million state crash model has not yet been supplied for end to end verification. Trace labels include an action name and line when identified; full source column ranges are not currently printed. See [PROGRESS.md](PROGRESS.md) for validation details.
+Liveness graph and SCC storage use a dedicated arena sized from the state and edge counts. Allocation failure or an unsupported size produces a liveness diagnostic and exit code 152. The reported 16 million state crash model has not yet been supplied for end to end verification. Trace labels include the concrete action name and full source span (`line L1, col C1 to line L2, col C2 of module Mod` via `@ast_get_span`). See [PROGRESS.md](PROGRESS.md) for validation details.
 
 ### Lambda scope in higher order operators
 

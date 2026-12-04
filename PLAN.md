@@ -9,7 +9,7 @@ Match IronTLA's verdicts and state-space behavior with the 27 same-named models 
 - All 23 one-worker TLC runs that completed within 30 seconds had matching IronTLA verdicts. TLC's four-worker `library` run also completed successfully and matched IronTLA's verdict and distinct-state count.
 - The reported Append crash no longer reproduces: the invalid `Cardinality(sequence)` model fails with a type error, and a corrected `Len` plus `Append` model passes 12 repeated runs.
 - Nested quantified liveness, implicit stuttering for the upstream `wire` case, constants-only model configuration behavior, and module/file name validation are covered by fixes and regressions.
-- The main regression suites pass on macOS arm64. Full results are recorded in `PROGRESS.md` and `docs/upstream-issue1-sweep.md`.
+- The main regression suites (**118/118 PASS** across 9 suites) and the full 192-model `tlaplus/Examples` sweep (**90/90 = 100.0%** of TLC-completable models + 3 IronTLA-only passes) pass on macOS arm64; `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) passes across `-workers 1` (`5.74s`), `-workers 2` (`5.65s`), `-workers 4` (`4.35s`), and `-noTrace`. Full results are recorded in `PROGRESS.md` and `docs/upstream-issue1-sweep.md`.
 
 ## Remaining work
 
