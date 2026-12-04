@@ -29,6 +29,7 @@ declare i32  @WaitForSingleObject(ptr, i32)
 declare ptr  @CreateEventA(ptr, i32, i32, ptr)
 declare i32  @SetEvent(ptr)
 declare i32  @ResetEvent(ptr)
+declare i64  @GetTickCount64()
 
 ; File descriptor table mapping POSIX-style fd (3..63) -> Win32 HANDLE
 @g_win_fds = internal global [64 x ptr] zeroinitializer, align 8
@@ -407,6 +408,12 @@ entry:
   %gt16 = icmp sgt i32 %r1, 16
   %r2 = select i1 %gt16, i32 16, i32 %r1
   ret i32 %r2
+}
+
+define i64 @sys_time_ms() {
+entry:
+  %ms = call i64 @GetTickCount64()
+  ret i64 %ms
 }
 
 define void @sys_exit(i32 %code) noreturn {

@@ -100,6 +100,7 @@ declare void @sys_sched_yield()
 declare i32  @sys_ulock_wait(ptr, i32)
 declare i32  @sys_ulock_wake_all(ptr)
 declare void @sys_exit(i32) noreturn
+declare i64  @sys_time_ms()
 
 declare ptr  @rt_memcpy(ptr, ptr, i64)
 declare i32  @rt_memcmp(ptr, ptr, i64)
@@ -239,6 +240,10 @@ declare void @eval_clear_state_cache()
 @.str_dot_semi       = private unnamed_addr constant [3 x i8] c";\0A\00"
 @.str_dot_ftr        = private unnamed_addr constant [3 x i8] c"}\0A\00"
 @.str_tool_starting  = private unnamed_addr constant [13 x i8] c"Starting...\0A\00"
+@.str_fin_in = private unnamed_addr constant [13 x i8] c"Finished in \00"
+@.str_fin_zero = private unnamed_addr constant [2 x i8] c"0\00"
+@.str_fin_min = private unnamed_addr constant [5 x i8] c"min \00"
+@.str_fin_s = private unnamed_addr constant [3 x i8] c"s\0A\00"
 @.str_tool_finished  = private unnamed_addr constant [17 x i8] c"Finished in 00s\0A\00"
 @.str_cov_hdr = private unnamed_addr constant [26 x i8] c"The coverage statistics:\0A\00"
 @.str_cov_end = private unnamed_addr constant [20 x i8] c"End of statistics.\0A\00"
@@ -5152,7 +5157,7 @@ entry:
   %p_pool_used = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 7
   %off = atomicrmw add ptr %p_pool_used, i64 4194304 monotonic, align 8
   %end = add i64 %off, 4194304
-  %oom = icmp sgt i64 %end, 268435456
+  %oom = icmp sgt i64 %end, 17179869184
   br i1 %oom, label %fail, label %ok
 
 ok:
@@ -5694,7 +5699,7 @@ store_perm:
 
   %p_ocnt = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 2
   %oidx = atomicrmw add ptr %p_ocnt, i64 1 monotonic, align 8
-  %out_full = icmp sge i64 %oidx, 262144
+  %out_full = icmp sge i64 %oidx, 33554432
   br i1 %out_full, label %w_oom, label %store_out
 
 store_out:
@@ -6041,6 +6046,7 @@ ret_null:
 ; -----------------------------------------------------------------------------
 define i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg) {
 entry:
+  %t0_ms = call i64 @sys_time_ms()
   call void @checker_tool_start(i64 2185, i64 0)
   call void @checker_tool_end_text(i64 2185)
   ; Scratch arena (256 MB demand-paged mmap) reset after every BFS state expansion
@@ -6314,7 +6320,9 @@ bfs_alloc_locals:
   %not_par = xor i1 %is_par, true
   %nt_flag = icmp ne i32 %no_trace, 0
   %nt_ok = and i1 %nt_flag, %not_par
-  %use_pingpong = and i1 %nt_ok, %not_fseq
+  %not_rec_g = xor i1 %record_graph, true
+  %nt_ok2 = and i1 %nt_ok, %not_rec_g
+  %use_pingpong = and i1 %nt_ok2, %not_fseq
   %use_pp_i32 = zext i1 %use_pingpong to i32
   %use_atomic = zext i1 %is_par to i32
   %graph_post = and i1 %record_graph, %is_par
@@ -6343,12 +6351,12 @@ chk_pp_init2:
   br i1 %use_pingpong, label %init_ping_pong, label %chk_par_init
 
 init_ping_pong:
-  %ping_rc = call i32 @arena_init(ptr %ping_arena, i64 134217728)
+  %ping_rc = call i32 @arena_init(ptr %ping_arena, i64 1073741824)
   %ping_err = icmp slt i32 %ping_rc, 0
   br i1 %ping_err, label %err_oom_early, label %init_pong
 
 init_pong:
-  %pong_rc = call i32 @arena_init(ptr %pong_arena, i64 134217728)
+  %pong_rc = call i32 @arena_init(ptr %pong_arena, i64 1073741824)
   %pong_err = icmp slt i32 %pong_rc, 0
   br i1 %pong_err, label %err_oom_early, label %chk_par_init
 
@@ -6365,24 +6373,24 @@ alloc_par_fp:
   store ptr %pctrl, ptr %par_ctrl_p, align 8
   %shared_fpset = getelementptr inbounds i8, ptr %pctrl, i64 128
   store ptr %shared_fpset, ptr %fpset_p, align 8
-  %fp_rc_par = call i32 @fp_set_init_shared(ptr %shared_fpset, i64 1048576)
+  %fp_rc_par = call i32 @fp_set_init_shared(ptr %shared_fpset, i64 67108864)
   %fp_err_par = icmp slt i32 %fp_rc_par, 0
   br i1 %fp_err_par, label %err_oom_early, label %alloc_par_front
 
 alloc_par_front:
-  %pfront = call ptr @sys_mmap_shared(i64 2097152)
+  %pfront = call ptr @sys_mmap_shared(i64 268435456)
   %pfront_null = icmp eq ptr %pfront, null
   br i1 %pfront_null, label %err_oom_fp, label %alloc_par_out
 
 alloc_par_out:
   store ptr %pfront, ptr %par_front_p, align 8
-  %pout = call ptr @sys_mmap_shared(i64 2097152)
+  %pout = call ptr @sys_mmap_shared(i64 268435456)
   %pout_null = icmp eq ptr %pout, null
   br i1 %pout_null, label %err_oom_fp, label %alloc_par_pool
 
 alloc_par_pool:
   store ptr %pout, ptr %par_out_p, align 8
-  %ppool = call ptr @sys_mmap_shared(i64 268435456)
+  %ppool = call ptr @sys_mmap_shared(i64 17179869184)
   %ppool_null = icmp eq ptr %ppool, null
   br i1 %ppool_null, label %err_oom_fp, label %init_parent_slab
 
@@ -6864,7 +6872,10 @@ spawn_done:
   br label %par_publish
 
 par_publish:
+  %front_oom = icmp sgt i64 %frontier, 33554432
+  br i1 %front_oom, label %exit_oom, label %par_publish_copy
 
+par_publish_copy:
   ; Publish current frontier slice into MAP_SHARED par_front_states
   %front_src = getelementptr inbounds ptr, ptr %sb_data_par, i64 %head
   %front_bytes = shl i64 %frontier, 3
@@ -7370,7 +7381,7 @@ bfs_print_success:
   call void @checker_tool_end(i64 2193)
   call void @checker_print_stats(i64 %fin_gen, i64 %fin_dist, i64 0, i64 %fin_depth)
   call void @checker_tool_start(i64 2186, i64 0)
-  call void @io_write_cstr(i32 1, ptr @.str_tool_finished)
+  call void @checker_print_finished_time(i64 %t0_ms)
   call void @checker_tool_end(i64 2186)
   br label %exit_cleanup
 
@@ -7465,7 +7476,7 @@ chk_pfront:
   br i1 %has_pfront, label %unmap_pfront, label %chk_pout
 
 unmap_pfront:
-  call i32 @sys_munmap(ptr %c_pfront, i64 2097152)
+  call i32 @sys_munmap(ptr %c_pfront, i64 268435456)
   br label %chk_pout
 
 chk_pout:
@@ -7474,7 +7485,7 @@ chk_pout:
   br i1 %has_pout, label %unmap_pout, label %chk_ppool
 
 unmap_pout:
-  call i32 @sys_munmap(ptr %c_pout, i64 2097152)
+  call i32 @sys_munmap(ptr %c_pout, i64 268435456)
   br label %chk_ppool
 
 chk_ppool:
@@ -7483,7 +7494,7 @@ chk_ppool:
   br i1 %has_ppool, label %unmap_ppool, label %final_free
 
 unmap_ppool:
-  call i32 @sys_munmap(ptr %c_ppool, i64 268435456)
+  call i32 @sys_munmap(ptr %c_ppool, i64 17179869184)
   br label %final_free
 
 final_free:
@@ -10470,4 +10481,59 @@ ret_ba:
   ret i1 true
 no:
   ret i1 false
+}
+
+
+; =============================================================================
+; Helper: @checker_print_finished_time(i64 %t0_ms)
+; Prints TLC-compatible "Finished in XXs\n" or "Finished in MMmin XXs\n".
+; =============================================================================
+define internal void @checker_print_finished_time(i64 %t0_ms) {
+entry:
+  %t1 = call i64 @sys_time_ms()
+  %d0 = sub i64 %t1, %t0_ms
+  %neg = icmp slt i64 %d0, 0
+  %d = select i1 %neg, i64 0, i64 %d0
+  %secs = sdiv i64 %d, 1000
+  call void @io_write_cstr(i32 1, ptr @.str_fin_in)
+  %ge60 = icmp sge i64 %secs, 60
+  br i1 %ge60, label %fmt_min, label %fmt_sec
+
+fmt_min:
+  %mins = sdiv i64 %secs, 60
+  %rem  = srem i64 %secs, 60
+  %m_lt10 = icmp slt i64 %mins, 10
+  br i1 %m_lt10, label %m_pad, label %m_val
+
+m_pad:
+  call void @io_write_cstr(i32 1, ptr @.str_fin_zero)
+  br label %m_val
+
+m_val:
+  call void @io_write_i64(i32 1, i64 %mins)
+  call void @io_write_cstr(i32 1, ptr @.str_fin_min)
+  %r_lt10 = icmp slt i64 %rem, 10
+  br i1 %r_lt10, label %r_pad, label %r_val
+
+r_pad:
+  call void @io_write_cstr(i32 1, ptr @.str_fin_zero)
+  br label %r_val
+
+r_val:
+  call void @io_write_i64(i32 1, i64 %rem)
+  call void @io_write_cstr(i32 1, ptr @.str_fin_s)
+  ret void
+
+fmt_sec:
+  %s_lt10 = icmp slt i64 %secs, 10
+  br i1 %s_lt10, label %s_pad, label %s_val
+
+s_pad:
+  call void @io_write_cstr(i32 1, ptr @.str_fin_zero)
+  br label %s_val
+
+s_val:
+  call void @io_write_i64(i32 1, i64 %secs)
+  call void @io_write_cstr(i32 1, ptr @.str_fin_s)
+  ret void
 }

@@ -24,6 +24,7 @@ declare void @sys_sched_yield()
 declare i32  @sys_ulock_wait(ptr %addr, i32 %val)
 declare i32  @sys_ulock_wake_all(ptr %addr)
 declare i32  @sys_ncpu()
+declare i64  @sys_time_ms()
 declare void @sys_exit(i32 %code) noreturn
 
 declare i32  @arena_init(ptr %arena, i64 %cap)
@@ -590,6 +591,39 @@ df_verify:
   call void @fp_set_free(ptr %dfset)
   call void @io_write_cstr(i32 1, ptr @.s_diskfp)
   call void @io_write_nl(i32 1)
+
+  ; 12. Monotonic wall-clock timer (@sys_time_ms) & auto-chaining %Arena (>1MB chunk)
+  %t0 = call i64 @sys_time_ms()
+  %c60 = icmp sgt i64 %t0, 0
+  call void @assert_true(i1 %c60, i64 60)
+  %t1 = call i64 @sys_time_ms()
+  %c61 = icmp sge i64 %t1, %t0
+  call void @assert_true(i1 %c61, i64 61)
+
+  %ca = alloca %Arena, align 8
+  %carc = call i32 @arena_init(ptr %ca, i64 1048576)
+  %c62 = icmp eq i32 %carc, 0
+  call void @assert_true(i1 %c62, i64 62)
+  %cp1 = call ptr @arena_alloc(ptr %ca, i64 600000)
+  %c63 = icmp ne ptr %cp1, null
+  call void @assert_true(i1 %c63, i64 63)
+  store i64 123456789, ptr %cp1, align 8
+  ; Second 600KB allocation exceeds 1MB initial chunk -> auto-chains 256MB chunk!
+  %cp2 = call ptr @arena_alloc(ptr %ca, i64 600000)
+  %c64 = icmp ne ptr %cp2, null
+  call void @assert_true(i1 %c64, i64 64)
+  store i64 987654321, ptr %cp2, align 8
+  %cv1 = load i64, ptr %cp1, align 8
+  %c65 = icmp eq i64 %cv1, 123456789
+  call void @assert_true(i1 %c65, i64 65)
+  %cv2 = load i64, ptr %cp2, align 8
+  %c66 = icmp eq i64 %cv2, 987654321
+  call void @assert_true(i1 %c66, i64 66)
+  call void @arena_reset(ptr %ca)
+  %cp3 = call ptr @arena_alloc(ptr %ca, i64 64)
+  %c67 = icmp ne ptr %cp3, null
+  call void @assert_true(i1 %c67, i64 67)
+  call void @arena_destroy(ptr %ca)
 
   call void @io_write_cstr(i32 1, ptr @.s_pass_all)
   call void @io_write_i64(i32 1, i64 %cnt)

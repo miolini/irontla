@@ -101,3 +101,29 @@ Added `tests/test_examples_full.sh` to discover and differentially verify all 19
 - `make clean && make all-targets && make test-runtime`: all 6 `no_std` targets (`arm64-darwin` 476 KB, `x86_64-darwin` 490 KB, `x86_64-linux` 489 KB, `riscv64-linux` 347 KB, `riscv64-linux-gc` 348 KB, `x86_64-windows` 605 KB Win64 COFF) built with **0 undefined libc/CRT symbols**; `make test-runtime` passed.
 - `./tests/test_examples_full.sh`: **90 / 90 (100.0%) PASS, 0 FAIL** across all TLC-completable models in the 192-model `tlaplus/Examples` corpus (exact exit code & distinct-state parity vs Java TLC v1.7.4), plus **3 IronTLA-only passes** where Java TLC lacked `CommunityModules` (**0 crashes, 0 timeouts, 0 mismatches**; 99 models skipped by Java TLC due to >8s timeout, `TLAPS`, or missing external modules).
 - Regression suites (**86/86 PASS, 0 failed**): `./tests/verify.sh` (**12/12**), `./tests/test_dropin.sh` (**25/25**), `./tests/test_all_gaps.sh` (**22/22**), `./tests/test_wave3.sh` (**25/25**, including `RecArity`, `MultiActionTrace`, and 110k-state `LargeLiveness`), and `./tests/test_liveness_oom.sh` (**2/2**).
+
+## Multi-worker OOM, wall-clock timer, and large state-space fixes (`kevburnsjr/tla-plus` `3.1 Chandy-Lamport`)
+
+Investigated and resolved all 3 issues reported on `kevburnsjr/tla-plus` (`distributed-algorithms/3.1 Chandy-Lamport`):
+
+1. **Real wall-clock `"Finished in ..."` timer (`runtime/sys_*.ll`, `src/checker.ll`)**:
+   - Exported `@sys_time_ms() -> i64` across all 5 OS backends with 0 libc/CRT symbols (`arm64-darwin` `cntvct_el0`/`cntfrq_el0`, `x86_64-darwin` `SYS_gettimeofday`, `x86_64-linux` [228] & `riscv64-linux` [113] `SYS_clock_gettime(CLOCK_MONOTONIC)`, `x86_64-windows` `GetTickCount64` from `kernel32.dll`).
+   - Replaced hardcoded `"Finished in 00s"` with `@checker_print_finished_time(t0_ms)` formatting `Finished in XXs` (or `MMmin XXs` for `>= 60s`).
+2. **Fixed `-workers 2` / `-workers N` immediate OOM (`src/checker.ll`)**:
+   - Bumped demand-paged `MAP_SHARED` parallel BFS reservations in `init_par_mem`: `@fp_set_init_shared` `1M -> 64M` slots (`~56M` distinct states), `par_front`/`par_out` `2 MB -> 256 MB` (`33.5M` pointers each + bounds check in `par_publish`), and `par_pool` `256 MB -> 16 GB`.
+3. **Large state-space scaling past 16 GB & null safety (`runtime/mem.ll`, `runtime/sys_*_linux.ll`, `src/value.ll`, `src/checker.ll`, `src/main.ll`)**:
+   - Upgraded `%Arena` (`cap >= 1 MB`) to auto-chain `256 MB` `mmap` chunks using a 24-byte `"ARENACHN"` header `{ magic, prev_base, prev_cap }` (zero `%Arena` ABI change; `@arena_reset` unwinds to root chunk; `@arena_destroy` frees all chunks; tiny/synthetic worker slabs stay fixed-cap).
+   - Added Linux `MAP_NORESERVE` (`0x4000`) on anonymous mappings (`sys_x86_64_linux.ll`, `sys_riscv64_linux.ll`).
+   - Added `null` guards after `@arena_alloc` in `src/value.ll` (`@val_make_*`) so true physical OOM propagates cleanly instead of `SIGSEGV`.
+   - Guarded `-noTrace` ping-pong reclamation when `cfg->num_props > 0` (or `-dump dot`) so post-BFS liveness checking retains required states.
+
+### Validation
+
+- `make clean && make all-targets && make test-runtime`: all 6 `no_std` targets built with **0 undefined libc/CRT symbols**; `make test-runtime` passed on both `arm64-darwin` and `x86_64-darwin` (including `@sys_time_ms()` and multi-chunk auto-chaining `%Arena`).
+- Regression suites: `./tests/verify.sh` (**12/12**), `./tests/test_dropin.sh` (**25/25**), `./tests/test_all_gaps.sh` (**22/22**), `./tests/test_wave3.sh` (**25/25**), `./tests/test_liveness_oom.sh` (**2/2**).
+- `kevburnsjr/tla-plus` `3.1 Chandy-Lamport` (`3,500,791` generated, `604,236` distinct, depth `28`, `rc=0`):
+  - `arm64 -workers 1`: `5.07s` (`Finished in 05s`, 453.8 MB RSS)
+  - `arm64 -workers 2`: `6.62s` (`Finished in 06s`, 959.3 MB RSS)
+  - `arm64 -workers 4`: `5.12s` (`Finished in 05s`, 962.4 MB RSS)
+  - `arm64 -noTrace`: `rc=0` (`Finished in 05s`)
+  - `x86_64-darwin -workers 2` (Rosetta 2): `11.18s` (`Finished in 10s`, 959.7 MB RSS)

@@ -276,6 +276,34 @@ fallback:
   ret i32 4
 }
 
+; Wall-clock time in milliseconds via Darwin SYS_gettimeofday (0x2000074 = 33554548)
+; Darwin x86_64 gettimeofday(&tv, NULL, NULL) returns tv_sec in rax, tv_usec in rdx (and writes tv).
+define i64 @sys_time_ms() {
+entry:
+  %tv = alloca [2 x i64], align 8
+  %p0 = getelementptr inbounds [2 x i64], ptr %tv, i64 0, i64 0
+  %p1 = getelementptr inbounds [2 x i64], ptr %tv, i64 0, i64 1
+  store i64 0, ptr %p0, align 8
+  store i64 0, ptr %p1, align 8
+  %res = call { i64, i64 } asm sideeffect
+    "syscall\0Ajnc 1f\0Axorl %eax, %eax\0Axorl %edx, %edx\0A1:",
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554548, ptr %tv, ptr null, ptr null)
+  %r_sec = extractvalue { i64, i64 } %res, 0
+  %r_usec = extractvalue { i64, i64 } %res, 1
+  %has_reg = icmp sgt i64 %r_sec, 0
+  %m_sec = load i64, ptr %p0, align 8
+  %m_usec = load i64, ptr %p1, align 8
+  %sec = select i1 %has_reg, i64 %r_sec, i64 %m_sec
+  %usec_raw = select i1 %has_reg, i64 %r_usec, i64 %m_usec
+  %usec32 = trunc i64 %usec_raw to i32
+  %usec = sext i32 %usec32 to i64
+  %sec_ms = mul i64 %sec, 1000
+  %sub_ms = sdiv i64 %usec, 1000
+  %ms = add i64 %sec_ms, %sub_ms
+  ret i64 %ms
+}
+
 ; SYS_exit = 0x2000001
 define void @sys_exit(i32 %code) noreturn {
 entry:

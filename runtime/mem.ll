@@ -171,6 +171,9 @@ entry:
 
 ; ---------------------------------------------------------------------------
 ; Arena Allocator (mmap-backed bump allocator, 8-byte aligned, zero-init)
+; Arenas initialized with cap >= 1 MB auto-chain 256 MB mmap chunks on overflow
+; using a 24-byte header { magic, prev_base, prev_cap } at chunk offset 0
+; (zero %Arena ABI change; tiny/synthetic worker slabs remain fixed-cap).
 ; ---------------------------------------------------------------------------
 
 define i32 @arena_init(ptr %arena, i64 %cap) {
@@ -189,6 +192,22 @@ ok:
   %p_base = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 0
   %p_used = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 1
   %p_cap  = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 2
+  %chainable = icmp sge i64 %aligned, 1048576
+  br i1 %chainable, label %init_chain, label %init_fixed
+
+init_chain:
+  ; Header: [0]=magic ("ARENACHN"=4706902966564560974), [8]=prev_base(null), [16]=prev_cap(0)
+  store i64 4706902966564560974, ptr %base, align 8
+  %pb_p = getelementptr inbounds i8, ptr %base, i64 8
+  %pc_p = getelementptr inbounds i8, ptr %base, i64 16
+  store ptr null, ptr %pb_p, align 8
+  store i64 0, ptr %pc_p, align 8
+  store ptr %base, ptr %p_base, align 8
+  store i64 24, ptr %p_used, align 8
+  store i64 %aligned, ptr %p_cap, align 8
+  ret i32 0
+
+init_fixed:
   store ptr %base, ptr %p_base, align 8
   store i64 0, ptr %p_used, align 8
   store i64 %aligned, ptr %p_cap, align 8
@@ -223,7 +242,7 @@ entry:
   %ovf = icmp slt i64 %new_used, %used
   %oob = icmp sgt i64 %new_used, %cap
   %bad = or i1 %ovf, %oob
-  br i1 %bad, label %fail, label %ok
+  br i1 %bad, label %try_chain, label %ok
 
 ok:
   store i64 %new_used, ptr %p_used, align 8
@@ -231,13 +250,87 @@ ok:
   %z = call ptr @rt_memset(ptr %res, i8 0, i64 %aligned)
   ret ptr %res
 
+try_chain:
+  %has_base = icmp ne ptr %base, null
+  %big_cap = icmp sge i64 %cap, 1048576
+  %sz_ok = icmp sgt i64 %aligned, 0
+  %c0 = and i1 %has_base, %big_cap
+  %c1 = and i1 %c0, %sz_ok
+  br i1 %c1, label %check_magic, label %fail
+
+check_magic:
+  %magic = load i64, ptr %base, align 8
+  %is_chn = icmp eq i64 %magic, 4706902966564560974
+  br i1 %is_chn, label %alloc_chunk, label %fail
+
+alloc_chunk:
+  %need_hdr = add i64 %aligned, 24
+  %need_ovf = icmp slt i64 %need_hdr, %aligned
+  br i1 %need_ovf, label %fail, label %calc_chunk
+
+calc_chunk:
+  %need_pad = add i64 %need_hdr, 16383
+  %need_al = and i64 %need_pad, -16384
+  %min_chunk = icmp sgt i64 %need_al, 268435456
+  %chunk_cap = select i1 %min_chunk, i64 %need_al, i64 268435456
+  %new_base = call ptr @sys_mmap(ptr null, i64 %chunk_cap, i32 3, i32 4098, i32 -1, i64 0)
+  %nb_null = icmp eq ptr %new_base, null
+  br i1 %nb_null, label %fail, label %link_chunk
+
+link_chunk:
+  store i64 4706902966564560974, ptr %new_base, align 8
+  %npb = getelementptr inbounds i8, ptr %new_base, i64 8
+  %npc = getelementptr inbounds i8, ptr %new_base, i64 16
+  store ptr %base, ptr %npb, align 8
+  store i64 %cap, ptr %npc, align 8
+  store ptr %new_base, ptr %p_base, align 8
+  store i64 %need_hdr, ptr %p_used, align 8
+  store i64 %chunk_cap, ptr %p_cap, align 8
+  %res_c = getelementptr inbounds i8, ptr %new_base, i64 24
+  ret ptr %res_c
+
 fail:
   ret ptr null
 }
 
 define void @arena_reset(ptr %arena) {
 entry:
+  %p_base = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 0
   %p_used = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 1
+  %p_cap  = getelementptr inbounds %Arena, ptr %arena, i32 0, i32 2
+  %base = load ptr, ptr %p_base, align 8
+  %cap  = load i64, ptr %p_cap, align 8
+  %has_base = icmp ne ptr %base, null
+  %big_cap = icmp sge i64 %cap, 1048576
+  %chk = and i1 %has_base, %big_cap
+  br i1 %chk, label %check_magic, label %reset_fixed
+
+check_magic:
+  %magic = load i64, ptr %base, align 8
+  %is_chn = icmp eq i64 %magic, 4706902966564560974
+  br i1 %is_chn, label %unwind_loop, label %reset_fixed
+
+unwind_loop:
+  %cur_b = phi ptr [ %base, %check_magic ], [ %prev_b, %unwind_unmap ]
+  %cur_c = phi i64 [ %cap, %check_magic ], [ %prev_c, %unwind_unmap ]
+  %pb_p = getelementptr inbounds i8, ptr %cur_b, i64 8
+  %pc_p = getelementptr inbounds i8, ptr %cur_b, i64 16
+  %prev_b = load ptr, ptr %pb_p, align 8
+  %prev_c = load i64, ptr %pc_p, align 8
+  %has_prev = icmp ne ptr %prev_b, null
+  br i1 %has_prev, label %unwind_unmap, label %reset_chain_root
+
+unwind_unmap:
+  %urc = call i32 @sys_munmap(ptr %cur_b, i64 %cur_c)
+  br label %unwind_loop
+
+reset_chain_root:
+  store ptr %cur_b, ptr %p_base, align 8
+  store i64 24, ptr %p_used, align 8
+  store i64 %cur_c, ptr %p_cap, align 8
+  ret void
+
+reset_fixed:
   store i64 0, ptr %p_used, align 8
   ret void
 }
@@ -252,9 +345,29 @@ entry:
   %has_base = icmp ne ptr %base, null
   %has_cap  = icmp sgt i64 %cap, 0
   %do_unmap = and i1 %has_base, %has_cap
-  br i1 %do_unmap, label %unmap, label %clear
+  br i1 %do_unmap, label %check_chain, label %clear
 
-unmap:
+check_chain:
+  %big_cap = icmp sge i64 %cap, 1048576
+  br i1 %big_cap, label %check_magic, label %unmap_single
+
+check_magic:
+  %magic = load i64, ptr %base, align 8
+  %is_chn = icmp eq i64 %magic, 4706902966564560974
+  br i1 %is_chn, label %free_loop, label %unmap_single
+
+free_loop:
+  %cur_b = phi ptr [ %base, %check_magic ], [ %prev_b, %free_loop ]
+  %cur_c = phi i64 [ %cap, %check_magic ], [ %prev_c, %free_loop ]
+  %pb_p = getelementptr inbounds i8, ptr %cur_b, i64 8
+  %pc_p = getelementptr inbounds i8, ptr %cur_b, i64 16
+  %prev_b = load ptr, ptr %pb_p, align 8
+  %prev_c = load i64, ptr %pc_p, align 8
+  %rc_c = call i32 @sys_munmap(ptr %cur_b, i64 %cur_c)
+  %more = icmp ne ptr %prev_b, null
+  br i1 %more, label %free_loop, label %clear
+
+unmap_single:
   %rc = call i32 @sys_munmap(ptr %base, i64 %cap)
   br label %clear
 

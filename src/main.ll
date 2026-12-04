@@ -1588,7 +1588,7 @@ init_arenas:
 
 init_state_arena:
   ; 4 GB state arena (lazily demand-paged via mmap)
-  %sa_rc = call i32 @arena_init(ptr %state_arena, i64 17179869184)
+  %sa_rc = call i32 @arena_init(ptr %state_arena, i64 1073741824)
   %sa_err = icmp slt i32 %sa_rc, 0
   br i1 %sa_err, label %err_oom_pa, label %chk_bare_repl
 

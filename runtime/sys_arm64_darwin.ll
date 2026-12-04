@@ -281,6 +281,25 @@ fallback:
   ret i32 4
 }
 
+; Monotonic wall-clock time in milliseconds via ARM64 generic timer (cntvct_el0 / cntfrq_el0)
+define i64 @sys_time_ms() {
+entry:
+  %ticks = call i64 asm sideeffect "mrs $0, cntvct_el0", "=r"()
+  %freq = call i64 asm sideeffect "mrs $0, cntfrq_el0", "=r"()
+  %ok = icmp ugt i64 %freq, 0
+  br i1 %ok, label %calc, label %zero
+calc:
+  %sec = udiv i64 %ticks, %freq
+  %rem = urem i64 %ticks, %freq
+  %sec_ms = mul i64 %sec, 1000
+  %rem_1000 = mul i64 %rem, 1000
+  %sub_ms = udiv i64 %rem_1000, %freq
+  %ms = add i64 %sec_ms, %sub_ms
+  ret i64 %ms
+zero:
+  ret i64 0
+}
+
 ; SYS_exit = 1
 define void @sys_exit(i32 %code) noreturn {
 entry:

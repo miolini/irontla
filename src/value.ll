@@ -357,11 +357,16 @@ ret_small:
 
 alloc_heap:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_heap
+init_heap:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 1, ptr %p_tag, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %n, ptr %p_a, align 8
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define ptr @val_make_str(ptr %arena, i32 %sym_id) {
@@ -390,12 +395,17 @@ ret_pool:
 
 alloc_heap:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_heap
+init_heap:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 2, ptr %p_tag, align 4
   %s64 = zext i32 %sym_id to i64
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %s64, ptr %p_a, align 8
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define ptr @val_make_model(ptr %arena, i32 %sym_id) {
@@ -424,17 +434,25 @@ ret_pool:
 
 alloc_heap:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_heap
+init_heap:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 3, ptr %p_tag, align 4
   %s64 = zext i32 %sym_id to i64
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %s64, ptr %p_a, align 8
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define ptr @val_make_interval(ptr %arena, i64 %lo, i64 %hi) {
 entry:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %ok
+ok:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 8, ptr %p_tag, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
@@ -442,11 +460,16 @@ entry:
   %p_b = getelementptr inbounds %Val, ptr %v, i32 0, i32 4
   store i64 %hi, ptr %p_b, align 8
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define ptr @val_make_set(ptr %arena, ptr %elems, i64 %len) {
 entry:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_v
+init_v:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 4, ptr %p_tag, align 4
   %is_empty = icmp sle i64 %len, 0
@@ -455,13 +478,16 @@ entry:
 copy_and_sort:
   %bytes = shl i64 %len, 3
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %buf_null = icmp eq ptr %buf, null
+  br i1 %buf_null, label %oom, label %sort_it
+sort_it:
   call ptr @rt_memcpy(ptr %buf, ptr %elems, i64 %bytes)
   call void @sort_vals(ptr %buf, i64 %len)
   br label %dedup_loop
 
 dedup_loop:
-  %i = phi i64 [ 1, %copy_and_sort ], [ %i_next, %dedup_step ]
-  %w = phi i64 [ 1, %copy_and_sort ], [ %w_next, %dedup_step ]
+  %i = phi i64 [ 1, %sort_it ], [ %i_next, %dedup_step ]
+  %w = phi i64 [ 1, %sort_it ], [ %w_next, %dedup_step ]
   %more = icmp slt i64 %i, %len
   br i1 %more, label %dedup_body, label %store_set
 
@@ -495,11 +521,16 @@ store_set:
 
 done:
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define ptr @val_make_seq(ptr %arena, ptr %elems, i64 %len) {
 entry:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_v
+init_v:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 5, ptr %p_tag, align 4
   %is_empty = icmp sle i64 %len, 0
@@ -508,6 +539,9 @@ entry:
 do_copy:
   %bytes = shl i64 %len, 3
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %buf_null = icmp eq ptr %buf, null
+  br i1 %buf_null, label %oom, label %copy_it
+copy_it:
   call ptr @rt_memcpy(ptr %buf, ptr %elems, i64 %bytes)
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %len, ptr %p_a, align 8
@@ -517,11 +551,16 @@ do_copy:
 
 done:
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 define internal ptr @val_make_kv_common(ptr %arena, i32 %tag, ptr %entries, i64 %len) {
 entry:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_v
+init_v:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 %tag, ptr %p_tag, align 4
   %is_empty = icmp sle i64 %len, 0
@@ -530,6 +569,9 @@ entry:
 do_copy:
   %bytes = shl i64 %len, 4
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %buf_null = icmp eq ptr %buf, null
+  br i1 %buf_null, label %oom, label %copy_it
+copy_it:
   call ptr @rt_memcpy(ptr %buf, ptr %entries, i64 %bytes)
   call void @sort_kv(ptr %buf, i64 %len)
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
@@ -540,6 +582,8 @@ do_copy:
 
 done:
   ret ptr %v
+oom:
+  ret ptr null
 }
 
 ; Ensure the MAP_SHARED record hash-consing pool is initialized (safe before fork).

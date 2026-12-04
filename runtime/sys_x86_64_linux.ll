@@ -127,13 +127,13 @@ entry:
   ret i64 %ret
 }
 
-; SYS_mmap = 9 (translates MAP_ANON 0x1000 -> Linux 0x20; returns null on error)
+; SYS_mmap = 9 (translates MAP_ANON 0x1000 -> Linux MAP_ANONYMOUS|MAP_NORESERVE 0x4020; returns null on error)
 define ptr @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset) {
 entry:
   %share_priv = and i32 %flags, 3
   %has_anon = and i32 %flags, 4096
   %a_nz = icmp ne i32 %has_anon, 0
-  %l_anon = select i1 %a_nz, i32 32, i32 0
+  %l_anon = select i1 %a_nz, i32 16416, i32 0
   %lflags = or i32 %share_priv, %l_anon
   %prot64 = zext i32 %prot to i64
   %flags64 = zext i32 %lflags to i64
@@ -271,6 +271,31 @@ count_bits:
 
 fallback:
   ret i32 4
+}
+
+; Monotonic time in milliseconds via SYS_clock_gettime = 228 (CLOCK_MONOTONIC = 1)
+define i64 @sys_time_ms() {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %p0 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 0
+  %p1 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 1
+  store i64 0, ptr %p0, align 8
+  store i64 0, ptr %p1, align 8
+  %rc = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 228, i64 1, ptr %ts)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %calc, label %zero
+calc:
+  %sec = load i64, ptr %p0, align 8
+  %nsec = load i64, ptr %p1, align 8
+  %sec_ms = mul i64 %sec, 1000
+  %sub_ms = sdiv i64 %nsec, 1000000
+  %ms = add i64 %sec_ms, %sub_ms
+  ret i64 %ms
+zero:
+  ret i64 0
 }
 
 ; SYS_exit_group = 231

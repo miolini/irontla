@@ -122,12 +122,12 @@ flowchart LR
 
 | Module | Lines | Responsibility |
 | :--- | ---: | :--- |
-| [`runtime/sys_arm64_darwin.ll`](runtime/sys_arm64_darwin.ll) | 302 | Raw macOS arm64 `svc #0x80` syscalls (`read`, `write`, `open`, `close`, `fstat64`, `ftruncate`, `lseek`, `mmap`, `mmap_shared`, `mmap_file`, `munmap`, `fork`, `wait4`, `sysctl`, `ulock_wait`/`ulock_wake_all`, `exit`) and `_start` |
-| [`runtime/sys_x86_64_darwin.ll`](runtime/sys_x86_64_darwin.ll) | 297 | Raw macOS x86_64 `syscall` (`0x2000000 + nr`, `~{flags}` clobber, `ftruncate`, `mmap_file`, `pause`, Darwin `fork` `rdx != 0`, `SYS_ulock_*`, `SYS_sysctl`) and Mach-O `_start` |
-| [`runtime/sys_x86_64_linux.ll`](runtime/sys_x86_64_linux.ll) | 285 | Raw Linux x86_64 `syscall` (`openat`, `fstat`, `ftruncate`, `mmap`, `mmap_file`, `fork`, `wait4`, `futex`, `sched_getaffinity`+`ctpop`, `pause`, `exit_group`) and static ELF `_start` trampoline |
-| [`runtime/sys_riscv64_linux.ll`](runtime/sys_riscv64_linux.ll) | 285 | Raw Linux riscv64 `ecall` (`openat`, `fstat`, `ftruncate`, `mmap`, `mmap_file`, `clone(SIGCHLD)`, `wait4`, `futex`, `sched_getaffinity`+`ctpop`, Zihintpause `.insn 0x0100000f`, `exit_group`) and static ELF `_start` trampoline |
-| [`runtime/sys_x86_64_windows.ll`](runtime/sys_x86_64_windows.ll) | 514 | Win64 `no_std` backend (`x86_64-pc-windows-msvc`, 0 CRT/libc): strictly 21 `kernel32.dll` Win32 APIs (incl. `CreateThread`, `WaitForSingleObject`, `CreateEventA`, `SetEvent`, `ResetEvent`), `@sys_thread_spawn`/`@sys_thread_join`, Event-backed `@sys_ulock_*`, 64-entry FD->HANDLE table, `@start` CLI parser, and native `@__chkstk` |
-| [`runtime/mem.ll`](runtime/mem.ll) | 430 | `mmap`-backed bump `%Arena`, growable `%Buf`, and `"no-builtins"` memory/string primitives |
+| [`runtime/sys_arm64_darwin.ll`](runtime/sys_arm64_darwin.ll) | 320 | Raw macOS arm64 `svc #0x80` syscalls, `cntvct_el0` `@sys_time_ms`, `ulock_wait`/`ulock_wake_all`, `sysctl`, and `_start` |
+| [`runtime/sys_x86_64_darwin.ll`](runtime/sys_x86_64_darwin.ll) | 325 | Raw macOS x86_64 `syscall` (`0x2000000 + nr`, `~{flags}` clobber, `SYS_gettimeofday` `@sys_time_ms`, `SYS_ulock_*`, `SYS_sysctl`) and Mach-O `_start` |
+| [`runtime/sys_x86_64_linux.ll`](runtime/sys_x86_64_linux.ll) | 310 | Raw Linux x86_64 `syscall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `futex`, `sched_getaffinity`+`ctpop`, `exit_group`) and static ELF `_start` trampoline |
+| [`runtime/sys_riscv64_linux.ll`](runtime/sys_riscv64_linux.ll) | 310 | Raw Linux riscv64 `ecall` (`MAP_NORESERVE`, `clock_gettime` `@sys_time_ms`, `clone(SIGCHLD)`, `futex`, `sched_getaffinity`+`ctpop`, Zihintpause) and static ELF `_start` trampoline |
+| [`runtime/sys_x86_64_windows.ll`](runtime/sys_x86_64_windows.ll) | 521 | Win64 `no_std` backend (`x86_64-pc-windows-msvc`, 0 CRT/libc): strictly 22 `kernel32.dll` Win32 APIs (incl. `CreateThread`, `CreateEventA`, `GetTickCount64`), Event-backed `@sys_ulock_*`, `@start` CLI parser, and native `@__chkstk` |
+| [`runtime/mem.ll`](runtime/mem.ll) | 543 | `mmap`-backed auto-chaining `%Arena` (256 MB demand chunks past 16 GB), growable `%Buf`, and `"no-builtins"` memory/string primitives |
 | [`runtime/io.ll`](runtime/io.ll) | 329 | Buffered stdout/stderr writer, `i64`/`u64` formatting, file reader, and `str_to_i64` |
 | [`runtime/hash.ll`](runtime/hash.ll) | 1,090 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
 | [`src/abi.ll`](src/abi.ll) | 309 | Shared zero-padding LLVM IR struct layouts, enum constants, and size verification |
