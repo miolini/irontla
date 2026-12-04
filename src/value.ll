@@ -73,6 +73,8 @@ declare void @io_write_nl(i32)
 ; (Writable so @val_hash can lazily cache their 64-bit fingerprints on first use.)
 @G_VAL_FALSE  = internal global %Val { i32 0, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
 @G_VAL_TRUE   = internal global %Val { i32 0, i32 0, i64 0, i64 1, i64 0, ptr null }, align 8
+@G_EMPTY_SET  = internal global %Val { i32 4, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
+@G_EMPTY_SEQ  = internal global %Val { i32 5, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
 @G_SMALL_INTS = internal global [144 x %Val] zeroinitializer, align 8
 @G_STR_VALS   = internal global [1024 x %Val] zeroinitializer, align 8
 @G_MODEL_VALS = internal global [1024 x %Val] zeroinitializer, align 8
@@ -466,14 +468,18 @@ oom:
 
 define ptr @val_make_set(ptr %arena, ptr %elems, i64 %len) {
 entry:
+  %is_empty = icmp sle i64 %len, 0
+  br i1 %is_empty, label %ret_empty, label %alloc_v
+ret_empty:
+  ret ptr @G_EMPTY_SET
+alloc_v:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
   %v_null = icmp eq ptr %v, null
   br i1 %v_null, label %oom, label %init_v
 init_v:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 4, ptr %p_tag, align 4
-  %is_empty = icmp sle i64 %len, 0
-  br i1 %is_empty, label %done, label %copy_and_sort
+  br label %copy_and_sort
 
 copy_and_sort:
   %bytes = shl i64 %len, 3
@@ -527,14 +533,18 @@ oom:
 
 define ptr @val_make_seq(ptr %arena, ptr %elems, i64 %len) {
 entry:
+  %is_empty = icmp sle i64 %len, 0
+  br i1 %is_empty, label %ret_empty, label %alloc_v
+ret_empty:
+  ret ptr @G_EMPTY_SEQ
+alloc_v:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
   %v_null = icmp eq ptr %v, null
   br i1 %v_null, label %oom, label %init_v
 init_v:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 5, ptr %p_tag, align 4
-  %is_empty = icmp sle i64 %len, 0
-  br i1 %is_empty, label %done, label %do_copy
+  br label %do_copy
 
 do_copy:
   %bytes = shl i64 %len, 3
@@ -3527,20 +3537,23 @@ cs_ok:
 
 ; VAL_SET (4) and VAL_SEQ (5)
 copy_arr:
+  %p_alen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %alen = load i64, ptr %p_alen, align 8
+  %a_empty = icmp sle i64 %alen, 0
+  br i1 %a_empty, label %arr_empty, label %arr_alloc_hdr
+
+arr_empty:
+  %is_set_e = icmp eq i32 %tag, 4
+  %emp_s = select i1 %is_set_e, ptr @G_EMPTY_SET, ptr @G_EMPTY_SEQ
+  ret ptr %emp_s
+
+arr_alloc_hdr:
   %dst_a = call ptr @arena_alloc(ptr %arena, i64 40)
   %da_n = icmp eq ptr %dst_a, null
   br i1 %da_n, label %dc_oom, label %ca_ok
 ca_ok:
   call ptr @rt_memcpy(ptr %dst_a, ptr %v, i64 40)
-  %p_alen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
-  %alen = load i64, ptr %p_alen, align 8
-  %a_empty = icmp sle i64 %alen, 0
-  br i1 %a_empty, label %arr_empty, label %arr_alloc
-
-arr_empty:
-  %p_ad_z = getelementptr inbounds %Val, ptr %dst_a, i32 0, i32 5
-  store ptr null, ptr %p_ad_z, align 8
-  ret ptr %dst_a
+  br label %arr_alloc
 
 arr_alloc:
   %abytes = shl i64 %alen, 3
@@ -4148,11 +4161,15 @@ ret_orig:
 ; Copies the %len pointers into %arena with 0 sorting and 0 deduplication.
 define ptr @val_make_set_presorted(ptr %arena, ptr %items, i64 %len) {
 entry:
+  %is_empty = icmp sle i64 %len, 0
+  br i1 %is_empty, label %ret_empty, label %alloc_v
+ret_empty:
+  ret ptr @G_EMPTY_SET
+alloc_v:
   %v = call ptr @arena_alloc(ptr %arena, i64 40)
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   store i32 4, ptr %p_tag, align 4
-  %is_empty = icmp sle i64 %len, 0
-  br i1 %is_empty, label %done, label %do_copy
+  br label %do_copy
 
 do_copy:
   %bytes = shl i64 %len, 3
@@ -4286,20 +4303,21 @@ copy_scalar_ok:
   ret ptr %dst_s
 
 copy_arr:
+  %p_alen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %alen = load i64, ptr %p_alen, align 8
+  %a_empty = icmp sle i64 %alen, 0
+  br i1 %a_empty, label %arr_empty_sh, label %copy_arr_alloc
+arr_empty_sh:
+  %is_set_sh = icmp eq i32 %tag, 4
+  %emp_sh = select i1 %is_set_sh, ptr @G_EMPTY_SET, ptr @G_EMPTY_SEQ
+  ret ptr %emp_sh
+copy_arr_alloc:
   %dst_a = call ptr @arena_alloc(ptr %dst_arena, i64 40)
   %dst_a_null = icmp eq ptr %dst_a, null
   br i1 %dst_a_null, label %copy_oom, label %copy_arr_header
 copy_arr_header:
   call ptr @rt_memcpy(ptr %dst_a, ptr %v, i64 40)
-  %p_alen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
-  %alen = load i64, ptr %p_alen, align 8
-  %a_empty = icmp sle i64 %alen, 0
-  br i1 %a_empty, label %arr_empty, label %arr_alloc
-
-arr_empty:
-  %p_ad_z = getelementptr inbounds %Val, ptr %dst_a, i32 0, i32 5
-  store ptr null, ptr %p_ad_z, align 8
-  ret ptr %dst_a
+  br label %arr_alloc
 
 arr_alloc:
   %abytes = shl i64 %alen, 3

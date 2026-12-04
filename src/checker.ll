@@ -114,8 +114,18 @@ declare void @arena_reset(ptr)
 declare void @arena_destroy(ptr)
 
 declare i32  @buf_init(ptr, i64)
+declare i32  @buf_push_bytes(ptr, ptr, i64)
 declare i32  @buf_push_i64(ptr, i64)
 declare i32  @buf_push_ptr(ptr, ptr)
+
+define internal i32 @buf_push_u32(ptr %buf, i64 %val) {
+entry:
+  %tmp = alloca i32, align 4
+  %v32 = trunc i64 %val to i32
+  store i32 %v32, ptr %tmp, align 4
+  %rc = call i32 @buf_push_bytes(ptr %buf, ptr %tmp, i64 4)
+  ret i32 %rc
+}
 declare void @buf_free(ptr)
 
 declare i32  @fp_set_init(ptr, i64)
@@ -1556,10 +1566,12 @@ write_hdr:
 
 eloop:
   %i = phi i64 [ 0, %write_hdr ], [ %i_n, %eloop ]
-  %up = getelementptr inbounds i64, ptr %edge_u, i64 %i
-  %vp = getelementptr inbounds i64, ptr %edge_v, i64 %i
-  %u = load i64, ptr %up, align 8
-  %v = load i64, ptr %vp, align 8
+  %up = getelementptr inbounds i32, ptr %edge_u, i64 %i
+  %vp = getelementptr inbounds i32, ptr %edge_v, i64 %i
+  %u32 = load i32, ptr %up, align 4
+  %v32 = load i32, ptr %vp, align 4
+  %u = zext i32 %u32 to i64
+  %v = zext i32 %v32 to i64
   call void @io_write_cstr(i32 %fd, ptr @.str_dot_node1)
   call void @io_write_i64(i32 %fd, i64 %u)
   call void @io_write_cstr(i32 %fd, ptr @.str_dot_arrow)
@@ -2221,8 +2233,9 @@ e_loop:
   %ei = phi i64 [ %e_start, %u_loop ], [ %ei_n, %e_cont ]
   %u_en = phi i1 [ false, %u_loop ], [ %u_en_n, %e_cont ]
   %u_int = phi i1 [ %has_int, %u_loop ], [ %u_int_n, %e_cont ]
-  %wp = getelementptr inbounds i64, ptr %adj_to, i64 %ei
-  %w = load i64, ptr %wp, align 8
+  %wp = getelementptr inbounds i32, ptr %adj_to, i64 %ei
+  %w32 = load i32, ptr %wp, align 4
+  %w = zext i32 %w32 to i64
   %wst_p = getelementptr inbounds ptr, ptr %states_arr, i64 %w
   %wst = load ptr, ptr %wst_p, align 8
 
@@ -2389,7 +2402,7 @@ size_edges:
   br i1 %too_many_edges, label %live_size_overflow, label %size_ready
 
 size_ready:
-  %edge_bytes = mul i64 %E, 8
+  %edge_bytes = mul i64 %E, 4
   %graph_bytes = add i64 %vertex_bytes, %edge_bytes
   %live_bytes = add i64 %graph_bytes, 128
   %la_rc = call i32 @arena_init(ptr %live_arena, i64 %live_bytes)
@@ -2425,12 +2438,12 @@ build_csr:
   %saved_u = load i64, ptr %p_su, align 8
   %v1 = add i64 %V, 1
   %v1_b8 = shl i64 %v1, 3
-  %e_b8_raw = shl i64 %E, 3
-  %e_zero = icmp sle i64 %e_b8_raw, 0
-  %e_b8 = select i1 %e_zero, i64 8, i64 %e_b8_raw
+  %e_b4_raw = shl i64 %E, 2
+  %e_zero = icmp sle i64 %e_b4_raw, 0
+  %e_b4 = select i1 %e_zero, i64 8, i64 %e_b4_raw
   %adj_off = call ptr @arena_alloc(ptr %live_arena, i64 %v1_b8)
   %adj_cur = call ptr @arena_alloc(ptr %live_arena, i64 %v1_b8)
-  %adj_to  = call ptr @arena_alloc(ptr %live_arena, i64 %e_b8)
+  %adj_to  = call ptr @arena_alloc(ptr %live_arena, i64 %e_b4)
   %csr_n1 = icmp eq ptr %adj_off, null
   %csr_n2 = icmp eq ptr %adj_cur, null
   %csr_n3 = icmp eq ptr %adj_to, null
@@ -2444,8 +2457,9 @@ build_csr_ok:
 
 deg_loop:
   %di = phi i64 [ 0, %build_csr_ok ], [ %di_n, %deg_loop ]
-  %up = getelementptr inbounds i64, ptr %edge_u, i64 %di
-  %u = load i64, ptr %up, align 8
+  %up = getelementptr inbounds i32, ptr %edge_u, i64 %di
+  %u32 = load i32, ptr %up, align 4
+  %u = zext i32 %u32 to i64
   %u_next = add i64 %u, 1
   %dp = getelementptr inbounds i64, ptr %adj_off, i64 %u_next
   %dc = load i64, ptr %dp, align 8
@@ -2474,16 +2488,17 @@ copy_cur:
 
 fill_loop:
   %fi = phi i64 [ 0, %copy_cur ], [ %fi_n, %fill_loop ]
-  %fup = getelementptr inbounds i64, ptr %edge_u, i64 %fi
-  %fvp = getelementptr inbounds i64, ptr %edge_v, i64 %fi
-  %fu = load i64, ptr %fup, align 8
-  %fv = load i64, ptr %fvp, align 8
+  %fup = getelementptr inbounds i32, ptr %edge_u, i64 %fi
+  %fvp = getelementptr inbounds i32, ptr %edge_v, i64 %fi
+  %fu32 = load i32, ptr %fup, align 4
+  %fv32 = load i32, ptr %fvp, align 4
+  %fu = zext i32 %fu32 to i64
   %cp = getelementptr inbounds i64, ptr %adj_cur, i64 %fu
   %pos = load i64, ptr %cp, align 8
   %pos1 = add i64 %pos, 1
   store i64 %pos1, ptr %cp, align 8
-  %tp = getelementptr inbounds i64, ptr %adj_to, i64 %pos
-  store i64 %fv, ptr %tp, align 8
+  %tp = getelementptr inbounds i32, ptr %adj_to, i64 %pos
+  store i32 %fv32, ptr %tp, align 4
   %fi_n = add i64 %fi, 1
   %fmore = icmp slt i64 %fi_n, %E
   br i1 %fmore, label %fill_loop, label %free_raw_edges
@@ -3239,8 +3254,9 @@ m9_pop:
 
 m9_e:
   %m9ei = phi i64 [ %m9es, %m9_pop ], [ %m9ei_n, %m9_ec ]
-  %m9wp = getelementptr inbounds i64, ptr %adj_to, i64 %m9ei
-  %m9w = load i64, ptr %m9wp, align 8
+  %m9wp = getelementptr inbounds i32, ptr %adj_to, i64 %m9ei
+  %m9w32 = load i32, ptr %m9wp, align 4
+  %m9w = zext i32 %m9w32 to i64
   %m9wr = getelementptr inbounds i8, ptr %reach, i64 %m9w
   %m9wrv = load i8, ptr %m9wr, align 1
   %m9new = icmp eq i8 %m9wrv, 0
@@ -3314,8 +3330,9 @@ pr_pop:
 
 pr_e:
   %pei = phi i64 [ %pe_s, %pr_pop ], [ %pei_n, %pr_e_cont ]
-  %pwp = getelementptr inbounds i64, ptr %adj_to, i64 %pei
-  %pw = load i64, ptr %pwp, align 8
+  %pwp = getelementptr inbounds i32, ptr %adj_to, i64 %pei
+  %pw32 = load i32, ptr %pwp, align 4
+  %pw = zext i32 %pw32 to i64
   %pwr = getelementptr inbounds i8, ptr %reach, i64 %pw
   %pwrv = load i8, ptr %pwr, align 1
   %pw_new = icmp eq i8 %pwrv, 0
@@ -3437,8 +3454,9 @@ r_bfs_pop:
 
 r_e_loop:
   %rei = phi i64 [ %re_s, %r_bfs_pop ], [ %rei_n, %r_e_cont ]
-  %rwp = getelementptr inbounds i64, ptr %adj_to, i64 %rei
-  %rw = load i64, ptr %rwp, align 8
+  %rwp = getelementptr inbounds i32, ptr %adj_to, i64 %rei
+  %rw32 = load i32, ptr %rwp, align 4
+  %rw = zext i32 %rw32 to i64
   %rwa = getelementptr inbounds i8, ptr %allow, i64 %rw
   %rwav = load i8, ptr %rwa, align 1
   %rwr = getelementptr inbounds i8, ptr %reach, i64 %rw
@@ -3522,8 +3540,9 @@ t_dfs_top:
 t_dfs_edge:
   %ce1 = add i64 %ce, 1
   store i64 %ce1, ptr %cep, align 8
-  %cwp = getelementptr inbounds i64, ptr %adj_to, i64 %ce
-  %cw = load i64, ptr %cwp, align 8
+  %cwp = getelementptr inbounds i32, ptr %adj_to, i64 %ce
+  %cw32 = load i32, ptr %cwp, align 4
+  %cw = zext i32 %cw32 to i64
   %cwa_p = getelementptr inbounds i8, ptr %allow, i64 %cw
   %cwa = load i8, ptr %cwa_p, align 1
   %cw_al = icmp ne i8 %cwa, 0
@@ -3656,8 +3675,9 @@ scc_chk_single:
 
 scc_chk_self_loop:
   %sli = phi i64 [ %se_s, %scc_chk_single ], [ %sli_n, %scc_sl_cont ]
-  %slw_p = getelementptr inbounds i64, ptr %adj_to, i64 %sli
-  %slw = load i64, ptr %slw_p, align 8
+  %slw_p = getelementptr inbounds i32, ptr %adj_to, i64 %sli
+  %slw32 = load i32, ptr %slw_p, align 4
+  %slw = zext i32 %slw32 to i64
   %is_sl = icmp eq i64 %slw, %cu
   br i1 %is_sl, label %scc_chk_mode, label %scc_sl_cont
 
@@ -5486,8 +5506,8 @@ on_self_loop:
 rec_self_edge:
   %eu_s = load ptr, ptr %p_eu, align 8
   %ev_s = load ptr, ptr %p_ev, align 8
-  call i32 @buf_push_i64(ptr %eu_s, i64 %head)
-  call i32 @buf_push_i64(ptr %ev_s, i64 %head)
+  call i32 @buf_push_u32(ptr %eu_s, i64 %head)
+  call i32 @buf_push_u32(ptr %ev_s, i64 %head)
   br label %cont_ok
 
 do_ins:
@@ -5524,8 +5544,8 @@ rec_dup_edge:
 do_rec_dup:
   %eu_d = load ptr, ptr %p_eu, align 8
   %ev_d = load ptr, ptr %p_ev, align 8
-  call i32 @buf_push_i64(ptr %eu_d, i64 %head)
-  call i32 @buf_push_i64(ptr %ev_d, i64 %dup_idx)
+  call i32 @buf_push_u32(ptr %eu_d, i64 %head)
+  call i32 @buf_push_u32(ptr %ev_d, i64 %dup_idx)
   br label %cont_ok
 
 on_new:
@@ -5621,8 +5641,8 @@ rec_new_edge:
   call void @fpidx_put(ptr %fmap, i64 %nfp, i64 %sd0)
   %eu_n = load ptr, ptr %p_eu, align 8
   %ev_n = load ptr, ptr %p_ev, align 8
-  call i32 @buf_push_i64(ptr %eu_n, i64 %head)
-  call i32 @buf_push_i64(ptr %ev_n, i64 %sd0)
+  call i32 @buf_push_u32(ptr %eu_n, i64 %head)
+  call i32 @buf_push_u32(ptr %ev_n, i64 %sd0)
   br label %chk_invs
 
 chk_invs:
@@ -7525,7 +7545,7 @@ after_graph_post:
   %eu_fin    = load ptr, ptr %eu0, align 8
   %ev_fin    = load ptr, ptr %ev0, align 8
   %eu_bytes  = load i64, ptr %eu1, align 8
-  %num_edges = ashr i64 %eu_bytes, 3
+  %num_edges = ashr i64 %eu_bytes, 2
 
   ; 0. Write full-state checkpoint if -checkpoint <path> was requested
   %ckpt_path = load ptr, ptr @g_ckpt_path, align 8
@@ -7828,8 +7848,9 @@ u_cont_noe:
 e_loop:
   %ei = phi i64 [ %e_s, %u_loop ], [ %ei_n, %e_cont ]
   %mask_i = phi i32 [ %mask_u, %u_loop ], [ %mask_n, %e_cont ]
-  %wp = getelementptr inbounds i64, ptr %adj_to, i64 %ei
-  %w = load i64, ptr %wp, align 8
+  %wp = getelementptr inbounds i32, ptr %adj_to, i64 %ei
+  %w32 = load i32, ptr %wp, align 4
+  %w = zext i32 %w32 to i64
   %inp = getelementptr inbounds i8, ptr %in_scc, i64 %w
   %inv = load i8, ptr %inp, align 1
   %w_in = icmp ne i8 %inv, 0
@@ -8918,8 +8939,8 @@ edge:
   br i1 %found, label %push, label %ret0
 
 push:
-  call i32 @buf_push_i64(ptr %eu, i64 %cur_idx)
-  call i32 @buf_push_i64(ptr %ev, i64 %j)
+  call i32 @buf_push_u32(ptr %eu, i64 %cur_idx)
+  call i32 @buf_push_u32(ptr %ev, i64 %j)
   br label %ret0
 
 viol:
@@ -10839,10 +10860,12 @@ push:
 do_push:
   %off = shl i64 %ec, 1
   %off1 = add i64 %off, 1
-  %up = getelementptr inbounds i64, ptr %slab, i64 %off
-  %vp = getelementptr inbounds i64, ptr %slab, i64 %off1
-  store i64 %cur_idx, ptr %up, align 8
-  store i64 %j, ptr %vp, align 8
+  %up = getelementptr inbounds i32, ptr %slab, i64 %off
+  %vp = getelementptr inbounds i32, ptr %slab, i64 %off1
+  %cu32 = trunc i64 %cur_idx to i32
+  %j32  = trunc i64 %j to i32
+  store i32 %cu32, ptr %up, align 4
+  store i32 %j32, ptr %vp, align 4
   %ec1 = add i64 %ec, 1
   store i64 %ec1, ptr %ecp, align 8
   br label %ret0
@@ -11086,12 +11109,14 @@ me_loop:
   %ei = phi i64 [ 0, %me_init ], [ %ei_n, %me_loop ]
   %o0 = shl i64 %ei, 1
   %o1 = add i64 %o0, 1
-  %u_p = getelementptr inbounds i64, ptr %msl, i64 %o0
-  %v_p = getelementptr inbounds i64, ptr %msl, i64 %o1
-  %uv = load i64, ptr %u_p, align 8
-  %vv = load i64, ptr %v_p, align 8
-  call i32 @buf_push_i64(ptr %eu, i64 %uv)
-  call i32 @buf_push_i64(ptr %ev, i64 %vv)
+  %u_p = getelementptr inbounds i32, ptr %msl, i64 %o0
+  %v_p = getelementptr inbounds i32, ptr %msl, i64 %o1
+  %uv32 = load i32, ptr %u_p, align 4
+  %vv32 = load i32, ptr %v_p, align 4
+  %uv = zext i32 %uv32 to i64
+  %vv = zext i32 %vv32 to i64
+  call i32 @buf_push_u32(ptr %eu, i64 %uv)
+  call i32 @buf_push_u32(ptr %ev, i64 %vv)
   %ei_n = add i64 %ei, 1
   %emore = icmp slt i64 %ei_n, %mec
   br i1 %emore, label %me_loop, label %me_unmap
@@ -11353,8 +11378,9 @@ bfs_pop:
 
 be_loop:
   %bei = phi i64 [ %es, %bfs_pop ], [ %bei_n, %be_c ]
-  %bwp = getelementptr inbounds i64, ptr %adj_to, i64 %bei
-  %bw = load i64, ptr %bwp, align 8
+  %bwp = getelementptr inbounds i32, ptr %adj_to, i64 %bei
+  %bw32 = load i32, ptr %bwp, align 4
+  %bw = zext i32 %bw32 to i64
   %bwr = getelementptr inbounds i8, ptr %reach, i64 %bw
   %bwrv = load i8, ptr %bwr, align 1
   %bw_new = icmp eq i8 %bwrv, 0
@@ -11442,8 +11468,9 @@ td_top:
 td_edge:
   %ce1 = add i64 %ce, 1
   store i64 %ce1, ptr %cep, align 8
-  %cwp = getelementptr inbounds i64, ptr %adj_to, i64 %ce
-  %cw = load i64, ptr %cwp, align 8
+  %cwp = getelementptr inbounds i32, ptr %adj_to, i64 %ce
+  %cw32 = load i32, ptr %cwp, align 4
+  %cw = zext i32 %cw32 to i64
   %cwa_p = getelementptr inbounds i8, ptr %allow, i64 %cw
   %cwa = load i8, ptr %cwa_p, align 1
   %cwal = icmp ne i8 %cwa, 0
@@ -11551,8 +11578,9 @@ scc_sng:
 
 scc_sl:
   %sli = phi i64 [ %ses, %scc_sng ], [ %sli_n, %scc_sl_c ]
-  %slwp = getelementptr inbounds i64, ptr %adj_to, i64 %sli
-  %slw = load i64, ptr %slwp, align 8
+  %slwp = getelementptr inbounds i32, ptr %adj_to, i64 %sli
+  %slw32 = load i32, ptr %slwp, align 4
+  %slw = zext i32 %slw32 to i64
   %issl = icmp eq i64 %slw, %cu
   br i1 %issl, label %scc_fair, label %scc_sl_c
 

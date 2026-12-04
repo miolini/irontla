@@ -1507,12 +1507,33 @@ cb0_fin_init:
   call void @cmd_compute_barrier(ptr %cb0_h)
   br label %cb0_end
 cb0_end:
+  ; Fuse first 2 ping-pong BFS pairs (4 levels) directly into cb_init so shallow
+  ; specs (HourClock, CoffeeCan1000, etc.) finish in ONE single vkQueueSubmit!
+  br label %cb0_bfs_loop
+cb0_bfs_loop:
+  %c0k = phi i32 [ 0, %cb0_end ], [ %c0k_n, %cb0_bfs_loop ]
+  call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe1)
+  call void @vkCmdDispatchIndirect(ptr %cb0_h, ptr %h_ind, i64 0)
+  call void @cmd_compute_barrier(ptr %cb0_h)
+  call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe2)
+  call void @vkCmdDispatch(ptr %cb0_h, i32 1, i32 1, i32 1)
+  call void @cmd_compute_barrier(ptr %cb0_h)
+  call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe3)
+  call void @vkCmdDispatchIndirect(ptr %cb0_h, ptr %h_ind, i64 0)
+  call void @cmd_compute_barrier(ptr %cb0_h)
+  call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe4)
+  call void @vkCmdDispatch(ptr %cb0_h, i32 1, i32 1, i32 1)
+  call void @cmd_compute_barrier(ptr %cb0_h)
+  %c0k_n = add i32 %c0k, 1
+  %c0more = icmp slt i32 %c0k_n, 2
+  br i1 %c0more, label %cb0_bfs_loop, label %cb0_finish
+cb0_finish:
   call i32 @vkEndCommandBuffer(ptr %cb0_h)
 
   ; Record cb_small (2 pairs = 4 levels) and cb_batch (128 pairs = 256 levels)
   br label %rec_outer
 rec_outer:
-  %bi_r = phi i32 [ 0, %cb0_end ], [ %bi_rn, %rec_outer_end ]
+  %bi_r = phi i32 [ 0, %cb0_finish ], [ %bi_rn, %rec_outer_end ]
   %is_b0 = icmp eq i32 %bi_r, 0
   %cur_cb = select i1 %is_b0, ptr %cb1_h, ptr %cb2_h
   %npairs = select i1 %is_b0, i32 2, i32 128
@@ -1570,18 +1591,30 @@ run_bfs:
 
   %t0 = call double @now_ms()
   call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si0, ptr null)
-  br label %bfs_loop
+  call i32 @vkQueueWaitIdle(ptr %queue)
+  %c7p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 7
+  %c9p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 9
+  %ind0_0 = load volatile i32, ptr %ind_ptr, align 4
+  %c0v_0  = load volatile i32, ptr %ctrl_ptr, align 4
+  %c7v_0  = load volatile i32, ptr %c7p, align 4
+  %c9v_0  = load volatile i32, ptr %c9p, align 4
+  %s0_a = icmp eq i32 %ind0_0, 0
+  %s0_b = icmp eq i32 %c0v_0, 0
+  %s0_c = icmp ne i32 %c7v_0, 0
+  %s0_d = icmp ne i32 %c9v_0, 0
+  %st0_1 = or i1 %s0_a, %s0_b
+  %st0_2 = or i1 %s0_c, %s0_d
+  %done_init = or i1 %st0_1, %st0_2
+  br i1 %done_init, label %bfs_done, label %bfs_loop
 
 bfs_loop:
   %it = phi i32 [ 0, %run_bfs ], [ %it_n, %bfs_loop ]
-  %use_sm = icmp slt i32 %it, 2
+  %use_sm = icmp slt i32 %it, 1
   %si_cur = select i1 %use_sm, ptr %si1, ptr %si2
   call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si_cur, ptr null)
   call i32 @vkQueueWaitIdle(ptr %queue)
   %ind0 = load volatile i32, ptr %ind_ptr, align 4
   %c0v  = load volatile i32, ptr %ctrl_ptr, align 4
-  %c7p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 7
-  %c9p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 9
   %c7v  = load volatile i32, ptr %c7p, align 4
   %c9v  = load volatile i32, ptr %c9p, align 4
   %s_ind = icmp eq i32 %ind0, 0
