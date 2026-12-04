@@ -147,6 +147,14 @@ run_case "wave3_fatal_handled_pass (with WF -> EC=0)" "0" "No error has been fou
 run_case "wave3_unsupported_temporal_fails_loudly (never silent exit 0)" "75|77|10|150" "Temporal property not checked|Unsupported|Error:" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/UnsupportedTemporal.cfg tests/fixtures/UnsupportedTemporal.tla
 
+echo "[10/10] RECURSIVE Arity Check, Leaf Action Trace Naming, & 110k-State Liveness Stress Test"
+run_case "wave3_rec_arity_error (RECURSIVE SumCount vs SumCount(S) -> EC=150)" "150" "different arity than its RECURSIVE declaration" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/RecArity.cfg tests/fixtures/RecArity.tla
+run_case "wave3_multi_action_trace (State 2 reports <StepB line ...>, not <Next>)" "12" "State 2: <StepB line " -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/MultiActionTrace.cfg tests/fixtures/MultiActionTrace.tla
+run_case "wave3_large_liveness_110k (110,000 distinct states + Tarjan SCC WF -> EC=0)" "0" "110000 distinct states found" -- \
+  "$BIN" -workers 1 -cleanup -config tests/fixtures/LargeLiveness.cfg tests/fixtures/LargeLiveness.tla
+
 echo "------------------------------------------------------------"
 echo "Wave-3 Suite Summary: $PASS passed, $FAIL failed."
 [[ "$FAIL" -eq 0 ]]

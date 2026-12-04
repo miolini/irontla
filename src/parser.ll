@@ -1034,12 +1034,15 @@ define private ptr @parse_junction_list(ptr %ps, i32 %jkind, i32 %jcol) #0 {
 entry:
   %arena = call ptr @ps_arena(ptr %ps)
   %line  = call i32 @ps_line(ptr %ps, i64 0)
+  %outer_min = call i32 @ps_min_col(ptr %ps)
   %buf   = alloca %Buf, align 8
   call i32 @buf_init(ptr %buf, i64 64)
   call void @ps_push_col(ptr %ps, i32 %jcol)
   br label %loop
 
 loop:
+  %cur_jcol = phi i32 [ %jcol, %entry ], [ %next_jcol, %cont_loop ]
+  %is_first = phi i1 [ true, %entry ], [ false, %cont_loop ]
   call void @ps_adv(ptr %ps) ; eat '/\' or '\/'
   %item = call ptr @parse_expr_bp(ptr %ps, i32 1)
   %inull = icmp eq ptr %item, null
@@ -1050,9 +1053,30 @@ push:
   %nk = call i32 @ps_kind(ptr %ps, i64 0)
   %nc = call i32 @ps_col(ptr %ps, i64 0)
   %same_k = icmp eq i32 %nk, %jkind
-  %same_c = icmp eq i32 %nc, %jcol
-  %more = and i1 %same_k, %same_c
-  br i1 %more, label %loop, label %done
+  %same_c = icmp eq i32 %nc, %cur_jcol
+  %exact_more = and i1 %same_k, %same_c
+  br i1 %exact_more, label %cont_same, label %chk_relax
+
+chk_relax:
+  ; TLA+ allows `Op == /\ e1\n  /\ e2` where item 0 started after `==` and item 1 aligns left (outer_min < nc < cur_jcol)
+  %gt_outer = icmp sgt i32 %nc, %outer_min
+  %lt_cur   = icmp slt i32 %nc, %cur_jcol
+  %r1 = and i1 %is_first, %same_k
+  %r2 = and i1 %gt_outer, %lt_cur
+  %relax = and i1 %r1, %r2
+  br i1 %relax, label %do_relax, label %done
+
+do_relax:
+  call void @ps_pop_col(ptr %ps)
+  call void @ps_push_col(ptr %ps, i32 %nc)
+  br label %cont_loop
+
+cont_same:
+  br label %cont_loop
+
+cont_loop:
+  %next_jcol = phi i32 [ %cur_jcol, %cont_same ], [ %nc, %do_relax ]
+  br label %loop
 
 done:
   call void @ps_pop_col(ptr %ps)
@@ -3164,10 +3188,23 @@ none:
   ret i32 0
 }
 
-; Parse a .cfg constant value literal: int, -int, TRUE/FALSE, string, model_val (or ident if override), { ... }
+; Parse a .cfg constant value literal: [ModName]?, int, -int, TRUE/FALSE, string, model_val (or ident if override), { ... }
 define private ptr @parse_cfg_val(ptr %ps, i1 %is_override) #0 {
 entry:
   %arena = call ptr @ps_arena(ptr %ps)
+  %k_init = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_lbr = icmp eq i32 %k_init, 62 ; '[' -> optional [ModuleName] scope prefix
+  br i1 %is_lbr, label %skip_mod_scope, label %dispatch
+
+skip_mod_scope:
+  call void @ps_adv(ptr %ps) ; eat '['
+  %ok_mid = call i1 @ps_expect(ptr %ps, i32 10) ; module name ident
+  br i1 %ok_mid, label %eat_rbr, label %fail
+eat_rbr:
+  %ok_rbr = call i1 @ps_expect(ptr %ps, i32 63) ; ']'
+  br i1 %ok_rbr, label %dispatch, label %fail
+
+dispatch:
   %k0    = call i32 @ps_kind(ptr %ps, i64 0)
   %line  = call i32 @ps_line(ptr %ps, i64 0)
 
@@ -3620,13 +3657,6 @@ op_loop:
 op_chk:
   %slot = getelementptr inbounds ptr, ptr %ops, i64 %i
   %op = load ptr, ptr %slot, align 8
-  %p_fl = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 3
-  %fl = load i32, ptr %p_fl, align 4
-  %is_assume = and i32 %fl, 16
-  %skip = icmp ne i32 %is_assume, 0
-  br i1 %skip, label %op_next, label %op_cmp
-
-op_cmp:
   %p_sym = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 1
   %osym = load i32, ptr %p_sym, align 4
   %match = icmp eq i32 %osym, %sym_id

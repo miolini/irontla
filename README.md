@@ -7,8 +7,9 @@
 <p>
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
-  <img src="https://img.shields.io/badge/binary-460_KB_LTO-22c55e?style=for-the-badge" alt="460 KB binary" />
-  <img src="https://img.shields.io/badge/tests-81%2F81_PASS-8b5cf6?style=for-the-badge" alt="81/81 tests pass" />
+  <img src="https://img.shields.io/badge/binary-476_KB_LTO-22c55e?style=for-the-badge" alt="476 KB binary" />
+  <img src="https://img.shields.io/badge/tlaplus%2FExamples-90%2F90_(100%25)-22c55e?style=for-the-badge" alt="90/90 100% tlaplus Examples" />
+  <img src="https://img.shields.io/badge/tests-86%2F86_PASS-8b5cf6?style=for-the-badge" alt="86/86 tests pass" />
   <img src="https://img.shields.io/badge/speedup-up_to_113×-f59e0b?style=for-the-badge" alt="up to 113x speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64" />
@@ -16,7 +17,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>)</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls &bull; 45,209 lines of hand-written modern LLVM IR across 19 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls &bull; 47,158 lines of hand-written modern LLVM IR across 19 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL)
 </p>
 
 <p>
@@ -130,13 +131,13 @@ flowchart LR
 | [`runtime/io.ll`](runtime/io.ll) | 329 | Buffered stdout/stderr writer, `i64`/`u64` formatting, file reader, and `str_to_i64` |
 | [`runtime/hash.ll`](runtime/hash.ll) | 1,090 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
 | [`src/abi.ll`](src/abi.ll) | 309 | Shared zero-padding LLVM IR struct layouts, enum constants, and size verification |
-| [`src/lexer.ll`](src/lexer.ll) | 1,890 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, layout-sensitive `/\` and `\/`, user-defined infix `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
-| [`src/parser.ll`](src/parser.ll) | 4,218 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`ACTION_CONSTRAINT`, `VIEW`, `ALIAS`, `POSTCONDITION`, parameterized `INSTANCE`, TLAPS proof skip, postfix `^+`/`^*`) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
+| [`src/lexer.ll`](src/lexer.ll) | 1,951 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, layout-sensitive `/\` and `\/`, digit-prefixed identifiers, backslash & parenthesized infix ops `(+)`, `(-)`, `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
+| [`src/parser.ll`](src/parser.ll) | 4,410 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`ACTION_CONSTRAINT`, `VIEW`, `ALIAS`, `POSTCONDITION`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip, postfix `^+`/`^*`) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
 | [`src/pcal.ll`](src/pcal.ll) | 2,596 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair process`, `procedure`/`call`/`return`, `||` parallel assignment, `macro` expansion, in-place `BEGIN/END TRANSLATION` replacement) |
 | [`src/tlatex.ll`](src/tlatex.ll) | 318 | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` directly via raw syscalls |
 | [`src/value.ll`](src/value.ll) | 4,698 | Canonical TLA+ dynamic values, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and pointer-sharing deep copy with allocation-failure propagation |
-| [`src/eval.ll`](src/eval.ll) | 13,820 | Expression & action-property evaluator, `RECURSIVE` ops, tuple-domain functions & multi-arg `EXCEPT`, `M!Spec` refinement, `CommunityModules` (`Bitwise`, `Json`, `CSV`, `TLCExt`, `IOUtils`, `Reals`, `TLCGet("stats")`, `Any`, `Randomization`, `BagsExt`, `SequencesExt`, `FiniteSetsExt`, `Functions`, `Graphs`, `Relations`), checked `Cardinality` evaluation, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
-| [`src/checker.ll`](src/checker.ll) | 9,810 | Zero-copy streaming BFS, `-dfid <N>`, Tarjan SCC nested LTL & action liveness (including nested quantified temporal properties, `<>(P /\ <>Q)`, `[]<>(P /\ []<>Q)`, `(<>[]P) => ([]<>Q)`, `[]<><<A>>_v`, `WF`/`SF`), refinement `M!Spec`, true mid-BFS `-checkpoint`/`-recover`, `-disktrace <path>`, action-named traces + `-generateSpecTE`, `-coverage <N>`, factored symmetry, persistent futex worker pool, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
+| [`src/eval.ll`](src/eval.ll) | 15,023 | Expression & action-property evaluator, `RECURSIVE` ops, call-by-name state-var params (`Lose(msgQ)`), `1..n` canonical `VAL_SEQ`, sub-module/enclosing-module `INSTANCE` lookup, lazy `UNION`/`FUNC_SET`/`MODULE_REF`, constant `RandomElement` caching, tuple-domain functions & multi-arg `EXCEPT`, `M!Spec` refinement, `CommunityModules`, checked `Cardinality`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
+| [`src/checker.ll`](src/checker.ll) | 10,473 | Zero-copy streaming BFS, `-dfid <N>`, recursive `PROPERTY` expander & Tarjan SCC liveness (modes `1..18`: `P => <>Q`, `[](P => []Q)`, `P => []Q`, `([]P) => <>Q`, `[](P => <>[]Q)`, `WF`/`SF` as `PROPERTY`, `([]<>P) \/ ([]<><<A>>_v)`, multi-bound quantified fairness, state-level `[]P` checked once per distinct state), refinement `M!Spec`, true mid-BFS `-checkpoint`/`-recover`, `-disktrace <path>`, action-named traces + `-generateSpecTE`, `-coverage <N>`, factored symmetry, persistent futex worker pool, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
 | [`src/main.ll`](src/main.ll) | 1,975 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 601 | Self-contained `no_std` runtime test suite (syscalls, arenas, SwissTable, disk-backed `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `sys_ncpu`) |
@@ -147,12 +148,12 @@ flowchart LR
 
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
-| `arm64-darwin` | `build/irontla` | 460 KB | **0** | Mach-O arm64 | **81/81 PASS live** (12/12 golden + 25/25 drop-in + 22/22 gaps + 22/22 wave-3), plus issue/upstream regressions; NEON SwissTable + `<4 x i64>` orbit SIMD |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 465 KB | **0** | Mach-O x86_64 | **74/74 PASS live in the last recorded 74-check run** (Rosetta 2, incl. `-workers 4` & wave-3); AVX2/BMI2/POPCNT |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | 465 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, raw `syscall` |
-| `riscv64-linux` | `build/irontla-riscv64-linux` | 326 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, raw `ecall` |
-| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 327 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 573 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 21 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
+| `arm64-darwin` | `build/irontla` | 476 KB | **0** | Mach-O arm64 | **90/90 (100.0%) `tlaplus/Examples` PASS** + **86/86 regression PASS** (`verify.sh` 12/12, `test_dropin.sh` 25/25, `test_all_gaps.sh` 22/22, `test_wave3.sh` 25/25, `test_liveness_oom.sh` 2/2); NEON SwissTable + `<4 x i64>` orbit SIMD |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 490 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`); AVX2/BMI2/POPCNT |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | 489 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, raw `syscall` |
+| `riscv64-linux` | `build/irontla-riscv64-linux` | 347 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, raw `ecall` |
+| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 348 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
+| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 605 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 21 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
 - [`docs/architecture.md`](docs/architecture.md): Struct layouts, GEP indices, and cross-module ABI
@@ -214,9 +215,9 @@ make test-runtime TARGET=x86_64-darwin
 
 ---
 
-## Differential & Drop-In Verification (81/81 PASS + 5 Corpus Models)
+## Differential & Drop-In Verification (90/90 `tlaplus/Examples` + 86/86 Regression PASS)
 
-Reproduce the **12/12** official TLA+ golden suite (`tests/verify.sh`), the **25/25** drop-in feature suite (`tests/test_dropin.sh`), the **22/22** 10-gap completeness suite (`tests/test_all_gaps.sh`), the **22/22** Wave-3 suite (`tests/test_wave3.sh`: nested LTL `[](P => <>Q)`/`<>(P /\ <>Q)`/`[]<>(P /\ []<>Q)`, quantified liveness & fairness `\A e \in S : ...`, fail-loud `EC=75` on unsupported temporal nodes, PlusCal `procedure`/`call`/`return`/`||`, SANY action-level invariant + TLAPS skip, true mid-BFS `-checkpoint`/`-recover`, `Bitwise`/`Json`/`CSV`/`TLCExt`/`Reals`, action-named traces + `-generateSpecTE`, `-disktrace`, full-spec AOT, Win64 multi-core COFF), the `tlaplus/Examples` corpus sweep (`tests/test_corpus_sweep.sh`, 5 additional official models passing exact TLC parity in `4–16 ms`), the reporter repository regression suite (`tests/test_upstream_fixes.sh`), and the head-to-head benchmark suite (`tests/bench.sh`):
+Reproduce the **90/90 (100.0%)** full `tlaplus/Examples` differential sweep (`tests/test_examples_full.sh`: 192 discovered models, all 90 TLC-completable models passing exact TLC v1.7.4 exit code & distinct-state parity + 3 IronTLA-only passes, 0 crashes/timeouts/mismatches), the **12/12** golden suite (`tests/verify.sh`), the **25/25** drop-in suite (`tests/test_dropin.sh`), the **22/22** 10-gap suite (`tests/test_all_gaps.sh`), the **25/25** Wave-3 suite (`tests/test_wave3.sh`), the **2/2** liveness OOM suite (`tests/test_liveness_oom.sh`), and the head-to-head 3-way benchmark suite (`tests/bench.sh`):
 
 ```sh
 mkdir -p vendor
@@ -224,13 +225,12 @@ curl -L -o vendor/tla2tools.jar \
   https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
 git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 
+./tests/test_examples_full.sh
 ./tests/verify.sh
 ./tests/test_dropin.sh
 ./tests/test_all_gaps.sh
 ./tests/test_wave3.sh
-./tests/test_upstream_fixes.sh
-./tests/test_issue1.sh
-./tests/test_corpus_sweep.sh
+./tests/test_liveness_oom.sh
 ./tests/bench.sh
 ```
 

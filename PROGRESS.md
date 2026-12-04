@@ -79,3 +79,25 @@ The fresh single-worker sweep leaves three configurations inconclusive: `pantopi
 ## Latest validation
 
 `make` succeeded. `tests/test_upstream_fixes.sh`, `tests/verify.sh` (12/12), `tests/test_issue1.sh`, `tests/test_dropin.sh` (25/25), `tests/test_wave3.sh` (22/22), `tests/test_all_gaps.sh` (22/22), and `tests/test_liveness_oom.sh` (both constrained allocation cases) passed. These results are for the macOS arm64 build; the full reporter-repository sweep is reported separately in `docs/upstream-issue1-sweep.md`.
+
+## Full `tlaplus/Examples` differential sweep (100% of TLC-completable models)
+
+Added `tests/test_examples_full.sh` to discover and differentially verify all 192 runnable `.tla`/`.cfg` models in `vendor/tla-examples/specifications/` against official Java TLC v1.7.4 (`-workers 1 -cleanup`, 8-second timeout). Completed fixes across lexer, parser, evaluator, and checker:
+
+1. **Lexer & Parser (`src/lexer.ll`, `src/parser.ll`)**:
+   - Unknown alphabetic backslash operators (`\preceq`, `\succeq`, `\sqsubseteq`, etc.) and parenthesized infix operators `(+)`, `(-)`, `(.)`, `(/)`, `(\X)` emit `TOK_USER_INFIX (120)`.
+   - Digit-prefixed identifiers (`2PCwithBTM`) lex as `TOK_IDENT`.
+   - `parse_junction_list` accepts unaligned first bullets (`Op == /\ e1\n  /\ e2`); `parse_cfg_val` accepts `[ModuleName]`-scoped `.cfg` constant overrides; `@module_find_op` resolves named `ASSUME Name == Expr` definitions.
+2. **Evaluator (`src/eval.ll`)**:
+   - Recursive sub-module `INSTANCE` lookup, enclosing-module fallback for implicit `INSTANCE` bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` membership, and constant-level `RandomElement` caching (`Edges` in `SpanTreeRandom`).
+   - Disabled pure-guard hoisting in `Init` multi-bound `\E`, supported multi-param recursive functions and `ENV_FLAG_REC_FUNC` materialization (`Chameneos`), guarded local-operator closures to parameterized ops (`Disruptor`), and added `(+)`/`(-)` bag ops (`NanoBlockchain`).
+   - Two-pass `.cfg` binding (`=` before `<-`), parameterized `<-` operator overrides (`@g_op_ovr_*`), call-by-name state-variable operator parameters (`Lose(msgQ)` in `AlternatingBit`), canonical `1..n` `VAL_SEQ` construction, `[A]_v` stuttering clone fix (`MCRealTimeHourClock`), and refinement `@eval_action_prop` unwrapping (`M!Spec`).
+3. **Checker (`src/checker.ll`)**:
+   - Added recursive `PROPERTY` expander (`@checker_expand_prop`) for conjunctions, multi-bound universal quantifiers, initial-state `IF/THEN/ELSE`, and 0-arg ops.
+   - Added temporal modes 11–18 (`P => <>Q`, `[](P => []Q)`, `P => []Q`, `([]P) => <>Q`, `[](P => <>[]Q)`, `WF`/`SF` as `PROPERTY`, `([]<>P) \/ ([]<><<A>>_v)`), multi-bound quantified fairness unrolling (`MCInnerSequential`), state-level `[]P` evaluation once per distinct state (returning `EC=12`), and `EC=13` for violated action/refinement `PROPERTY` checks.
+
+### Validation (December 3, 2026)
+
+- `make clean && make all-targets && make test-runtime`: all 6 `no_std` targets (`arm64-darwin` 476 KB, `x86_64-darwin` 490 KB, `x86_64-linux` 489 KB, `riscv64-linux` 347 KB, `riscv64-linux-gc` 348 KB, `x86_64-windows` 605 KB Win64 COFF) built with **0 undefined libc/CRT symbols**; `make test-runtime` passed.
+- `./tests/test_examples_full.sh`: **90 / 90 (100.0%) PASS, 0 FAIL** across all TLC-completable models in the 192-model `tlaplus/Examples` corpus (exact exit code & distinct-state parity vs Java TLC v1.7.4), plus **3 IronTLA-only passes** where Java TLC lacked `CommunityModules` (**0 crashes, 0 timeouts, 0 mismatches**; 99 models skipped by Java TLC due to >8s timeout, `TLAPS`, or missing external modules).
+- Regression suites (**86/86 PASS, 0 failed**): `./tests/verify.sh` (**12/12**), `./tests/test_dropin.sh` (**25/25**), `./tests/test_all_gaps.sh` (**22/22**), `./tests/test_wave3.sh` (**25/25**, including `RecArity`, `MultiActionTrace`, and 110k-state `LargeLiveness`), and `./tests/test_liveness_oom.sh` (**2/2**).

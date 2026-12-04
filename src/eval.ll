@@ -240,6 +240,8 @@ declare void @val_print(ptr)
 @.s_json_esc_n        = private unnamed_addr constant [2 x i8]  c"\5Cn"
 @.s_json_esc_r        = private unnamed_addr constant [2 x i8]  c"\5Cr"
 @.s_json_esc_t        = private unnamed_addr constant [2 x i8]  c"\5Ct"
+@.s_bag_plus          = private unnamed_addr constant [3 x i8]  c"(+)"
+@.s_bag_minus         = private unnamed_addr constant [3 x i8]  c"(-)"
 
 ; Cached interned symbol IDs
 @g_syms_inited     = internal global i32 0
@@ -343,6 +345,8 @@ declare void @val_print(ptr)
 @g_sym_IOUtils           = internal global i32 0
 @g_sym_Reals             = internal global i32 0
 @g_sym_json_null         = internal global i32 0
+@g_sym_bag_plus          = internal global i32 0
+@g_sym_bag_minus         = internal global i32 0
 @g_suppress_err          = internal global i32 0
 
 ; PRNG state (xorshift64*) and recursion depth guard
@@ -364,6 +368,9 @@ entry:
 @g_cfg_ovr_syms    = internal global [64 x i32] zeroinitializer
 @g_cfg_ovr_vals    = internal global [64 x ptr] zeroinitializer
 @g_cfg_ovr_cnt     = internal global i64 0
+@g_op_ovr_syms     = internal global [64 x i32] zeroinitializer
+@g_op_ovr_defs     = internal global [64 x ptr] zeroinitializer
+@g_op_ovr_cnt      = internal global i64 0
 
 ; Persistent perm_arena pointer (saved in @eval_bind_constants) & pure 0-arg op cache
 @g_perm_arena       = internal global ptr null
@@ -460,6 +467,30 @@ next:
   %ni = add i64 %i, 1
   br label %loop
 
+not_found:
+  ret ptr null
+}
+
+define internal ptr @eval_lookup_op_ovr(i32 %sym_id) {
+entry:
+  %cnt = load i64, ptr @g_op_ovr_cnt, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %cnt
+  br i1 %done, label %not_found, label %body
+body:
+  %sp = getelementptr inbounds [64 x i32], ptr @g_op_ovr_syms, i64 0, i64 %i
+  %s = load i32, ptr %sp, align 4
+  %eq = icmp eq i32 %s, %sym_id
+  br i1 %eq, label %hit, label %next
+hit:
+  %dp = getelementptr inbounds [64 x ptr], ptr @g_op_ovr_defs, i64 0, i64 %i
+  %d = load ptr, ptr %dp, align 8
+  ret ptr %d
+next:
+  %ni = add i64 %i, 1
+  br label %loop
 not_found:
   ret ptr null
 }
@@ -675,6 +706,10 @@ do_init:
   store i32 %s99, ptr @g_sym_Reals, align 4
   %s100 = call i32 @intern_str(ptr @.s_json_null, i64 4)
   store i32 %s100, ptr @g_sym_json_null, align 4
+  %s101 = call i32 @intern_str(ptr @.s_bag_plus, i64 3)
+  store i32 %s101, ptr @g_sym_bag_plus, align 4
+  %s102 = call i32 @intern_str(ptr @.s_bag_minus, i64 3)
+  store i32 %s102, ptr @g_sym_bag_minus, align 4
   br label %ret_blk
 
 ret_blk:
@@ -827,7 +862,10 @@ entry:
   %p_pf = getelementptr inbounds %Env, ptr %parent, i32 0, i32 6
   %pf = load i32, ptr %p_pf, align 4
   %inh_bits = and i32 %pf, 33
-  %flags = or i32 %inh_bits, %extra_flags
+  %flags0 = or i32 %inh_bits, %extra_flags
+  %is_sb_push = and i32 %extra_flags, 4
+  %sb_bit = shl i32 %is_sb_push, 3
+  %flags = or i32 %flags0, %sb_bit
   store ptr %mod, ptr %dst, align 8
   %d1 = getelementptr inbounds %Env, ptr %dst, i32 0, i32 1
   store ptr %cur, ptr %d1, align 8
@@ -1048,9 +1086,13 @@ not_found:
   ret ptr null
 }
 
-; Find named AST_INSTANCE in mod (matching alias int_val == alias_sym).
+; Find named AST_INSTANCE in mod (or sub_modules recursively) matching alias int_val == alias_sym.
 define internal ptr @mod_find_instance(ptr %mod, i32 %alias_sym) {
 entry:
+  %is_null = icmp eq ptr %mod, null
+  br i1 %is_null, label %not_found, label %scan_self
+
+scan_self:
   %p_insts = getelementptr inbounds %Module, ptr %mod, i32 0, i32 10
   %insts = load ptr, ptr %p_insts, align 8
   %p_ni = getelementptr inbounds %Module, ptr %mod, i32 0, i32 11
@@ -1058,9 +1100,9 @@ entry:
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next_i, %next ]
+  %i = phi i64 [ 0, %scan_self ], [ %next_i, %next ]
   %done = icmp sge i64 %i, %ni
-  br i1 %done, label %not_found, label %body
+  br i1 %done, label %scan_subs, label %body
 
 body:
   %slot = getelementptr inbounds ptr, ptr %insts, i64 %i
@@ -1077,6 +1119,32 @@ found:
 next:
   %next_i = add i64 %i, 1
   br label %loop
+
+scan_subs:
+  %p_subs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 12
+  %subs = load ptr, ptr %p_subs, align 8
+  %p_nsub = getelementptr inbounds %Module, ptr %mod, i32 0, i32 13
+  %nsub = load i64, ptr %p_nsub, align 8
+  br label %sub_loop
+
+sub_loop:
+  %si = phi i64 [ 0, %scan_subs ], [ %sni, %sub_next ]
+  %sdone = icmp sge i64 %si, %nsub
+  br i1 %sdone, label %not_found, label %sub_body
+
+sub_body:
+  %sslot = getelementptr inbounds ptr, ptr %subs, i64 %si
+  %sub = load ptr, ptr %sslot, align 8
+  %sres = call ptr @mod_find_instance(ptr %sub, i32 %alias_sym)
+  %shas = icmp ne ptr %sres, null
+  br i1 %shas, label %ret_sub, label %sub_next
+
+ret_sub:
+  ret ptr %sres
+
+sub_next:
+  %sni = add i64 %si, 1
+  br label %sub_loop
 
 not_found:
   ret ptr null
@@ -1239,6 +1307,7 @@ entry:
     i32 31, label %chk_rec_set
     i32 35, label %chk_func_set
     i32 40, label %chk_call
+    i32 41, label %chk_modref_mem
   ]
 
 chk_ident:
@@ -1301,10 +1370,31 @@ chk_any:
 chk_real:
   %s_real = load i32, ptr @g_sym_Real, align 4
   %is_real = icmp eq i32 %sym, %s_real
-  br i1 %is_real, label %do_int, label %chk_res_op_mem
+  br i1 %is_real, label %do_int, label %chk_subst_mem
+
+chk_subst_mem:
+  %p_smef = getelementptr inbounds %Env, ptr %env, i32 0, i32 6
+  %smef = load i32, ptr %p_smef, align 4
+  %sm_hs = and i32 %smef, 32
+  %sm_has = icmp ne i32 %sm_hs, 0
+  br i1 %sm_has, label %do_subst_mem, label %chk_res_op_mem
+
+do_subst_mem:
+  %smlk_p = alloca i32, align 4
+  %smlv = call ptr @env_lookup_local(ptr %env, i32 %sym, ptr %smlk_p)
+  %smlk = load i32, ptr %smlk_p, align 4
+  %sm_is_sb = icmp eq i32 %smlk, 4
+  br i1 %sm_is_sb, label %unw_subst_mem, label %chk_res_op_mem
+
+unw_subst_mem:
+  %smsb_ast = load ptr, ptr %smlv, align 8
+  %smsb_ep = getelementptr inbounds %SubstBinding, ptr %smlv, i32 0, i32 1
+  %smsb_env = load ptr, ptr %smsb_ep, align 8
+  %sm_r = call i32 @eval_set_member_ast(ptr %arena, ptr %smsb_env, ptr %elem_v, ptr %smsb_ast)
+  ret i32 %sm_r
 
 chk_res_op_mem:
-  ; Unwrap resolved 0-arg op whose body is AST_RECORD_SET (31) or BOP_CUP (21) for fast lazy \in
+  ; Unwrap 0-arg op whose body is lazy-checkable (AST_RECORD_SET, AST_FUNC_SET, BOP_CUP/CAP/SETMINUS/CROSS, UOP_SUBSET/UNION, Seq)
   %p_mefl = getelementptr inbounds %Env, ptr %env, i32 0, i32 6
   %mefl = load i32, ptr %p_mefl, align 4
   %m_hsub = and i32 %mefl, 32
@@ -1314,11 +1404,27 @@ chk_res_op_mem:
   %m_fop = and i32 %mnfl, 256
   %m_is_op = icmp ne i32 %m_fop, 0
   %m_try_unw = and i1 %m_nsub, %m_is_op
-  br i1 %m_try_unw, label %unw_op_mem, label %fallback
+  br i1 %m_try_unw, label %unw_op_fast, label %unw_op_slow
+
+unw_op_fast:
+  %p_mc2 = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 7
+  %m_op_f = load ptr, ptr %p_mc2, align 8
+  br label %unw_op_mem
+
+unw_op_slow:
+  %m_cmod = load ptr, ptr %env, align 8
+  %m_op_s = call ptr @module_find_op(ptr %m_cmod, i32 %sym)
+  %m_has_s = icmp ne ptr %m_op_s, null
+  br i1 %m_has_s, label %unw_op_chk0, label %fallback
+
+unw_op_chk0:
+  %p_mnp = getelementptr inbounds %AstNode, ptr %m_op_s, i32 0, i32 9
+  %mnp = load i64, ptr %p_mnp, align 8
+  %m_is0 = icmp eq i64 %mnp, 0
+  br i1 %m_is0, label %unw_op_mem, label %fallback
 
 unw_op_mem:
-  %p_mc2 = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 7
-  %m_op = load ptr, ptr %p_mc2, align 8
+  %m_op = phi ptr [ %m_op_f, %unw_op_fast ], [ %m_op_s, %unw_op_chk0 ]
   %p_mob = getelementptr inbounds %AstNode, ptr %m_op, i32 0, i32 5
   %m_ob = load ptr, ptr %p_mob, align 8
   %mob_null = icmp eq ptr %m_ob, null
@@ -1327,27 +1433,153 @@ unw_op_mem:
 chk_mob_k:
   %mob_k = load i32, ptr %m_ob, align 4
   %mob_rs = icmp eq i32 %mob_k, 31
-  br i1 %mob_rs, label %do_unw_mem, label %chk_mob_cup
+  %mob_fs = icmp eq i32 %mob_k, 35
+  %mob_rf = or i1 %mob_rs, %mob_fs
+  br i1 %mob_rf, label %do_unw_mem, label %chk_mob_bin
 
-chk_mob_cup:
+chk_mob_bin:
   %mob_bin = icmp eq i32 %mob_k, 11
-  br i1 %mob_bin, label %chk_mob_cup2, label %fallback
+  br i1 %mob_bin, label %chk_mob_bin2, label %chk_mob_un
 
-chk_mob_cup2:
+chk_mob_bin2:
   %p_mbop = getelementptr inbounds %AstNode, ptr %m_ob, i32 0, i32 1
   %mbop = load i32, ptr %p_mbop, align 4
-  %is_mcup = icmp eq i32 %mbop, 21
-  br i1 %is_mcup, label %do_unw_mem, label %fallback
+  %mb1 = icmp uge i32 %mbop, 21
+  %mb2 = icmp ule i32 %mbop, 24
+  %is_mbin = and i1 %mb1, %mb2
+  br i1 %is_mbin, label %do_unw_mem, label %fallback
+
+chk_mob_un:
+  %mob_un = icmp eq i32 %mob_k, 10
+  br i1 %mob_un, label %chk_mob_un2, label %fallback
+
+chk_mob_un2:
+  %p_muop = getelementptr inbounds %AstNode, ptr %m_ob, i32 0, i32 1
+  %muop = load i32, ptr %p_muop, align 4
+  %mu1 = icmp eq i32 %muop, 3
+  br i1 %mu1, label %do_unw_mem, label %chk_mob_un_enum
+
+chk_mob_un_enum:
+  %mu2 = icmp eq i32 %muop, 4
+  br i1 %mu2, label %chk_mob_un_c0, label %fallback
+
+chk_mob_un_c0:
+  %p_muc0 = getelementptr inbounds %AstNode, ptr %m_ob, i32 0, i32 5
+  %muc0 = load ptr, ptr %p_muc0, align 8
+  %muc0_ok = icmp ne ptr %muc0, null
+  br i1 %muc0_ok, label %chk_mob_un_c0k, label %fallback
+
+chk_mob_un_c0k:
+  %muc0k = load i32, ptr %muc0, align 4
+  %muc0_is_enum = icmp eq i32 %muc0k, 23
+  br i1 %muc0_is_enum, label %do_unw_mem, label %fallback
 
 do_unw_mem:
   %unw_r = call i32 @eval_set_member_ast(ptr %arena, ptr %env, ptr %elem_v, ptr %m_ob)
   ret i32 %unw_r
 
+chk_modref_mem:
+  %mm_cmod = load ptr, ptr %env, align 8
+  %mm_rmod = call ptr @env_root_module(ptr %env)
+  %p_mm_s = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 1
+  %mm_s = load i32, ptr %p_mm_s, align 4
+  %p_mm_op64 = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 4
+  %mm_op64 = load i64, ptr %p_mm_op64, align 8
+  %mm_op = trunc i64 %mm_op64 to i32
+  %p_mm_ac = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 9
+  %mm_ac = load i64, ptr %p_mm_ac, align 8
+  %mm_is0 = icmp eq i64 %mm_ac, 0
+  br i1 %mm_is0, label %mm_find_inst, label %fallback
+
+mm_find_inst:
+  %mm_in0 = call ptr @mod_find_instance(ptr %mm_cmod, i32 %mm_s)
+  %mm_has0 = icmp ne ptr %mm_in0, null
+  br i1 %mm_has0, label %mm_use_inst, label %mm_find_inst_r
+
+mm_find_inst_r:
+  %mm_inr = call ptr @mod_find_instance(ptr %mm_rmod, i32 %mm_s)
+  %mm_hasr = icmp ne ptr %mm_inr, null
+  br i1 %mm_hasr, label %mm_use_inst, label %fallback
+
+mm_use_inst:
+  %mm_inst = phi ptr [ %mm_in0, %mm_find_inst ], [ %mm_inr, %mm_find_inst_r ]
+  %p_mm_sc = getelementptr inbounds %AstNode, ptr %mm_inst, i32 0, i32 9
+  %mm_sc = load i64, ptr %p_mm_sc, align 8
+  %mm_no_sub = icmp eq i64 %mm_sc, 0
+  br i1 %mm_no_sub, label %mm_load_mod, label %fallback
+
+mm_load_mod:
+  %p_mm_ms = getelementptr inbounds %AstNode, ptr %mm_inst, i32 0, i32 1
+  %mm_ms = load i32, ptr %p_mm_ms, align 4
+  %mm_tmod = call ptr @mod_find_submod(ptr %mm_rmod, i32 %mm_ms)
+  %mm_tm_ok = icmp ne ptr %mm_tmod, null
+  br i1 %mm_tm_ok, label %mm_load_op, label %fallback
+
+mm_load_op:
+  %mm_opn = call ptr @module_find_op(ptr %mm_tmod, i32 %mm_op)
+  %mm_op_ok = icmp ne ptr %mm_opn, null
+  br i1 %mm_op_ok, label %mm_run, label %fallback
+
+mm_run:
+  %p_mm_ob = getelementptr inbounds %AstNode, ptr %mm_opn, i32 0, i32 5
+  %mm_ob = load ptr, ptr %p_mm_ob, align 8
+  %mm_ob_ok = icmp ne ptr %mm_ob, null
+  br i1 %mm_ob_ok, label %mm_exec, label %fallback
+
+mm_exec:
+  %mm_env = alloca %Env, align 8
+  call void @env_push(ptr %mm_env, ptr %env, i32 0, ptr null, i32 0)
+  store ptr %mm_tmod, ptr %mm_env, align 8
+  %mm_res = call i32 @eval_set_member_ast(ptr %arena, ptr %mm_env, ptr %elem_v, ptr %mm_ob)
+  ret i32 %mm_res
+
 chk_unary:
   %p_uop = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 1
   %uop = load i32, ptr %p_uop, align 4
   %is_sub = icmp eq i32 %uop, 3
-  br i1 %is_sub, label %do_subset_mem, label %fallback
+  br i1 %is_sub, label %do_subset_mem, label %chk_union_mem
+
+chk_union_mem:
+  %is_un = icmp eq i32 %uop, 4
+  br i1 %is_un, label %chk_union_c0, label %fallback
+
+chk_union_c0:
+  %p_un_c0 = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 5
+  %un_c0 = load ptr, ptr %p_un_c0, align 8
+  %un_c0n = icmp eq ptr %un_c0, null
+  br i1 %un_c0n, label %fallback, label %chk_union_enum
+
+chk_union_enum:
+  %un_k = load i32, ptr %un_c0, align 4
+  %un_is_enum = icmp eq i32 %un_k, 23
+  br i1 %un_is_enum, label %do_union_enum, label %fallback
+
+do_union_enum:
+  %p_uni = getelementptr inbounds %AstNode, ptr %un_c0, i32 0, i32 8
+  %uni = load ptr, ptr %p_uni, align 8
+  %p_unc = getelementptr inbounds %AstNode, ptr %un_c0, i32 0, i32 9
+  %unc = load i64, ptr %p_unc, align 8
+  br label %un_enum_loop
+
+un_enum_loop:
+  %ui = phi i64 [ 0, %do_union_enum ], [ %uni_next, %un_enum_next ]
+  %udone = icmp sge i64 %ui, %unc
+  br i1 %udone, label %ret_false, label %un_enum_body
+
+un_enum_body:
+  %uslot = getelementptr inbounds ptr, ptr %uni, i64 %ui
+  %uset = load ptr, ptr %uslot, align 8
+  %um = call i32 @eval_set_member_ast(ptr %arena, ptr %env, ptr %elem_v, ptr %uset)
+  %uerr = icmp slt i32 %um, 0
+  br i1 %uerr, label %ret_err, label %un_enum_chk
+
+un_enum_chk:
+  %uhit = icmp ne i32 %um, 0
+  br i1 %uhit, label %ret_true, label %un_enum_next
+
+un_enum_next:
+  %uni_next = add i64 %ui, 1
+  br label %un_enum_loop
 
 do_subset_mem:
   ; elem_v \in SUBSET S  <=>  elem_v is a set and every x in elem_v satisfies x \in S
@@ -1689,7 +1921,53 @@ seq_chk_zero:
   %p_zlen = getelementptr inbounds %Val, ptr %elem_v, i32 0, i32 3
   %zlen = load i64, ptr %p_zlen, align 8
   %is_z = icmp eq i64 %zlen, 0
-  br i1 %is_z, label %ret_true, label %ret_false
+  br i1 %is_z, label %ret_true, label %seq_chk_fn1n
+
+seq_chk_fn1n:
+  ; TLA+ sequence equivalence: VAL_FUNC with domain 1..zlen is a valid sequence
+  br i1 %is_fn9, label %seq_fn_init, label %ret_false
+
+seq_fn_init:
+  %p_fndat = getelementptr inbounds %Val, ptr %elem_v, i32 0, i32 5
+  %fndat = load ptr, ptr %p_fndat, align 8
+  %p_fcitems = getelementptr inbounds %AstNode, ptr %set_node, i32 0, i32 8
+  %fcitems = load ptr, ptr %p_fcitems, align 8
+  %felem_set_ast = load ptr, ptr %fcitems, align 8
+  br label %seq_fn_loop
+
+seq_fn_loop:
+  %qfi = phi i64 [ 0, %seq_fn_init ], [ %qfni, %seq_fn_next ]
+  %qfdone = icmp sge i64 %qfi, %zlen
+  br i1 %qfdone, label %ret_true, label %seq_fn_body
+
+seq_fn_body:
+  %qfe = getelementptr inbounds %KVEntry, ptr %fndat, i64 %qfi
+  %qfk = load ptr, ptr %qfe, align 8
+  %qfkt = load i32, ptr %qfk, align 4
+  %qfk_int = icmp eq i32 %qfkt, 1
+  br i1 %qfk_int, label %seq_fn_idx, label %ret_false
+
+seq_fn_idx:
+  %p_qfka = getelementptr inbounds %Val, ptr %qfk, i32 0, i32 3
+  %qfka = load i64, ptr %p_qfka, align 8
+  %qf_exp = add i64 %qfi, 1
+  %qf_ok = icmp eq i64 %qfka, %qf_exp
+  br i1 %qf_ok, label %seq_fn_val, label %ret_false
+
+seq_fn_val:
+  %qfvp = getelementptr inbounds %KVEntry, ptr %qfe, i32 0, i32 1
+  %qfv = load ptr, ptr %qfvp, align 8
+  %qfm = call i32 @eval_set_member_ast(ptr %arena, ptr %env, ptr %qfv, ptr %felem_set_ast)
+  %qfm_err = icmp slt i32 %qfm, 0
+  br i1 %qfm_err, label %ret_err, label %seq_fn_chk
+
+seq_fn_chk:
+  %qfm_ok = icmp ne i32 %qfm, 0
+  br i1 %qfm_ok, label %seq_fn_next, label %ret_false
+
+seq_fn_next:
+  %qfni = add i64 %qfi, 1
+  br label %seq_fn_loop
 
 seq_loop_init:
   %p_slen = getelementptr inbounds %Val, ptr %elem_v, i32 0, i32 3
@@ -2740,7 +3018,13 @@ chk_ho:
 
 chk_plain_ho:
   %loc_is_op = icmp eq i32 %lk, 2
-  br i1 %loc_is_op, label %bind_ho_op, label %chk_ho_mod
+  br i1 %loc_is_op, label %chk_loc_op_arity, label %chk_ho_mod
+
+chk_loc_op_arity:
+  %p_lcnt = getelementptr inbounds %AstNode, ptr %loc, i32 0, i32 9
+  %lcnt = load i64, ptr %p_lcnt, align 8
+  %loc_paramed = icmp sgt i64 %lcnt, 0
+  br i1 %loc_paramed, label %bind_local_closure, label %eval_arg
 
 chk_ho_mod:
   %loc_is_val = icmp ne i32 %lk, 0
@@ -2763,6 +3047,13 @@ chk_ho_arity:
   %is_paramed = icmp sgt i64 %mcnt, 0
   br i1 %is_paramed, label %bind_ho_op, label %eval_arg
 
+bind_local_closure:
+  %loc_closure = alloca %OperatorClosure, align 8
+  store ptr %loc, ptr %loc_closure, align 8
+  %loc_cl_envp = getelementptr inbounds %OperatorClosure, ptr %loc_closure, i32 0, i32 1
+  store ptr %call_env, ptr %loc_cl_envp, align 8
+  br label %bind_closure
+
 bind_lambda:
   %closure = alloca %OperatorClosure, align 8
   store ptr %anode, ptr %closure, align 8
@@ -2774,7 +3065,7 @@ forward_closure:
   br label %bind_closure
 
 bind_closure:
-  %bound_closure = phi ptr [ %closure, %bind_lambda ], [ %loc, %forward_closure ]
+  %bound_closure = phi ptr [ %closure, %bind_lambda ], [ %loc, %forward_closure ], [ %loc_closure, %bind_local_closure ]
   %nenv_closure = alloca %Env, align 8
   call void @env_push(ptr %nenv_closure, ptr %body_env, i32 %psym, ptr %bound_closure, i32 64)
   %old_closure = call ptr @loc_swap(i32 %psym, ptr null)
@@ -2784,7 +3075,7 @@ bind_closure:
   ret ptr %result_closure
 
 bind_ho_op:
-  %ho_op = phi ptr [ %loc, %chk_plain_ho ], [ %mop, %chk_ho_arity ]
+  %ho_op = phi ptr [ %mop, %chk_ho_arity ]
   %nenv_ho = alloca %Env, align 8
   call void @env_push(ptr %nenv_ho, ptr %body_env, i32 %psym, ptr %ho_op, i32 2)
   %old_ho = call ptr @loc_swap(i32 %psym, ptr null)
@@ -3307,8 +3598,16 @@ t62: %s62 = load i32, ptr @g_sym_AssertError, align 4
 r62: ret i32 62
 t63: %s63 = load i32, ptr @g_sym_PickSuccessor, align 4
   %c63 = icmp eq i32 %sym_id, %s63
-  br i1 %c63, label %r63, label %r0
+  br i1 %c63, label %r63, label %t64
 r63: ret i32 63
+t64: %s64 = load i32, ptr @g_sym_bag_plus, align 4
+  %c64 = icmp eq i32 %sym_id, %s64
+  br i1 %c64, label %r64, label %t65
+r64: ret i32 64
+t65: %s65 = load i32, ptr @g_sym_bag_minus, align 4
+  %c65 = icmp eq i32 %sym_id, %s65
+  br i1 %c65, label %r65, label %r0
+r65: ret i32 65
 r0:  ret i32 0
 }
 
@@ -4553,6 +4852,8 @@ fast_sw:
     i32 61, label %bi_tlcdefer
     i32 62, label %bi_asserterr
     i32 63, label %bi_picksucc
+    i32 64, label %bi_bag_plus
+    i32 65, label %bi_bag_minus
   ]
 
   ; --- Sequences: Len(s) ---
@@ -6786,6 +7087,149 @@ bi_picksucc:
   %v0_ps = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_ps)
   ret ptr %v0_ps
 
+  ; --- Bags: B1 (+) B2 ---
+bi_bag_plus:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bp = load ptr, ptr %args, align 8
+  %v0_bp = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bp)
+  %e0_bp = icmp eq ptr %v0_bp, null
+  br i1 %e0_bp, label %ret_null, label %bi_bp_1
+bi_bp_1:
+  %ap1_bp = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bp = load ptr, ptr %ap1_bp, align 8
+  %v1_bp = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bp)
+  %e1_bp = icmp eq ptr %v1_bp, null
+  br i1 %e1_bp, label %ret_null, label %bi_bp_do
+bi_bp_do:
+  %bp_kv = alloca %KVVec, align 8
+  store ptr null, ptr %bp_kv, align 8
+  %bp_kvl = getelementptr inbounds %KVVec, ptr %bp_kv, i32 0, i32 1
+  store i64 0, ptr %bp_kvl, align 8
+  %bp_kvc = getelementptr inbounds %KVVec, ptr %bp_kv, i32 0, i32 2
+  store i64 0, ptr %bp_kvc, align 8
+  %p_bp1l = getelementptr inbounds %Val, ptr %v0_bp, i32 0, i32 3
+  %bp1l = load i64, ptr %p_bp1l, align 8
+  %p_bp1d = getelementptr inbounds %Val, ptr %v0_bp, i32 0, i32 5
+  %bp1d = load ptr, ptr %p_bp1d, align 8
+  br label %bi_bp_l1
+bi_bp_l1:
+  %bpi = phi i64 [ 0, %bi_bp_do ], [ %bpni, %bi_bp_l1n ]
+  %bpd1 = icmp sge i64 %bpi, %bp1l
+  br i1 %bpd1, label %bi_bp_l2_init, label %bi_bp_l1b
+bi_bp_l1b:
+  %bpe1 = getelementptr inbounds %KVEntry, ptr %bp1d, i64 %bpi
+  %bpk1 = load ptr, ptr %bpe1, align 8
+  %bpvp1 = getelementptr inbounds %KVEntry, ptr %bpe1, i32 0, i32 1
+  %bpv1 = load ptr, ptr %bpvp1, align 8
+  %p_bpc1 = getelementptr inbounds %Val, ptr %bpv1, i32 0, i32 3
+  %bpc1 = load i64, ptr %p_bpc1, align 8
+  %bp_o = call ptr @val_func_apply(ptr %v1_bp, ptr %bpk1)
+  %bp_has = icmp ne ptr %bp_o, null
+  br i1 %bp_has, label %bi_bp_add, label %bi_bp_keep1
+bi_bp_add:
+  %p_bpc2 = getelementptr inbounds %Val, ptr %bp_o, i32 0, i32 3
+  %bpc2 = load i64, ptr %p_bpc2, align 8
+  %bpsum = add i64 %bpc1, %bpc2
+  %bpnv = call ptr @val_make_int(ptr %arena, i64 %bpsum)
+  call void @kvvec_push(ptr %arena, ptr %bp_kv, ptr %bpk1, ptr %bpnv)
+  br label %bi_bp_l1n
+bi_bp_keep1:
+  call void @kvvec_push(ptr %arena, ptr %bp_kv, ptr %bpk1, ptr %bpv1)
+  br label %bi_bp_l1n
+bi_bp_l1n:
+  %bpni = add i64 %bpi, 1
+  br label %bi_bp_l1
+bi_bp_l2_init:
+  %p_bp2l = getelementptr inbounds %Val, ptr %v1_bp, i32 0, i32 3
+  %bp2l = load i64, ptr %p_bp2l, align 8
+  %p_bp2d = getelementptr inbounds %Val, ptr %v1_bp, i32 0, i32 5
+  %bp2d = load ptr, ptr %p_bp2d, align 8
+  br label %bi_bp_l2
+bi_bp_l2:
+  %bpj = phi i64 [ 0, %bi_bp_l2_init ], [ %bpnj, %bi_bp_l2n ]
+  %bpd2 = icmp sge i64 %bpj, %bp2l
+  br i1 %bpd2, label %bi_bp_done, label %bi_bp_l2b
+bi_bp_l2b:
+  %bpe2 = getelementptr inbounds %KVEntry, ptr %bp2d, i64 %bpj
+  %bpk2 = load ptr, ptr %bpe2, align 8
+  %bp_in1 = call ptr @val_func_apply(ptr %v0_bp, ptr %bpk2)
+  %bp_miss1 = icmp eq ptr %bp_in1, null
+  br i1 %bp_miss1, label %bi_bp_push2, label %bi_bp_l2n
+bi_bp_push2:
+  %bpvp2 = getelementptr inbounds %KVEntry, ptr %bpe2, i32 0, i32 1
+  %bpv2 = load ptr, ptr %bpvp2, align 8
+  call void @kvvec_push(ptr %arena, ptr %bp_kv, ptr %bpk2, ptr %bpv2)
+  br label %bi_bp_l2n
+bi_bp_l2n:
+  %bpnj = add i64 %bpj, 1
+  br label %bi_bp_l2
+bi_bp_done:
+  %bp_items = load ptr, ptr %bp_kv, align 8
+  %bp_len = load i64, ptr %bp_kvl, align 8
+  %rv_bp = call ptr @val_make_func(ptr %arena, ptr %bp_items, i64 %bp_len)
+  ret ptr %rv_bp
+
+  ; --- Bags: B1 (-) B2 ---
+bi_bag_minus:
+  store i32 1, ptr %out_handled, align 4
+  %a0_bm = load ptr, ptr %args, align 8
+  %v0_bm = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_bm)
+  %e0_bm = icmp eq ptr %v0_bm, null
+  br i1 %e0_bm, label %ret_null, label %bi_bm_1
+bi_bm_1:
+  %ap1_bm = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_bm = load ptr, ptr %ap1_bm, align 8
+  %v1_bm = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a1_bm)
+  %e1_bm = icmp eq ptr %v1_bm, null
+  br i1 %e1_bm, label %ret_null, label %bi_bm_do
+bi_bm_do:
+  %bm_kv = alloca %KVVec, align 8
+  store ptr null, ptr %bm_kv, align 8
+  %bm_kvl = getelementptr inbounds %KVVec, ptr %bm_kv, i32 0, i32 1
+  store i64 0, ptr %bm_kvl, align 8
+  %bm_kvc = getelementptr inbounds %KVVec, ptr %bm_kv, i32 0, i32 2
+  store i64 0, ptr %bm_kvc, align 8
+  %p_bm1l = getelementptr inbounds %Val, ptr %v0_bm, i32 0, i32 3
+  %bm1l = load i64, ptr %p_bm1l, align 8
+  %p_bm1d = getelementptr inbounds %Val, ptr %v0_bm, i32 0, i32 5
+  %bm1d = load ptr, ptr %p_bm1d, align 8
+  br label %bi_bm_loop
+bi_bm_loop:
+  %bmi = phi i64 [ 0, %bi_bm_do ], [ %bmni, %bi_bm_next ]
+  %bmd = icmp sge i64 %bmi, %bm1l
+  br i1 %bmd, label %bi_bm_done, label %bi_bm_body
+bi_bm_body:
+  %bme1 = getelementptr inbounds %KVEntry, ptr %bm1d, i64 %bmi
+  %bmk1 = load ptr, ptr %bme1, align 8
+  %bmvp1 = getelementptr inbounds %KVEntry, ptr %bme1, i32 0, i32 1
+  %bmv1 = load ptr, ptr %bmvp1, align 8
+  %p_bmc1 = getelementptr inbounds %Val, ptr %bmv1, i32 0, i32 3
+  %bmc1 = load i64, ptr %p_bmc1, align 8
+  %bm_o = call ptr @val_func_apply(ptr %v1_bm, ptr %bmk1)
+  %bm_has = icmp ne ptr %bm_o, null
+  br i1 %bm_has, label %bi_bm_sub, label %bi_bm_keep
+bi_bm_sub:
+  %p_bmc2 = getelementptr inbounds %Val, ptr %bm_o, i32 0, i32 3
+  %bmc2 = load i64, ptr %p_bmc2, align 8
+  %bmdiff = sub i64 %bmc1, %bmc2
+  %bm_pos = icmp sgt i64 %bmdiff, 0
+  br i1 %bm_pos, label %bi_bm_pushd, label %bi_bm_next
+bi_bm_pushd:
+  %bmnv = call ptr @val_make_int(ptr %arena, i64 %bmdiff)
+  call void @kvvec_push(ptr %arena, ptr %bm_kv, ptr %bmk1, ptr %bmnv)
+  br label %bi_bm_next
+bi_bm_keep:
+  call void @kvvec_push(ptr %arena, ptr %bm_kv, ptr %bmk1, ptr %bmv1)
+  br label %bi_bm_next
+bi_bm_next:
+  %bmni = add i64 %bmi, 1
+  br label %bi_bm_loop
+bi_bm_done:
+  %bm_items = load ptr, ptr %bm_kv, align 8
+  %bm_len = load i64, ptr %bm_kvl, align 8
+  %rv_bm = call ptr @val_make_func(ptr %arena, ptr %bm_items, i64 %bm_len)
+  ret ptr %rv_bm
+
 not_builtin:
   ret ptr null
 
@@ -7024,12 +7468,10 @@ chk_call:
   %b3 = icmp eq i32 %csym, %s_as
   %b4 = icmp eq i32 %csym, %s_tg
   %b5 = icmp eq i32 %csym, %s_ts
-  %b6 = icmp eq i32 %csym, %s_re
   %o1 = or i1 %b1, %b2
   %o2 = or i1 %b3, %b4
-  %o3 = or i1 %b5, %b6
   %o12 = or i1 %o1, %o2
-  %impure_call = or i1 %o12, %o3
+  %impure_call = or i1 %o12, %b5
   br i1 %impure_call, label %ret_0, label %call_chk_op
 
 call_chk_op:
@@ -7379,14 +7821,142 @@ do_eval:
   %fbody = load ptr, ptr %p_fbody, align 8
   %p_bounds = getelementptr inbounds %AstNode, ptr %fdef, i32 0, i32 8
   %bounds = load ptr, ptr %p_bounds, align 8
-  %b0 = load ptr, ptr %bounds, align 8
-  %p_bsym = getelementptr inbounds %AstNode, ptr %b0, i32 0, i32 1
-  %bsym = load i32, ptr %p_bsym, align 4
-  %nenv = alloca %Env, align 8
-  call void @env_push(ptr %nenv, ptr %env, i32 %bsym, ptr %key_v, i32 0)
+  %p_bcnt = getelementptr inbounds %AstNode, ptr %fdef, i32 0, i32 9
+  %bcnt = load i64, ptr %p_bcnt, align 8
+  ; Collect parameter sym_ids across all bounds (supports f[x \in S], f[x, y \in S], f[x \in S, y \in T], f[<<x, y>> \in S])
+  %psym_arr = alloca [16 x i32], align 4
+  %pold_arr = alloca [16 x ptr], align 8
+  %penv_arr = alloca [16 x %Env], align 8
+  br label %collect_b
+
+collect_b:
+  %bi = phi i64 [ 0, %do_eval ], [ %bni, %collect_b_next ]
+  %np = phi i64 [ 0, %do_eval ], [ %np_after, %collect_b_next ]
+  %bdone = icmp sge i64 %bi, %bcnt
+  br i1 %bdone, label %bind_params, label %collect_b_body
+
+collect_b_body:
+  %bslot = getelementptr inbounds ptr, ptr %bounds, i64 %bi
+  %bnode = load ptr, ptr %bslot, align 8
+  %p_bvc = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 9
+  %bvc = load i64, ptr %p_bvc, align 8
+  %has_multi = icmp sgt i64 %bvc, 0
+  br i1 %has_multi, label %collect_mv_init, label %collect_single
+
+collect_single:
+  %p_bs1 = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 1
+  %bs1 = load i32, ptr %p_bs1, align 4
+  %ok_np1 = icmp slt i64 %np, 16
+  br i1 %ok_np1, label %store_s1, label %collect_b_next
+
+store_s1:
+  %sp1 = getelementptr inbounds [16 x i32], ptr %psym_arr, i64 0, i64 %np
+  store i32 %bs1, ptr %sp1, align 4
+  %np_s1 = add i64 %np, 1
+  br label %collect_b_next
+
+collect_mv_init:
+  %p_bvi = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 8
+  %bvi = load ptr, ptr %p_bvi, align 8
+  br label %collect_mv_loop
+
+collect_mv_loop:
+  %vi = phi i64 [ 0, %collect_mv_init ], [ %vni, %collect_mv_step ]
+  %np_mv = phi i64 [ %np, %collect_mv_init ], [ %np_mv_next, %collect_mv_step ]
+  %vdone = icmp sge i64 %vi, %bvc
+  br i1 %vdone, label %collect_b_next, label %collect_mv_body
+
+collect_mv_body:
+  %vsp = getelementptr inbounds i32, ptr %bvi, i64 %vi
+  %vsym = load i32, ptr %vsp, align 4
+  %ok_np2 = icmp slt i64 %np_mv, 16
+  br i1 %ok_np2, label %store_mv, label %collect_mv_step
+
+store_mv:
+  %sp2 = getelementptr inbounds [16 x i32], ptr %psym_arr, i64 0, i64 %np_mv
+  store i32 %vsym, ptr %sp2, align 4
+  %np_mv2 = add i64 %np_mv, 1
+  br label %collect_mv_step
+
+collect_mv_step:
+  %np_mv_next = phi i64 [ %np_mv, %collect_mv_body ], [ %np_mv2, %store_mv ]
+  %vni = add i64 %vi, 1
+  br label %collect_mv_loop
+
+collect_b_next:
+  %np_after = phi i64 [ %np, %collect_single ], [ %np_s1, %store_s1 ], [ %np_mv, %collect_mv_loop ]
+  %bni = add i64 %bi, 1
+  br label %collect_b
+
+bind_params:
+  %is_single_p = icmp eq i64 %np, 1
+  br i1 %is_single_p, label %bind_one_fast, label %bind_multi_prep
+
+bind_one_fast:
+  %bsym = load i32, ptr %psym_arr, align 4
+  call void @env_push(ptr %penv_arr, ptr %env, i32 %bsym, ptr %key_v, i32 0)
   %old_rf = call ptr @loc_swap(i32 %bsym, ptr %key_v)
-  %res = call ptr @eval_expr(ptr %arena, ptr %nenv, ptr %fbody)
+  %res1 = call ptr @eval_expr(ptr %arena, ptr %penv_arr, ptr %fbody)
   call void @loc_restore(i32 %bsym, ptr %old_rf)
+  br label %after_eval
+
+bind_multi_prep:
+  %p_kd = getelementptr inbounds %Val, ptr %key_v, i32 0, i32 5
+  %kd = load ptr, ptr %p_kd, align 8
+  %p_kl = getelementptr inbounds %Val, ptr %key_v, i32 0, i32 3
+  %kl = load i64, ptr %p_kl, align 8
+  br label %bind_multi_loop
+
+bind_multi_loop:
+  %pi = phi i64 [ 0, %bind_multi_prep ], [ %pni, %do_push_p ]
+  %cur_e = phi ptr [ %env, %bind_multi_prep ], [ %e_slot, %do_push_p ]
+  %pdone = icmp sge i64 %pi, %np
+  br i1 %pdone, label %eval_multi, label %bind_multi_step
+
+bind_multi_step:
+  %psp = getelementptr inbounds [16 x i32], ptr %psym_arr, i64 0, i64 %pi
+  %psym_i = load i32, ptr %psp, align 4
+  %in_k = icmp slt i64 %pi, %kl
+  br i1 %in_k, label %ld_ke, label %use_kv
+
+ld_ke:
+  %kep = getelementptr inbounds ptr, ptr %kd, i64 %pi
+  %ke = load ptr, ptr %kep, align 8
+  br label %do_push_p
+
+use_kv:
+  br label %do_push_p
+
+do_push_p:
+  %pval_i = phi ptr [ %ke, %ld_ke ], [ %key_v, %use_kv ]
+  %e_slot = getelementptr inbounds [16 x %Env], ptr %penv_arr, i64 0, i64 %pi
+  call void @env_push(ptr %e_slot, ptr %cur_e, i32 %psym_i, ptr %pval_i, i32 0)
+  %old_i = call ptr @loc_swap(i32 %psym_i, ptr %pval_i)
+  %old_slot = getelementptr inbounds [16 x ptr], ptr %pold_arr, i64 0, i64 %pi
+  store ptr %old_i, ptr %old_slot, align 8
+  %pni = add i64 %pi, 1
+  br label %bind_multi_loop
+
+eval_multi:
+  %res_m = call ptr @eval_expr(ptr %arena, ptr %cur_e, ptr %fbody)
+  br label %restore_loop
+
+restore_loop:
+  %ri = phi i64 [ %np, %eval_multi ], [ %rdec, %restore_step ]
+  %rdone = icmp sle i64 %ri, 0
+  br i1 %rdone, label %after_eval, label %restore_step
+
+restore_step:
+  %rdec = sub i64 %ri, 1
+  %rsp = getelementptr inbounds [16 x i32], ptr %psym_arr, i64 0, i64 %rdec
+  %rsym = load i32, ptr %rsp, align 4
+  %rold_p = getelementptr inbounds [16 x ptr], ptr %pold_arr, i64 0, i64 %rdec
+  %rold = load ptr, ptr %rold_p, align 8
+  call void @loc_restore(i32 %rsym, ptr %rold)
+  br label %restore_loop
+
+after_eval:
+  %res = phi ptr [ %res1, %bind_one_fast ], [ %res_m, %restore_loop ]
   %r_err = icmp eq ptr %res, null
   br i1 %r_err, label %ret_null, label %maybe_save
 
@@ -7528,6 +8098,12 @@ fallback:
 
 ; -----------------------------------------------------------------------------
 ; @eval_bool(ptr %arena, ptr %env, ptr %node) -> i32
+define internal i32 @eval_enabled_cb(ptr %ctx, ptr %st) {
+entry:
+  store i32 1, ptr %ctx, align 4
+  ret i32 1
+}
+
 ; Returns 1 (TRUE), 0 (FALSE), or -1 (runtime error).
 ; -----------------------------------------------------------------------------
 define i32 @eval_bool(ptr %arena, ptr %env, ptr %node) {
@@ -7815,8 +8391,16 @@ id_slow:
     i32 1,  label %id_ret_loc_val
     i32 2,  label %id_call_loc_op
     i32 4,  label %id_eval_subst
+    i32 8,  label %id_eval_recfn
     i32 16, label %id_eval_thunk
   ]
+
+id_eval_recfn:
+  %rf_op = load ptr, ptr %loc_p, align 8
+  %p_rf_bod = getelementptr inbounds %AstNode, ptr %rf_op, i32 0, i32 5
+  %rf_bod = load ptr, ptr %p_rf_bod, align 8
+  %rf_val = call ptr @eval_expr(ptr %arena, ptr %env, ptr %rf_bod)
+  ret ptr %rf_val
 
 id_eval_thunk:
   %p_tcv_id = getelementptr inbounds %ThunkBinding, ptr %loc_p, i32 0, i32 1
@@ -8073,12 +8657,21 @@ ret_rcval:
 id_chk_op:
   %mop = call ptr @module_find_op(ptr %cmod, i32 %isym)
   %has_mop = icmp ne ptr %mop, null
-  br i1 %has_mop, label %id_eval_op, label %id_chk_unnamed_inst
+  br i1 %has_mop, label %id_eval_op, label %id_chk_rop
+
+id_chk_rop:
+  %diff_mod = icmp ne ptr %cmod, %rmod
+  br i1 %diff_mod, label %id_chk_rop2, label %id_chk_unnamed_inst
+
+id_chk_rop2:
+  %rmop = call ptr @module_find_op(ptr %rmod, i32 %isym)
+  %has_rmop = icmp ne ptr %rmop, null
+  br i1 %has_rmop, label %id_eval_op, label %id_chk_unnamed_inst
 
 id_eval_op:
-  %mop_e = phi ptr [ %fo_op, %id_fast_op ], [ %mop, %id_chk_op ]
-  %cmod_e = phi ptr [ %fo_cmod, %id_fast_op ], [ %cmod, %id_chk_op ]
-  %rmod_e = phi ptr [ %fo_rmod, %id_fast_op ], [ %rmod, %id_chk_op ]
+  %mop_e = phi ptr [ %fo_op, %id_fast_op ], [ %mop, %id_chk_op ], [ %rmop, %id_chk_rop2 ]
+  %cmod_e = phi ptr [ %fo_cmod, %id_fast_op ], [ %cmod, %id_chk_op ], [ %rmod, %id_chk_rop2 ]
+  %rmod_e = phi ptr [ %fo_rmod, %id_fast_op ], [ %rmod, %id_chk_op ], [ %rmod, %id_chk_rop2 ]
   %p_ob = getelementptr inbounds %AstNode, ptr %mop_e, i32 0, i32 5
   %ob = load ptr, ptr %p_ob, align 8
   ; Check pure 0-arg operator cache (allocated in persistent perm_arena)
@@ -8133,7 +8726,7 @@ id_op_mark_impure:
   br label %id_op_eval_normal
 
 id_op_state_cache:
-  ; Only use per-state cache when unprimed and cur_state != null
+  ; Only use per-state cache when unprimed, cur_state != null, and next_state == null
   %p_sc_efl = getelementptr inbounds %Env, ptr %env, i32 0, i32 6
   %sc_efl = load i32, ptr %p_sc_efl, align 4
   %sc_pr = and i32 %sc_efl, 1
@@ -8141,7 +8734,13 @@ id_op_state_cache:
   %p_sc_cur = getelementptr inbounds %Env, ptr %env, i32 0, i32 1
   %sc_cur = load ptr, ptr %p_sc_cur, align 8
   %sc_has_cur = icmp ne ptr %sc_cur, null
-  %sc_ok = and i1 %sc_unpr, %sc_has_cur
+  %p_sc_nxt = getelementptr inbounds %Env, ptr %env, i32 0, i32 2
+  %sc_nxt = load ptr, ptr %p_sc_nxt, align 8
+  %sc_no_nxt = icmp eq ptr %sc_nxt, null
+  %sc_same_mod = icmp eq ptr %cmod_e, %rmod_e
+  %sc_ok0 = and i1 %sc_unpr, %sc_has_cur
+  %sc_ok1 = and i1 %sc_ok0, %sc_no_nxt
+  %sc_ok = and i1 %sc_ok1, %sc_same_mod
   br i1 %sc_ok, label %sc_chk_state, label %id_op_eval_normal
 
 sc_chk_state:
@@ -8284,16 +8883,34 @@ u_enabled:
   call ptr @rt_memcpy(ptr %en_env, ptr %env, i64 48)
   %p_en_nxt = getelementptr inbounds %Env, ptr %en_env, i32 0, i32 2
   store ptr %en_nxt0, ptr %p_en_nxt, align 8
-  %en_list = alloca %StateList, align 8
-  call ptr @rt_memset(ptr %en_list, i8 0, i64 24)
-  %en_r = call i32 @eval_action(ptr %arena, ptr %en_env, ptr %uc0, ptr %en_nxt0, i32 0, ptr %en_list)
-  %en_err = icmp slt i32 %en_r, 0
+  ; Save outer streaming globals and use 1-shot short-circuiting callback
+  %sv_scb = load ptr, ptr @g_stream_cb, align 8
+  %sv_sctx = load ptr, ptr @g_stream_ctx, align 8
+  %sv_scnt = load i64, ptr @g_stream_count, align 8
+  %sv_sstop = load i32, ptr @g_stream_stop, align 4
+  %sv_serr = load i32, ptr @g_stream_err, align 4
+  %en_found = alloca i32, align 4
+  store i32 0, ptr %en_found, align 4
+  store ptr @eval_enabled_cb, ptr @g_stream_cb, align 8
+  store ptr %en_found, ptr @g_stream_ctx, align 8
+  store i64 0, ptr @g_stream_count, align 8
+  store i32 0, ptr @g_stream_stop, align 4
+  store i32 0, ptr @g_stream_err, align 4
+  %en_r = call i32 @eval_action(ptr %arena, ptr %en_env, ptr %uc0, ptr %en_nxt0, i32 0, ptr null)
+  %en_serr = load i32, ptr @g_stream_err, align 4
+  store ptr %sv_scb, ptr @g_stream_cb, align 8
+  store ptr %sv_sctx, ptr @g_stream_ctx, align 8
+  store i64 %sv_scnt, ptr @g_stream_count, align 8
+  store i32 %sv_sstop, ptr @g_stream_stop, align 4
+  store i32 %sv_serr, ptr @g_stream_err, align 4
+  %en_err1 = icmp slt i32 %en_r, 0
+  %en_err2 = icmp ne i32 %en_serr, 0
+  %en_err = or i1 %en_err1, %en_err2
   br i1 %en_err, label %ret_null, label %u_en_chk
 
 u_en_chk:
-  %p_en_len = getelementptr inbounds %StateList, ptr %en_list, i32 0, i32 1
-  %en_len = load i64, ptr %p_en_len, align 8
-  %en_has = icmp sgt i64 %en_len, 0
+  %en_f = load i32, ptr %en_found, align 4
+  %en_has = icmp ne i32 %en_f, 0
   %en_b = zext i1 %en_has to i64
   %rv_en = call ptr @val_make_bool(ptr %arena, i64 %en_b)
   ret ptr %rv_en
@@ -9298,6 +9915,56 @@ fd_done:
   %fd_items = load ptr, ptr %fd_kv, align 8
   %p_fdl = getelementptr inbounds %KVVec, ptr %fd_kv, i32 0, i32 1
   %fdl = load i64, ptr %p_fdl, align 8
+  %fd_pos = icmp sgt i64 %fdl, 0
+  br i1 %fd_pos, label %fd_chk_seq, label %fd_mk_func
+
+fd_chk_seq:
+  %fdi_s = phi i64 [ 0, %fd_done ], [ %fdi_sn, %fd_chk_seq_next ]
+  %fds_done = icmp sge i64 %fdi_s, %fdl
+  br i1 %fds_done, label %fd_mk_seq, label %fd_chk_seq_body
+
+fd_chk_seq_body:
+  %fdkv = getelementptr inbounds %KVEntry, ptr %fd_items, i64 %fdi_s
+  %fdk = load ptr, ptr %fdkv, align 8
+  %fdkt = load i32, ptr %fdk, align 4
+  %fdk_int = icmp eq i32 %fdkt, 1
+  br i1 %fdk_int, label %fd_chk_seq_idx, label %fd_mk_func
+
+fd_chk_seq_idx:
+  %p_fdka = getelementptr inbounds %Val, ptr %fdk, i32 0, i32 3
+  %fdka = load i64, ptr %p_fdka, align 8
+  %fd_exp = add i64 %fdi_s, 1
+  %fd_ok = icmp eq i64 %fdka, %fd_exp
+  br i1 %fd_ok, label %fd_chk_seq_next, label %fd_mk_func
+
+fd_chk_seq_next:
+  %fdi_sn = add i64 %fdi_s, 1
+  br label %fd_chk_seq
+
+fd_mk_seq:
+  %fds_bytes = shl i64 %fdl, 3
+  %fds_arr = call ptr @arena_alloc(ptr %arena, i64 %fds_bytes)
+  br label %fd_copy_seq
+
+fd_copy_seq:
+  %fci = phi i64 [ 0, %fd_mk_seq ], [ %fcni, %fd_copy_seq_body ]
+  %fcdone = icmp sge i64 %fci, %fdl
+  br i1 %fcdone, label %fd_ret_seq, label %fd_copy_seq_body
+
+fd_copy_seq_body:
+  %fckv = getelementptr inbounds %KVEntry, ptr %fd_items, i64 %fci
+  %fcvp = getelementptr inbounds %KVEntry, ptr %fckv, i32 0, i32 1
+  %fcv = load ptr, ptr %fcvp, align 8
+  %fcsp = getelementptr inbounds ptr, ptr %fds_arr, i64 %fci
+  store ptr %fcv, ptr %fcsp, align 8
+  %fcni = add i64 %fci, 1
+  br label %fd_copy_seq
+
+fd_ret_seq:
+  %rv_fds = call ptr @val_make_seq(ptr %arena, ptr %fds_arr, i64 %fdl)
+  ret ptr %rv_fds
+
+fd_mk_func:
   %rv_fd = call ptr @val_make_func(ptr %arena, ptr %fd_items, i64 %fdl)
   ret ptr %rv_fd
 
@@ -9375,13 +10042,45 @@ fa_chk_mod_rec4:
 fa_rec_eval_arg:
   %rec_op_p = phi ptr [ %rfb_op, %fa_rec_from_rfb ], [ %fa_mop, %fa_chk_mod_rec4 ]
   %rec_rfb_p = phi ptr [ %faloc, %fa_rec_from_rfb ], [ null, %fa_chk_mod_rec4 ]
+  %r_is_1 = icmp eq i64 %fac, 1
+  br i1 %r_is_1, label %fa_rec_1arg, label %fa_rec_narg
+
+fa_rec_1arg:
   %r_a0 = load ptr, ptr %fai, align 8
   %r_k1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %r_a0)
   %rk1_err = icmp eq ptr %r_k1, null
   br i1 %rk1_err, label %ret_null, label %fa_rec_call
 
+fa_rec_narg:
+  %rn_bytes = shl i64 %fac, 3
+  %rn_arr = call ptr @arena_alloc(ptr %arena, i64 %rn_bytes)
+  br label %fa_rec_nloop
+
+fa_rec_nloop:
+  %rni = phi i64 [ 0, %fa_rec_narg ], [ %rnni, %fa_rec_nnext ]
+  %rndone = icmp sge i64 %rni, %fac
+  br i1 %rndone, label %fa_rec_nmk, label %fa_rec_nbody
+
+fa_rec_nbody:
+  %rn_ap = getelementptr inbounds ptr, ptr %fai, i64 %rni
+  %rn_a = load ptr, ptr %rn_ap, align 8
+  %rn_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %rn_a)
+  %rn_err = icmp eq ptr %rn_v, null
+  br i1 %rn_err, label %ret_null, label %fa_rec_nnext
+
+fa_rec_nnext:
+  %rn_dp = getelementptr inbounds ptr, ptr %rn_arr, i64 %rni
+  store ptr %rn_v, ptr %rn_dp, align 8
+  %rnni = add i64 %rni, 1
+  br label %fa_rec_nloop
+
+fa_rec_nmk:
+  %r_kn = call ptr @val_make_seq(ptr %arena, ptr %rn_arr, i64 %fac)
+  br label %fa_rec_call
+
 fa_rec_call:
-  %rv_recfn = call ptr @eval_apply_rec_func(ptr %arena, ptr %env, ptr %rec_op_p, ptr %rec_rfb_p, ptr %r_k1, i32 %line)
+  %r_key = phi ptr [ %r_k1, %fa_rec_1arg ], [ %r_kn, %fa_rec_nmk ]
+  %rv_recfn = call ptr @eval_apply_rec_func(ptr %arena, ptr %env, ptr %rec_op_p, ptr %rec_rfb_p, ptr %r_key, i32 %line)
   ret ptr %rv_recfn
 
 fa_eval_normal:
@@ -9541,14 +10240,29 @@ call_closure:
   br label %call_found_op
 
 call_chk_mod:
+  %covr_op = call ptr @eval_lookup_op_ovr(i32 %csym)
+  %has_covr_op = icmp ne ptr %covr_op, null
+  br i1 %has_covr_op, label %call_found_op, label %call_chk_mod2
+
+call_chk_mod2:
   %ccmod = load ptr, ptr %env, align 8
   %cmop = call ptr @module_find_op(ptr %ccmod, i32 %csym)
   %has_cmop = icmp ne ptr %cmop, null
-  br i1 %has_cmop, label %call_found_op, label %call_chk_builtin
+  br i1 %has_cmop, label %call_found_op, label %call_chk_rmod
+
+call_chk_rmod:
+  %ccrmod = call ptr @env_root_module(ptr %env)
+  %cc_diff = icmp ne ptr %ccmod, %ccrmod
+  br i1 %cc_diff, label %call_chk_rmod2, label %call_chk_builtin
+
+call_chk_rmod2:
+  %crmop = call ptr @module_find_op(ptr %ccrmod, i32 %csym)
+  %has_crmop = icmp ne ptr %crmop, null
+  br i1 %has_crmop, label %call_found_op, label %call_chk_builtin
 
 call_found_op:
-  %target_op = phi ptr [ %cf_target, %call_fast_op ], [ %cloc, %call_chk_local_op ], [ %cmop, %call_chk_mod ], [ %closure_op, %call_closure ]
-  %target_env = phi ptr [ %env, %call_fast_op ], [ %env, %call_chk_local_op ], [ %env, %call_chk_mod ], [ %closure_body_env, %call_closure ]
+  %target_op = phi ptr [ %cf_target, %call_fast_op ], [ %cloc, %call_chk_local_op ], [ %covr_op, %call_chk_mod ], [ %cmop, %call_chk_mod2 ], [ %crmop, %call_chk_rmod2 ], [ %closure_op, %call_closure ]
+  %target_env = phi ptr [ %env, %call_fast_op ], [ %env, %call_chk_local_op ], [ %env, %call_chk_mod ], [ %env, %call_chk_mod2 ], [ %env, %call_chk_rmod2 ], [ %closure_body_env, %call_closure ]
   %p_opsyms = getelementptr inbounds %AstNode, ptr %target_op, i32 0, i32 8
   %opsyms = load ptr, ptr %p_opsyms, align 8
   %p_opnp = getelementptr inbounds %AstNode, ptr %target_op, i32 0, i32 9
@@ -9642,11 +10356,17 @@ mr_std:
 mr_find_inst:
   %mrmod = load ptr, ptr %env, align 8
   %mrroot = call ptr @env_root_module(ptr %env)
-  %inst_n = call ptr @mod_find_instance(ptr %mrmod, i32 %mrs)
-  %has_inst = icmp ne ptr %inst_n, null
-  br i1 %has_inst, label %mr_use_inst, label %mr_direct_submod
+  %inst_n0 = call ptr @mod_find_instance(ptr %mrmod, i32 %mrs)
+  %has_inst0 = icmp ne ptr %inst_n0, null
+  br i1 %has_inst0, label %mr_use_inst, label %mr_find_inst_root
+
+mr_find_inst_root:
+  %inst_nr = call ptr @mod_find_instance(ptr %mrroot, i32 %mrs)
+  %has_instr = icmp ne ptr %inst_nr, null
+  br i1 %has_instr, label %mr_use_inst, label %mr_direct_submod
 
 mr_use_inst:
+  %inst_n = phi ptr [ %inst_n0, %mr_find_inst ], [ %inst_nr, %mr_find_inst_root ]
   %p_im = getelementptr inbounds %AstNode, ptr %inst_n, i32 0, i32 1
   %im_sym = load i32, ptr %p_im, align 4
   %tmod = call ptr @mod_find_submod(ptr %mrroot, i32 %im_sym)
@@ -9654,6 +10374,18 @@ mr_use_inst:
   br i1 %tm_ok, label %mr_inst_op, label %err_inst
 
 mr_inst_op:
+  %mr_is0 = icmp eq i64 %mrargc, 0
+  br i1 %mr_is0, label %mr_chk_cfg_ovr, label %mr_find_op
+
+mr_chk_cfg_ovr:
+  %mr_ovr = call ptr @eval_lookup_cfg_ovr(i32 %mrop)
+  %mr_has_ovr = icmp ne ptr %mr_ovr, null
+  br i1 %mr_has_ovr, label %mr_ret_ovr, label %mr_find_op
+
+mr_ret_ovr:
+  ret ptr %mr_ovr
+
+mr_find_op:
   %iop = call ptr @module_find_op(ptr %tmod, i32 %mrop)
   %iop_ok = icmp ne ptr %iop, null
   br i1 %iop_ok, label %mr_inst_run, label %err_op
@@ -9776,7 +10508,29 @@ chk_prime:
   %is_pr = icmp eq i32 %k, 5
   %not_init = icmp eq i32 %is_init, 0
   %do_pr = and i1 %is_pr, %not_init
-  br i1 %do_pr, label %resolve_pr, label %ret_neg1
+  br i1 %do_pr, label %resolve_pr, label %chk_id_subst
+
+chk_id_subst:
+  %has_sub_fl = and i32 %fl, 32
+  %has_sub_b = icmp ne i32 %has_sub_fl, 0
+  %do_sub_id = and i1 %is_id, %has_sub_b
+  br i1 %do_sub_id, label %resolve_id_subst, label %ret_neg1
+
+resolve_id_subst:
+  %p_ssym = getelementptr inbounds %AstNode, ptr %lhs, i32 0, i32 1
+  %ssym = load i32, ptr %p_ssym, align 4
+  %slk_p = alloca i32, align 4
+  %sval = call ptr @env_lookup_local(ptr %env, i32 %ssym, ptr %slk_p)
+  %slk = load i32, ptr %slk_p, align 4
+  %is_sb = icmp eq i32 %slk, 4
+  br i1 %is_sb, label %unwrap_sb, label %ret_neg1
+
+unwrap_sb:
+  %sb_ast = load ptr, ptr %sval, align 8
+  %sb_ep = getelementptr inbounds %SubstBinding, ptr %sval, i32 0, i32 1
+  %sb_env = load ptr, ptr %sb_ep, align 8
+  %sb_idx = call i32 @eval_target_var_idx(ptr %sb_env, ptr %sb_ast, i32 %is_init)
+  ret i32 %sb_idx
 
 resolve_pr:
   %p_c0 = getelementptr inbounds %AstNode, ptr %lhs, i32 0, i32 5
@@ -9979,7 +10733,35 @@ bind_one:
   %anode = load ptr, ptr %aslot, align 8
   %ak = load i32, ptr %anode, align 4
   %is_lam = icmp eq i32 %ak, 42
-  br i1 %is_lam, label %push_lam, label %eval_arg_a
+  br i1 %is_lam, label %push_lam, label %chk_prime_arg
+
+chk_prime_arg:
+  %is_pr_arg = icmp eq i32 %ak, 5
+  br i1 %is_pr_arg, label %push_prime_subst, label %chk_var_arg
+
+chk_var_arg:
+  %is_id_arg = icmp eq i32 %ak, 4
+  br i1 %is_id_arg, label %chk_var_arg2, label %eval_arg_a
+
+chk_var_arg2:
+  %p_vas = getelementptr inbounds %AstNode, ptr %anode, i32 0, i32 1
+  %vas = load i32, ptr %p_vas, align 4
+  %vavi = call i32 @env_resolve_var_idx(ptr %call_env, i32 %vas)
+  %is_va = icmp sge i32 %vavi, 0
+  br i1 %is_va, label %push_prime_subst, label %eval_arg_a
+
+push_prime_subst:
+  %sb_pr = alloca %SubstBinding, align 8
+  store ptr %anode, ptr %sb_pr, align 8
+  %sb_pr_env = getelementptr inbounds %SubstBinding, ptr %sb_pr, i32 0, i32 1
+  store ptr %call_env, ptr %sb_pr_env, align 8
+  %nenv_pr = alloca %Env, align 8
+  call void @env_push(ptr %nenv_pr, ptr %body_env, i32 %psym, ptr %sb_pr, i32 4)
+  %old_apr = call ptr @loc_swap(i32 %psym, ptr null)
+  %nidx_pr = add i64 %idx, 1
+  %rpr = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv_pr, ptr %param_syms, i64 %nparams, i64 %nidx_pr, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  call void @loc_restore(i32 %psym, ptr %old_apr)
+  ret i32 %rpr
 
 push_lam:
   %nenv_l = alloca %Env, align 8
@@ -10147,6 +10929,20 @@ ret_0:
 ; non-recursive 0-arg pure AST_LET defs that do not reference remaining unbound vars.
 define internal i32 @eval_action_exists_hoisted(ptr %arena, ptr %env, ptr %bounds, i64 %b_idx, i64 %b_cnt, ptr %body, i64 %and_off, ptr %ctx) {
 entry:
+  %p_eh_ol = getelementptr inbounds %ActionExistsCtx, ptr %ctx, i32 0, i32 2
+  %eh_ol = load ptr, ptr %p_eh_ol, align 8
+  %eh_str = icmp eq ptr %eh_ol, null
+  br i1 %eh_str, label %eh_chk_stop, label %eh_go
+
+eh_chk_stop:
+  %eh_st = load i32, ptr @g_stream_stop, align 4
+  %eh_stopped = icmp ne i32 %eh_st, 0
+  br i1 %eh_stopped, label %eh_ret0, label %eh_go
+
+eh_ret0:
+  ret i32 0
+
+eh_go:
   %all_bound = icmp sge i64 %b_idx, %b_cnt
   br i1 %all_bound, label %run_leaf, label %maybe_hoist
 
@@ -10235,7 +11031,11 @@ lf_and_slice:
   ret i32 %r_sl
 
 maybe_hoist:
-  %can_hoist = icmp sgt i64 %b_idx, 0
+  %p_mh_init = getelementptr inbounds %ActionExistsCtx, ptr %ctx, i32 0, i32 1
+  %mh_init = load i32, ptr %p_mh_init, align 4
+  %mh_not_init = icmp eq i32 %mh_init, 0
+  %mh_bgt0 = icmp sgt i64 %b_idx, 0
+  %can_hoist = and i1 %mh_not_init, %mh_bgt0
   br i1 %can_hoist, label %hoist_sw, label %iter_bound
 
 hoist_sw:
@@ -10873,6 +11673,15 @@ ret_err:
 ; -----------------------------------------------------------------------------
 define internal i32 @eval_action(ptr %arena, ptr %env, ptr %node, ptr %cur_partial, i32 %is_init, ptr %out_list) {
 entry:
+  %ea_is_str = icmp eq ptr %out_list, null
+  br i1 %ea_is_str, label %ea_chk_stop, label %ea_go
+
+ea_chk_stop:
+  %ea_st = load i32, ptr @g_stream_stop, align 4
+  %ea_stopped = icmp ne i32 %ea_st, 0
+  br i1 %ea_stopped, label %ret_ok, label %ea_go
+
+ea_go:
   %kind = load i32, ptr %node, align 4
   %p_line = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 2
   %line = load i32, ptr %p_line, align 4
@@ -11356,13 +12165,28 @@ ac_slow:
   br i1 %acl_op, label %ac_run, label %ac_mod
 
 ac_mod:
+  %acovr = call ptr @eval_lookup_op_ovr(i32 %csym)
+  %has_acovr = icmp ne ptr %acovr, null
+  br i1 %has_acovr, label %ac_run, label %ac_mod2
+
+ac_mod2:
   %acmod = load ptr, ptr %env, align 8
   %acmop = call ptr @module_find_op(ptr %acmod, i32 %csym)
   %has_acmop = icmp ne ptr %acmop, null
-  br i1 %has_acmop, label %ac_run, label %fallback_guard
+  br i1 %has_acmop, label %ac_run, label %ac_rmod
+
+ac_rmod:
+  %acrmod = call ptr @env_root_module(ptr %env)
+  %ac_diff = icmp ne ptr %acmod, %acrmod
+  br i1 %ac_diff, label %ac_rmod2, label %fallback_guard
+
+ac_rmod2:
+  %acrmop = call ptr @module_find_op(ptr %acrmod, i32 %csym)
+  %has_acrmop = icmp ne ptr %acrmop, null
+  br i1 %has_acrmop, label %ac_run, label %fallback_guard
 
 ac_run:
-  %acop = phi ptr [ %acf_target, %ac_fast_op ], [ %acloc, %ac_slow ], [ %acmop, %ac_mod ]
+  %acop = phi ptr [ %acf_target, %ac_fast_op ], [ %acloc, %ac_slow ], [ %acovr, %ac_mod ], [ %acmop, %ac_mod2 ], [ %acrmop, %ac_rmod2 ]
   %p_acps = getelementptr inbounds %AstNode, ptr %acop, i32 0, i32 8
   %acps = load ptr, ptr %p_acps, align 8
   %p_acnp = getelementptr inbounds %AstNode, ptr %acop, i32 0, i32 9
@@ -11433,7 +12257,12 @@ act_stutter:
   %astv = load ptr, ptr %p_astv, align 8
   %as_list = alloca %StateList, align 8
   call ptr @rt_memset(ptr %as_list, i8 0, i64 24)
-  %as_r = call i32 @eval_action(ptr %arena, ptr %env, ptr %asta, ptr %cur_partial, i32 %is_init, ptr %as_list)
+  %as_a_clone = call ptr @state_clone(ptr %arena, ptr %cur_partial)
+  %as_a_env = alloca %Env, align 8
+  call ptr @rt_memcpy(ptr %as_a_env, ptr %env, i64 48)
+  %p_as_anxt = getelementptr inbounds %Env, ptr %as_a_env, i32 0, i32 2
+  store ptr %as_a_clone, ptr %p_as_anxt, align 8
+  %as_r = call i32 @eval_action(ptr %arena, ptr %as_a_env, ptr %asta, ptr %as_a_clone, i32 %is_init, ptr %as_list)
   %as_err = icmp slt i32 %as_r, 0
   br i1 %as_err, label %ret_err, label %as_filter
 
@@ -11449,7 +12278,21 @@ as_filter:
 as_loop:
   %asi = phi i64 [ 0, %as_filter ], [ %asni, %as_next ]
   %asdone = icmp sge i64 %asi, %aslen
-  br i1 %asdone, label %ret_ok, label %as_body
+  br i1 %asdone, label %as_maybe_stutter, label %as_body
+
+as_maybe_stutter:
+  ; For [A]_v (astop == 0), also emit the stuttering branch UNCHANGED v
+  br i1 %as_is_ang, label %ret_ok, label %as_do_stutter
+
+as_do_stutter:
+  %as_st_clone = call ptr @state_clone(ptr %arena, ptr %cur_partial)
+  %as_st_rc = call i32 @eval_unchanged_target(ptr %arena, ptr %env, ptr %astv, ptr %as_st_clone)
+  %as_st_ok = icmp eq i32 %as_st_rc, 1
+  br i1 %as_st_ok, label %as_emit_stut, label %ret_ok
+
+as_emit_stut:
+  %as_es_rc = call i32 @eval_emit_or_push(ptr %arena, ptr %out_list, ptr %as_st_clone, i32 %line)
+  ret i32 %as_es_rc
 
 as_body:
   %ass = getelementptr inbounds ptr, ptr %asitems, i64 %asi
@@ -11952,6 +12795,7 @@ entry:
   store ptr %arena, ptr @g_perm_arena, align 8
   store i64 0, ptr @g_pure_cache_cnt, align 8
   store i64 0, ptr @g_cfg_ovr_cnt, align 8
+  store i64 0, ptr @g_op_ovr_cnt, align 8
   call void @eval_clear_state_cache()
   call ptr @rt_memset(ptr @g_loc_vals, i8 0, i64 8192)
   call ptr @rt_memset(ptr @g_bc_keys, i8 0, i64 8192)
@@ -11961,12 +12805,24 @@ entry:
   %ca = load ptr, ptr %p_ca, align 8
   %p_nc = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 9
   %nc = load i64, ptr %p_nc, align 8
+  ; Two-pass binding: pass 0 binds '=' constants first, pass 1 binds '<-' overrides
+  br label %pass_loop
+
+pass_loop:
+  %pass = phi i32 [ 0, %entry ], [ 1, %pass_next ]
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %ni, %next_const ]
+  %i = phi i64 [ 0, %pass_loop ], [ %ni, %next_const ]
   %done = icmp sge i64 %i, %nc
-  br i1 %done, label %ret_ok, label %body
+  br i1 %done, label %pass_done, label %body
+
+pass_done:
+  %is_p0 = icmp eq i32 %pass, 0
+  br i1 %is_p0, label %pass_next, label %ret_ok
+
+pass_next:
+  br label %pass_loop
 
 body:
   %slot = getelementptr inbounds ptr, ptr %ca, i64 %i
@@ -11977,13 +12833,50 @@ body:
   %fl = load i32, ptr %p_fl, align 4
   %p_rhs = getelementptr inbounds %AstNode, ptr %subst, i32 0, i32 5
   %rhs = load ptr, ptr %p_rhs, align 8
-  ; Check if `C = Id` (non-override) where rhs is a bare AST_IDENT -> model value
   %is_ovr = and i32 %fl, 4
   %not_ovr = icmp eq i32 %is_ovr, 0
+  %want_eq = icmp eq i32 %pass, 0
+  %match_pass = icmp eq i1 %not_ovr, %want_eq
+  br i1 %match_pass, label %process_item, label %next_const
+
+process_item:
   %rk = load i32, ptr %rhs, align 4
   %r_is_id = icmp eq i32 %rk, 4
   %mk_model = and i1 %not_ovr, %r_is_id
-  br i1 %mk_model, label %do_model, label %do_eval
+  br i1 %mk_model, label %do_model, label %chk_op_ovr
+
+chk_op_ovr:
+  %is_ovr_id = and i1 %r_is_id, %r_is_id
+  %try_op_ovr = xor i1 %not_ovr, true
+  %do_try_op = and i1 %try_op_ovr, %is_ovr_id
+  br i1 %do_try_op, label %lookup_op_ovr, label %do_eval
+
+lookup_op_ovr:
+  %p_osym = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 1
+  %osym = load i32, ptr %p_osym, align 4
+  %found_op = call ptr @module_find_op(ptr %mod, i32 %osym)
+  %has_fop = icmp ne ptr %found_op, null
+  br i1 %has_fop, label %chk_fop_arity, label %do_eval
+
+chk_fop_arity:
+  %p_fop_np = getelementptr inbounds %AstNode, ptr %found_op, i32 0, i32 9
+  %fop_np = load i64, ptr %p_fop_np, align 8
+  %fop_param = icmp sgt i64 %fop_np, 0
+  br i1 %fop_param, label %save_op_ovr, label %do_eval
+
+save_op_ovr:
+  %op_cnt = load i64, ptr @g_op_ovr_cnt, align 8
+  %op_room = icmp slt i64 %op_cnt, 64
+  br i1 %op_room, label %do_save_op_ovr, label %next_const
+
+do_save_op_ovr:
+  %op_sp = getelementptr inbounds [64 x i32], ptr @g_op_ovr_syms, i64 0, i64 %op_cnt
+  store i32 %csym, ptr %op_sp, align 4
+  %op_dp = getelementptr inbounds [64 x ptr], ptr @g_op_ovr_defs, i64 0, i64 %op_cnt
+  store ptr %found_op, ptr %op_dp, align 8
+  %op_ncnt = add i64 %op_cnt, 1
+  store i64 %op_ncnt, ptr @g_op_ovr_cnt, align 8
+  br label %next_const
 
 do_model:
   %p_msym = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 1
@@ -12267,6 +13160,20 @@ rc_chk_sym:
   br i1 %csh_b, label %ret_blk, label %rc_chk_mod
 
 rc_chk_mod:
+  %covr = call ptr @eval_lookup_op_ovr(i32 %csym)
+  %has_covr = icmp ne ptr %covr, null
+  br i1 %has_covr, label %rc_set_ovr, label %rc_chk_mod2
+
+rc_set_ovr:
+  %p_fl_ov = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 3
+  %fl_ov0 = load i32, ptr %p_fl_ov, align 4
+  %fl_ov1 = or i32 %fl_ov0, 512
+  store i32 %fl_ov1, ptr %p_fl_ov, align 4
+  %p_c2_ov = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  store ptr %covr, ptr %p_c2_ov, align 8
+  ret void
+
+rc_chk_mod2:
   %cmop = call ptr @module_find_op(ptr %mod, i32 %csym)
   %has_cmop = icmp ne ptr %cmop, null
   br i1 %has_cmop, label %rc_set_call, label %rc_chk_bi
@@ -13626,55 +14533,351 @@ bail:
 ; Evaluates an action-level property ([][A]_v, [A]_v, <<A>>_v, or primed predicate)
 ; on a (cur_state, next_state) transition. Returns 1 (TRUE), 0 (FALSE), -1 (error).
 ; =============================================================================
+; Helper: returns 1 if node contains a [][A]_v (AST_TEMPORAL(UOP_BOX) wrapping AST_STUTTER)
+define internal i32 @ast_has_box_stutter(ptr %mod, ptr %node, i32 %depth) {
+entry:
+  %null_n = icmp eq ptr %node, null
+  %too_deep = icmp sgt i32 %depth, 8
+  %stop = or i1 %null_n, %too_deep
+  br i1 %stop, label %ret0, label %sw
+
+sw:
+  %nd = add i32 %depth, 1
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %ret0 [
+    i32 46, label %chk_temp
+    i32 11, label %chk_bin
+    i32 12, label %chk_and_list
+    i32 4,  label %chk_id
+  ]
+
+chk_temp:
+  %p_top = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %top = load i32, ptr %p_top, align 4
+  %is_box = icmp eq i32 %top, 8
+  br i1 %is_box, label %chk_box_c0, label %ret0
+
+chk_box_c0:
+  %p_tc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %tc0 = load ptr, ptr %p_tc0, align 8
+  %tc0_n = icmp eq ptr %tc0, null
+  br i1 %tc0_n, label %ret0, label %chk_tc0_k
+
+chk_tc0_k:
+  %tc0k = load i32, ptr %tc0, align 4
+  %is_st = icmp eq i32 %tc0k, 45
+  br i1 %is_st, label %ret1, label %ret0
+
+chk_bin:
+  %p_bop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %bop = load i32, ptr %p_bop, align 4
+  %is_and = icmp eq i32 %bop, 1
+  br i1 %is_and, label %bin_and, label %ret0
+
+bin_and:
+  %p_bc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %bc0 = load ptr, ptr %p_bc0, align 8
+  %r0 = call i32 @ast_has_box_stutter(ptr %mod, ptr %bc0, i32 %nd)
+  %h0 = icmp ne i32 %r0, 0
+  br i1 %h0, label %ret1, label %bin_and_r
+
+bin_and_r:
+  %p_bc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %bc1 = load ptr, ptr %p_bc1, align 8
+  %r1 = call i32 @ast_has_box_stutter(ptr %mod, ptr %bc1, i32 %nd)
+  ret i32 %r1
+
+chk_and_list:
+  %p_ai = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %ai = load ptr, ptr %p_ai, align 8
+  %p_ac = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %ac = load i64, ptr %p_ac, align 8
+  br label %al_loop
+
+al_loop:
+  %i = phi i64 [ 0, %chk_and_list ], [ %ni, %al_next ]
+  %done = icmp sge i64 %i, %ac
+  br i1 %done, label %ret0, label %al_body
+
+al_body:
+  %slot = getelementptr inbounds ptr, ptr %ai, i64 %i
+  %it = load ptr, ptr %slot, align 8
+  %ri = call i32 @ast_has_box_stutter(ptr %mod, ptr %it, i32 %nd)
+  %hi = icmp ne i32 %ri, 0
+  br i1 %hi, label %ret1, label %al_next
+
+al_next:
+  %ni = add i64 %i, 1
+  br label %al_loop
+
+chk_id:
+  %p_is = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %isym = load i32, ptr %p_is, align 4
+  %op = call ptr @module_find_op(ptr %mod, i32 %isym)
+  %has_op = icmp ne ptr %op, null
+  br i1 %has_op, label %id_rec, label %ret0
+
+id_rec:
+  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %p_ob, align 8
+  %rid = call i32 @ast_has_box_stutter(ptr %mod, ptr %ob, i32 %nd)
+  ret i32 %rid
+
+ret1:
+  ret i32 1
+
+ret0:
+  ret i32 0
+}
+
+; Recursive helper to push INSTANCE WITH substitutions and run @eval_action_prop_walk
+define internal i32 @eval_action_prop_inst_subst(ptr %arena, ptr %outer_env, ptr %cur_env, ptr %substs, i64 %nsubst, i64 %idx, ptr %target_mod, ptr %body) {
+entry:
+  %done = icmp sge i64 %idx, %nsubst
+  br i1 %done, label %invoke, label %push_one
+
+invoke:
+  %menv = alloca %Env, align 8
+  call void @env_push(ptr %menv, ptr %cur_env, i32 0, ptr null, i32 0)
+  store ptr %target_mod, ptr %menv, align 8
+  %res = call i32 @eval_action_prop_walk(ptr %arena, ptr %menv, ptr %body)
+  ret i32 %res
+
+push_one:
+  %slot = getelementptr inbounds ptr, ptr %substs, i64 %idx
+  %snode = load ptr, ptr %slot, align 8
+  %p_ssym = getelementptr inbounds %AstNode, ptr %snode, i32 0, i32 1
+  %ssym = load i32, ptr %p_ssym, align 4
+  %p_rhs = getelementptr inbounds %AstNode, ptr %snode, i32 0, i32 5
+  %rhs = load ptr, ptr %p_rhs, align 8
+  %sb = alloca %SubstBinding, align 8
+  store ptr %rhs, ptr %sb, align 8
+  %sb_env = getelementptr inbounds %SubstBinding, ptr %sb, i32 0, i32 1
+  store ptr %outer_env, ptr %sb_env, align 8
+  %nenv = alloca %Env, align 8
+  call void @env_push(ptr %nenv, ptr %cur_env, i32 %ssym, ptr %sb, i32 4)
+  %nidx = add i64 %idx, 1
+  %r = call i32 @eval_action_prop_inst_subst(ptr %arena, ptr %outer_env, ptr %nenv, ptr %substs, i64 %nsubst, i64 %nidx, ptr %target_mod, ptr %body)
+  ret i32 %r
+}
+
+; Action-property walker: unwraps [][Next]_v, skips Init/Fairness in spec conjunctions, resolves M!Spec and unnamed INSTANCEs
+define internal i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %node) {
+entry:
+  %is_null = icmp eq ptr %node, null
+  br i1 %is_null, label %ret_true, label %sw
+
+sw:
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %do_eval [
+    i32 46, label %chk_temp
+    i32 11, label %chk_bin
+    i32 12, label %chk_and_list
+    i32 4,  label %chk_ident
+    i32 41, label %chk_modref
+  ]
+
+chk_temp:
+  %p_top = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %top = load i32, ptr %p_top, align 4
+  %is_box = icmp eq i32 %top, 8
+  br i1 %is_box, label %unwrap_box, label %ret_true
+
+unwrap_box:
+  %p_tc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %tc0 = load ptr, ptr %p_tc0, align 8
+  %rb = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %tc0)
+  ret i32 %rb
+
+chk_bin:
+  %p_bop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %bop = load i32, ptr %p_bop, align 4
+  %is_and = icmp eq i32 %bop, 1
+  br i1 %is_and, label %bin_and, label %do_eval
+
+bin_and:
+  %bmod = load ptr, ptr %env, align 8
+  %p_bc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %bc0 = load ptr, ptr %p_bc0, align 8
+  %p_bc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %bc1 = load ptr, ptr %p_bc1, align 8
+  %hb0 = call i32 @ast_has_box_stutter(ptr %bmod, ptr %bc0, i32 0)
+  %hb1 = call i32 @ast_has_box_stutter(ptr %bmod, ptr %bc1, i32 0)
+  %any_hb = or i32 %hb0, %hb1
+  %is_spec_and = icmp ne i32 %any_hb, 0
+  br i1 %is_spec_and, label %spec_bin_l, label %do_eval
+
+spec_bin_l:
+  %do_l = icmp ne i32 %hb0, 0
+  br i1 %do_l, label %eval_spec_l, label %spec_bin_r
+
+eval_spec_l:
+  %rl = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %bc0)
+  %l_ok = icmp eq i32 %rl, 1
+  br i1 %l_ok, label %spec_bin_r, label %ret_rl
+
+ret_rl:
+  ret i32 %rl
+
+spec_bin_r:
+  %do_r = icmp ne i32 %hb1, 0
+  br i1 %do_r, label %eval_spec_r, label %ret_true
+
+eval_spec_r:
+  %rr = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %bc1)
+  ret i32 %rr
+
+chk_and_list:
+  %amod = load ptr, ptr %env, align 8
+  %p_ai = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %ai = load ptr, ptr %p_ai, align 8
+  %p_ac = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %ac = load i64, ptr %p_ac, align 8
+  %has_al_bs = call i32 @ast_has_box_stutter(ptr %amod, ptr %node, i32 0)
+  %al_is_spec = icmp ne i32 %has_al_bs, 0
+  br i1 %al_is_spec, label %al_spec_loop, label %do_eval
+
+al_spec_loop:
+  %ali = phi i64 [ 0, %chk_and_list ], [ %alni, %al_spec_next ]
+  %aldone = icmp sge i64 %ali, %ac
+  br i1 %aldone, label %ret_true, label %al_spec_body
+
+al_spec_body:
+  %alslot = getelementptr inbounds ptr, ptr %ai, i64 %ali
+  %alit = load ptr, ptr %alslot, align 8
+  %alhb = call i32 @ast_has_box_stutter(ptr %amod, ptr %alit, i32 0)
+  %al_do = icmp ne i32 %alhb, 0
+  br i1 %al_do, label %al_spec_eval, label %al_spec_next
+
+al_spec_eval:
+  %alr = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %alit)
+  %al_ok = icmp eq i32 %alr, 1
+  br i1 %al_ok, label %al_spec_next, label %ret_alr
+
+ret_alr:
+  ret i32 %alr
+
+al_spec_next:
+  %alni = add i64 %ali, 1
+  br label %al_spec_loop
+
+chk_ident:
+  %imod = load ptr, ptr %env, align 8
+  %p_isym = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %isym = load i32, ptr %p_isym, align 4
+  %iop = call ptr @module_find_op(ptr %imod, i32 %isym)
+  %has_iop = icmp ne ptr %iop, null
+  br i1 %has_iop, label %ident_op, label %ident_uinst
+
+ident_op:
+  %p_iob = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 5
+  %iob = load ptr, ptr %p_iob, align 8
+  %iob_ok = icmp ne ptr %iob, null
+  br i1 %iob_ok, label %ident_rec, label %do_eval
+
+ident_rec:
+  %r_id = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %iob)
+  ret i32 %r_id
+
+ident_uinst:
+  %irm = call ptr @env_root_module(ptr %env)
+  %p_ii = getelementptr inbounds %Module, ptr %imod, i32 0, i32 10
+  %iinsts = load ptr, ptr %p_ii, align 8
+  %p_ini = getelementptr inbounds %Module, ptr %imod, i32 0, i32 11
+  %ini = load i64, ptr %p_ini, align 8
+  br label %iu_loop
+
+iu_loop:
+  %iui = phi i64 [ 0, %ident_uinst ], [ %iuni, %iu_next ]
+  %iudone = icmp sge i64 %iui, %ini
+  br i1 %iudone, label %do_eval, label %iu_body
+
+iu_body:
+  %iuslot = getelementptr inbounds ptr, ptr %iinsts, i64 %iui
+  %iuinst = load ptr, ptr %iuslot, align 8
+  %p_iua = getelementptr inbounds %AstNode, ptr %iuinst, i32 0, i32 4
+  %iua = load i64, ptr %p_iua, align 8
+  %iu_un = icmp eq i64 %iua, 0
+  br i1 %iu_un, label %iu_mod, label %iu_next
+
+iu_mod:
+  %p_iums = getelementptr inbounds %AstNode, ptr %iuinst, i32 0, i32 1
+  %iums = load i32, ptr %p_iums, align 4
+  %iumod = call ptr @mod_find_submod(ptr %irm, i32 %iums)
+  %ium_ok = icmp ne ptr %iumod, null
+  br i1 %ium_ok, label %iu_op, label %iu_next
+
+iu_op:
+  %iuop = call ptr @module_find_op(ptr %iumod, i32 %isym)
+  %iuop_ok = icmp ne ptr %iuop, null
+  br i1 %iuop_ok, label %iu_run, label %iu_next
+
+iu_run:
+  %p_iuob = getelementptr inbounds %AstNode, ptr %iuop, i32 0, i32 5
+  %iuob = load ptr, ptr %p_iuob, align 8
+  %p_iusub = getelementptr inbounds %AstNode, ptr %iuinst, i32 0, i32 8
+  %iusub = load ptr, ptr %p_iusub, align 8
+  %p_iusc = getelementptr inbounds %AstNode, ptr %iuinst, i32 0, i32 9
+  %iusc = load i64, ptr %p_iusc, align 8
+  %r_iu = call i32 @eval_action_prop_inst_subst(ptr %arena, ptr %env, ptr %env, ptr %iusub, i64 %iusc, i64 0, ptr %iumod, ptr %iuob)
+  ret i32 %r_iu
+
+iu_next:
+  %iuni = add i64 %iui, 1
+  br label %iu_loop
+
+chk_modref:
+  %mrmod = load ptr, ptr %env, align 8
+  %mrroot = call ptr @env_root_module(ptr %env)
+  %p_mrs = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %mrs = load i32, ptr %p_mrs, align 4
+  %p_mrop64 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
+  %mrop64 = load i64, ptr %p_mrop64, align 8
+  %mrop = trunc i64 %mrop64 to i32
+  %inst_n = call ptr @mod_find_instance(ptr %mrmod, i32 %mrs)
+  %has_inst = icmp ne ptr %inst_n, null
+  br i1 %has_inst, label %mr_inst, label %do_eval
+
+mr_inst:
+  %p_im = getelementptr inbounds %AstNode, ptr %inst_n, i32 0, i32 1
+  %im_sym = load i32, ptr %p_im, align 4
+  %tmod = call ptr @mod_find_submod(ptr %mrroot, i32 %im_sym)
+  %tm_ok = icmp ne ptr %tmod, null
+  br i1 %tm_ok, label %mr_op, label %do_eval
+
+mr_op:
+  %mop = call ptr @module_find_op(ptr %tmod, i32 %mrop)
+  %mop_ok = icmp ne ptr %mop, null
+  br i1 %mop_ok, label %mr_run, label %do_eval
+
+mr_run:
+  %p_mob = getelementptr inbounds %AstNode, ptr %mop, i32 0, i32 5
+  %mob = load ptr, ptr %p_mob, align 8
+  %p_isub = getelementptr inbounds %AstNode, ptr %inst_n, i32 0, i32 8
+  %isub = load ptr, ptr %p_isub, align 8
+  %p_isc = getelementptr inbounds %AstNode, ptr %inst_n, i32 0, i32 9
+  %isc = load i64, ptr %p_isc, align 8
+  %r_mr = call i32 @eval_action_prop_inst_subst(ptr %arena, ptr %env, ptr %env, ptr %isub, i64 %isc, i64 0, ptr %tmod, ptr %mob)
+  ret i32 %r_mr
+
+do_eval:
+  %res = call i32 @eval_bool(ptr %arena, ptr %env, ptr %node)
+  ret i32 %res
+
+ret_true:
+  ret i32 1
+}
+
 define i32 @eval_action_prop(ptr %arena, ptr %mod, ptr %prop_ast, ptr %cur_state, ptr %next_state) {
 entry:
   call void @eval_init_syms()
   %is_null = icmp eq ptr %prop_ast, null
-  br i1 %is_null, label %ret_true, label %unwrap_loop
+  br i1 %is_null, label %ret_true, label %run
 
-unwrap_loop:
-  %cur = phi ptr [ %prop_ast, %entry ], [ %next_n, %unwrap_step ]
-  %k = load i32, ptr %cur, align 4
-  %is_temp = icmp eq i32 %k, 46
-  br i1 %is_temp, label %chk_box, label %chk_ident
-
-chk_box:
-  %p_top = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
-  %top = load i32, ptr %p_top, align 4
-  %is_box = icmp eq i32 %top, 8
-  br i1 %is_box, label %do_unwrap_c0, label %do_eval
-
-chk_ident:
-  %is_id = icmp eq i32 %k, 4
-  br i1 %is_id, label %chk_id_op, label %do_eval
-
-chk_id_op:
-  %p_sym = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
-  %sym = load i32, ptr %p_sym, align 4
-  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
-  %has_op = icmp ne ptr %op, null
-  br i1 %has_op, label %chk_op_body, label %do_eval
-
-chk_op_body:
-  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
-  %ob = load ptr, ptr %p_ob, align 8
-  %ob_ok = icmp ne ptr %ob, null
-  br i1 %ob_ok, label %unwrap_step, label %do_eval
-
-do_unwrap_c0:
-  %p_c0 = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 5
-  %c0 = load ptr, ptr %p_c0, align 8
-  %c0_ok = icmp ne ptr %c0, null
-  br i1 %c0_ok, label %unwrap_step, label %do_eval
-
-unwrap_step:
-  %next_n = phi ptr [ %ob, %chk_op_body ], [ %c0, %do_unwrap_c0 ]
-  br label %unwrap_loop
-
-do_eval:
+run:
   %env = alloca %Env, align 8
   call void @env_init_root(ptr %env, ptr %mod, ptr %cur_state, ptr %next_state)
-  %res = call i32 @eval_bool(ptr %arena, ptr %env, ptr %cur)
+  %res = call i32 @eval_action_prop_walk(ptr %arena, ptr %env, ptr %prop_ast)
   ret i32 %res
 
 ret_true:

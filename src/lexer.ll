@@ -749,7 +749,7 @@ len9:
   br i1 %b_intersect, label %r_CAP, label %unknown
 
 unknown:
-  ret i32 0
+  ret i32 120 ; TOK_USER_INFIX for all other TLA+ backslash operators (\preceq, \sqsubseteq, \ominus, ...)
 }
 
 ; -----------------------------------------------------------------------------
@@ -1062,6 +1062,29 @@ dig:
   br label %loop
 
 done:
+  ; In TLA+, digit-prefixed tokens containing letters/underscores (e.g. 2PCwithBTM, 1a) are identifiers!
+  %after_a = call i1 @is_alpha(i8 %c)
+  %after_u = icmp eq i8 %c, 95
+  %is_id_num = or i1 %after_a, %after_u
+  br i1 %is_id_num, label %num_id_loop, label %emit_num
+
+num_id_loop:
+  %nic = call i8 @lex_peek(ptr %ls, i64 0)
+  %ni_ok = call i1 @is_ident_char(i8 %nic)
+  br i1 %ni_ok, label %num_id_adv, label %emit_num_id
+num_id_adv:
+  call void @lex_adv(ptr %ls, i64 1)
+  br label %num_id_loop
+emit_num_id:
+  %id_end = load i64, ptr %p_pos, align 8
+  %id_n64 = sub i64 %id_end, %start_pos
+  %id_n32 = trunc i64 %id_n64 to i32
+  %id_ptr = getelementptr inbounds i8, ptr %src, i64 %start_pos
+  %id_sym = call i32 @intern_str(ptr %id_ptr, i64 %id_n64)
+  call void @lex_emit(ptr %ls, i32 10, i32 %id_sym, i64 0, ptr %id_ptr, i32 %id_n32, i32 %start_line, i32 %start_col)
+  ret void
+
+emit_num:
   %end_pos = load i64, ptr %p_pos, align 8
   %n64 = sub i64 %end_pos, %start_pos
   %n32 = trunc i64 %n64 to i32
@@ -1458,6 +1481,36 @@ punct_switch:
   ]
 
 tok_lparen:
+  ; Check for TLA+ parenthesized infix operators: (+), (-), (.), (/), (\X)
+  %lp_rp2 = icmp eq i8 %c2, 41 ; ')'
+  %lp_pl  = icmp eq i8 %c1, 43 ; '+'
+  %lp_mn  = icmp eq i8 %c1, 45 ; '-'
+  %lp_dt  = icmp eq i8 %c1, 46 ; '.'
+  %lp_sl  = icmp eq i8 %c1, 47 ; '/'
+  %lp_o1  = or i1 %lp_pl, %lp_mn
+  %lp_o2  = or i1 %lp_dt, %lp_sl
+  %lp_op  = or i1 %lp_o1, %lp_o2
+  %is_p3  = and i1 %lp_rp2, %lp_op
+  br i1 %is_p3, label %do_pinfix3, label %chk_pinfix4
+do_pinfix3:
+  call void @lex_adv(ptr %ls, i64 3)
+  %p3_sym = call i32 @intern_str(ptr %text_ptr, i64 3)
+  call void @lex_emit(ptr %ls, i32 120, i32 %p3_sym, i64 0, ptr %text_ptr, i32 3, i32 %line, i32 %col)
+  br label %main_loop
+chk_pinfix4:
+  %lp_bs = icmp eq i8 %c1, 92 ; '\'
+  %lp_X  = icmp eq i8 %c2, 88 ; 'X'
+  %c3_lp = call i8 @lex_peek(ptr %ls, i64 3)
+  %lp_rp3 = icmp eq i8 %c3_lp, 41 ; ')'
+  %lp_4a = and i1 %lp_bs, %lp_X
+  %is_p4 = and i1 %lp_4a, %lp_rp3
+  br i1 %is_p4, label %do_pinfix4, label %do_lparen1
+do_pinfix4:
+  call void @lex_adv(ptr %ls, i64 4)
+  %p4_sym = call i32 @intern_str(ptr %text_ptr, i64 4)
+  call void @lex_emit(ptr %ls, i32 120, i32 %p4_sym, i64 0, ptr %text_ptr, i32 4, i32 %line, i32 %col)
+  br label %main_loop
+do_lparen1:
   call void @lex_adv(ptr %ls, i64 1)
   call void @lex_emit(ptr %ls, i32 60, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %line, i32 %col)
   br label %main_loop
