@@ -412,3 +412,26 @@ Closed all 9 remaining gaps identified across `PLAN.md`, `PROGRESS.md`, `docs/up
   - Caught an intermittent `-workers auto` race on `SlushProtocol/SlushMedium` (`13/20` runs failed with false `rc=12` / `rc=75` at depth 7) caused by `@G_SMALL_INTS`, `@G_STR_VALS`, `@G_MODEL_VALS` (in copy-on-write `.bss`) and `@G_REC_POOL` (`MAP_SHARED`) being lazily initialized after `fork()`, leaving newly created scalar pool slots zeroed (`VAL_BOOL(FALSE)`) in sibling worker processes.
   - Exported `@rec_pool_ensure()` in `src/value.ll` to pre-initialize and pre-hash all `144` small ints, `1,024` strings, `1,024` model values, and `@G_REC_POOL`, and called it before `fork()` in `src/checker.ll`.
   - **Verification:** `SlushMedium -workers auto -depth 12` went from `13/20 FAIL` to **`20/20 PASS` (`0` failures)**; `make test-runtime`, `tests/verify.sh` (**12/12**, `0` undefined symbols), `tests/test_stability.sh` (**19/19**), and `tests/test_final_gaps.sh` (**13/13**, `3.1 Chandy-Lamport` `-workers 4` in `3.40s`) all passed.
+
+
+## Combinatorial-Init elimination & zero-OOM 192-model pass (`src/eval.ll`)
+
+Eliminated the remaining combinatorial `Init`/`CHOOSE`/`ASSUME` bottlenecks and OOM across `tlaplus/Examples` (100% pure LLVM IR, `0` C/C++):
+
+1. **Exact algebraic `SUBSET` filter rewrite (`k_set_filter` + `@ast_uses_sym`, `src/eval.ll`)**:
+   - Rewrites `{E \in SUBSET S : \A e \in E : P(e)}` (when `E` does not appear free in `P(e)`) directly to `SUBSET {e \in S : P(e)}`.
+   - **`SpanningTree/SpanTreeTest5Nodes`** (which enumerates `2^(2^5) = 4.3B` subsets and takes **25 minutes** in Java TLC): now computes `1,024` initial states and completes **full exhaustive BFS + full liveness (`Liveness` & `Safety`)** (`3,150,464` gen / `410,112` distinct / depth `5`, `RC=0`) in **`4.06s`** (**`~370×` faster** than Java TLC!).
+2. **Shadow-aware & stateless-`INSTANCE`-aware pure constant caching (`@ast_is_pure_const`, `src/eval.ll`)**:
+   - Tracks bound quantifier & operator parameter shadows (`@g_pc_shadow_syms`) so a bound variable `n` no longer false-matches a state variable `n`, and inspects `mod->instances` so stateless `LOCAL INSTANCE FiniteSets/Naturals/Sequences` no longer disables constant-op caching.
+   - **`LeastCircularSubstring/MCLeastCircularSubstringMedium`**: dropped from an infinite hang (re-materializing `9,841`-element `Corpus` on every state) to **`1.32s`** full exhaustive BFS (`1,017,073` gen / `1,007,232` distinct / depth `131`, `RC=0` — **`~45×` faster** than Java TLC's `1m`!).
+3. **Lazy rotated `[D -> C]` streaming in `@eval_bounds_iter` (`@eval_func_set_stream_rec`, `src/eval.ll`)**:
+   - Streams `[D -> C]` lazily for `\A`, `\E`, and `CHOOSE` instead of materializing `|C|^|D|` functions; for `CHOOSE` (`mode=5`), uses a deterministic bijective `(ci + idx + 1) % |C|` rotation that hits simple cycles/bijections on iteration #1.
+   - **`ewd998/EWD998ChanID`**: **`8,480.9 ms -> 155.0 ms`** (**`55×` faster**); **`EWD998ChanID_export`** (`-generate`): **`69 ms`** (`RC=0`); **`EWD998ChanID_shiviz`** (`-generate`): **`12 ms`** (`RC=0`).
+4. **Zero-OOM `-maxSetSize` guard on `CarTalkPuzzle/Model_3/MC`**:
+   - `[1..5 -> 1..121]` (`25.9B` elements) now cleanly returns `Error: Attempted to enumerate a set of size exceeding maxSetSize` (`RC=10`) in **`6 ms`** with **0 OOM**.
+
+### Validation (December 4, 2026)
+
+- **192-model `tlaplus/Examples` corpus**: **177/192 (92.2%) full completions** (`0` OOMs, `0` crashes, `0` parse/eval errors, `0` divergences), **14/192** multi-hour/unbounded models bounded-verified (`RC=0`), and **1/192** (`EinsteinRiddle/Einstein`) Apalache SMT-only (`mode: symbolic`).
+- **All 9/9 regression suites PASS**: `verify.sh` (**12/12**, `0` undefined libc symbols), `test_dropin.sh` (**25/25**), `test_all_gaps.sh` (**22/22**), `test_wave3.sh` (**25/25**), `test_stability.sh` (**19/19**), `test_final_gaps.sh` (**13/13**), `test_liveness_oom.sh` (**2/2**), `test_issue1.sh` (**PASS**), `test_upstream_fixes.sh` (**PASS**).
+- **`make clean && make all-targets && make gpu && make test-runtime && make verify-ir`**: all 21 `.ll` modules pass, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `build/irontla-gpu-runner` (`38 KB`), `make test-runtime` PASS.

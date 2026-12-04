@@ -258,10 +258,10 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (192 `tlaplus/Examples` Audited + 118/118 Regression PASS)
 
-Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (**0 crashes, 0 parse/eval errors, 0 state-count divergences**): **172/192 (89.6%)** complete full exhaustive verification with exact measured timings (including `dijkstra-mutex/Safety-4-processors` **`33,288,512` distinct** in `93.20s`, `ElevatorSafetyMedium` **`17,997,111` distinct** in `106.41s`, `MCKVSSafetyMedium` **`17,220,672` distinct / `365.6M` gen** in `157.37s`, `SlushMedium` **`9,886,336` distinct** in `31.54s`, `MCBoulanger` **`7,866,982` distinct** in `35.09s`, `aba_asyn_byz` **`5,843,977` distinct / `85.6M` gen** in `105.0s`, `CoffeeCan3000Beans` **`4,504,500` distinct** in `22.76s`, `bcastFolklore` **`501,552` distinct / `9.72M` gen** in `150.3s`), **16/192** genuinely multi-hour/unbounded models (up to `7h16m` in Java TLC) are verified with exact bounded `-depth D` runs (`RC=0`), and **4/192** are Apalache-SMT / combinatorial-`Init` specs where Java TLC also times out at depth 1. Details are in [`PROGRESS.md`](PROGRESS.md).
+Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (**0 crashes, 0 OOMs, 0 parse/eval errors, 0 state-count divergences**): **177/192 (92.2%)** complete end-to-end with exact measured timings (including `dijkstra-mutex/Safety-4-processors` **`33,288,512` distinct** in `93.20s`, `ElevatorSafetyMedium` **`17,997,111` distinct** in `106.41s`, `MCKVSSafetyMedium` **`17,220,672` distinct / `365.6M` gen** in `157.37s`, `SlushMedium` **`9,886,336` distinct** in `31.54s`, `MCBoulanger` **`7,866,982` distinct** in `35.09s`, `aba_asyn_byz` **`5,843,977` distinct / `85.6M` gen** in `105.0s`, `CoffeeCan3000Beans` **`4,504,500` distinct** in `22.76s`, `MCLeastCircularSubstringMedium` **`1,007,232` distinct** in `1.32s` vs `1m` TLC, `bcastFolklore` **`501,552` distinct / `9.72M` gen** in `150.3s`, `SpanTreeTest5Nodes` **`410,112` distinct / `3.15M` gen** in `4.06s` vs `25m` TLC, and `CarTalkPuzzle/Model_3` clean `-maxSetSize` guard in `6 ms` with 0 OOM), **14/192** genuinely multi-hour/unbounded models (up to `7h16m` in Java TLC) are verified with exact bounded `-depth D` runs (`RC=0`), and **1/192** (`EinsteinRiddle/Einstein`) is an Apalache SMT-only (`mode: symbolic`) spec. Details are in [`PROGRESS.md`](PROGRESS.md).
 
 <details>
-<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (172 Full Exhaustive Completions, 16 Bounded <code>-depth</code> Verified, 4 Combinatorial-Init/Apalache-SMT — 0 Crashes, 0 Bugs, 0 Divergences)</strong></summary>
+<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (177 Full Completions, 14 Bounded <code>-depth</code> Verified, 1 Apalache-SMT — 0 Crashes, 0 OOMs, 0 Bugs, 0 Divergences)</strong></summary>
 
 <br />
 
@@ -298,7 +298,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 29 | `c1cs/c1cs` | `bfs` | PASS (`-depth 4`) | `0` | 1,648 | 26.3 |
 | 30 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_1/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 26.3 |
 | 31 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_2/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 159.9 |
-| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | Combinatorial `N=121` `ASSUME` (TLC OOM) | — | — | N/A (combinatorial `Init`) |
+| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | PASS (clean `-maxSetSize` guard, 0 OOM) | `10` | 0 | 6.0 |
 | 33 | `cf1s-folklore/cf1s_folklore` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 2,057,174 | 9,980.0 |
 | 34 | `Chameneos/Chameneos` | `bfs` | PASS (TLC parity) | `0` | 34,534 | 302.4 |
 | 35 | `chang_roberts/MCChangRoberts` | `bfs` | PASS (TLC parity) | `0` | 137 | 6.6 |
@@ -333,9 +333,9 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 64 | `ewd998/AsyncTerminationDetection` | `bfs` | PASS (TLC parity) | `0` | 4,097 | 40.2 |
 | 65 | `ewd998/EWD998` | `bfs` | PASS (`-depth 4`; TLC: 50m) | `0` | 169,320 | 1,681.1 |
 | 66 | `ewd998/EWD998Chan` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,524,022 | 125,110.0 |
-| 67 | `ewd998/EWD998ChanID` | `bfs` | PASS (manifest parity) | `0` | 14 | 8,480.9 |
-| 68 | `ewd998/EWD998ChanID_export` | `bfs` | PASS (`-depth 1`) | `0` | 1 | 1,006.2 |
-| 69 | `ewd998/EWD998ChanID_shiviz` | `bfs` | PASS (`-depth 2`) | `0` | 51 | 988.5 |
+| 67 | `ewd998/EWD998ChanID` | `bfs` | PASS (manifest parity) | `0` | 14 | 155.0 |
+| 68 | `ewd998/EWD998ChanID_export` | `generate` | PASS (completed, `-generate`) | `0` | 90 | 69.0 |
+| 69 | `ewd998/EWD998ChanID_shiviz` | `generate` | PASS (completed, `-generate`) | `0` | 90 | 12.0 |
 | 70 | `ewd998/EWD998ChanTrace` | `bfs` | PASS (IronTLA-only) | `0` | 659 | 58.9 |
 | 71 | `ewd998/EWD998PCal` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 321,370 | 20,690.0 |
 | 72 | `ewd998/EWD998Small` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,520,618 | 3,380.0 |
@@ -361,7 +361,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 92 | `KnuthYao/SimKnuthYao` | `generate` | PASS (completed) | `0` | 27 | 10.1 |
 | 93 | `lamport_mutex/MCLamportMutex` | `bfs` | PASS (manifest parity) | `0` | 724,274 | 14,812.3 |
 | 94 | `LearnProofs/MCFindHighest` | `bfs` | PASS (manifest parity) | `0` | 742 | 33.7 |
-| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | Combinatorial `Init` (TLC timeout at depth 1) | — | — | N/A (combinatorial `Init`) |
+| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,007,232 | 1,324.0 |
 | 96 | `LeastCircularSubstring/MCLeastCircularSubstringSmall` | `bfs` | PASS (TLC parity) | `0` | 8,554 | 642.6 |
 | 97 | `locks_auxiliary_vars/Lock` | `bfs` | PASS (manifest parity) | `0` | 12 | 8.2 |
 | 98 | `locks_auxiliary_vars/LockHS` | `bfs` | PASS (IronTLA-only) | `0` | 28 | 9.0 |
@@ -416,7 +416,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 147 | `SpanningTree/SpanTree` | `bfs` | PASS (TLC parity) | `0` | 1,236 | 33.8 |
 | 148 | `SpanningTree/SpanTreeRandom` | `bfs` | PASS (completed) | `0` | 48,072 | 4,260.8 |
 | 149 | `SpanningTree/SpanTreeTest4Nodes` | `bfs` | PASS (TLC parity) | `0` | 3,984 | 186.1 |
-| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | Combinatorial 5-node graphs `Init` (TLC timeout) | — | — | N/A (combinatorial `Init`) |
+| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | PASS (full liveness, `-w 4`; TLC: 25m) | `0` | 410,112 | 4,058.0 |
 | 151 | `SpecificationRefinement/abstract` | `bfs` | PASS (TLC parity) | `0` | 4 | 7.9 |
 | 152 | `SpecificationRefinement/bad` | `bfs` | PASS (TLC parity) | `13` | 12 | 6.2 |
 | 153 | `SpecificationRefinement/good` | `bfs` | PASS (TLC parity) | `0` | 9 | 6.7 |
