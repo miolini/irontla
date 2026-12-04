@@ -127,3 +127,27 @@ Investigated and resolved all 3 issues reported on `kevburnsjr/tla-plus` (`distr
   - `arm64 -workers 4`: `5.12s` (`Finished in 05s`, 962.4 MB RSS)
   - `arm64 -noTrace`: `rc=0` (`Finished in 05s`)
   - `x86_64-darwin -workers 2` (Rosetta 2): `11.18s` (`Finished in 10s`, 959.7 MB RSS)
+
+## Stability, bounds, and OOM hardening audit
+
+Completed an end-to-end reliability and edge-case hardening pass across runtime, value, lexer, parser, evaluator, and checker:
+
+1. **Runtime & Value (`runtime/mem.ll`, `runtime/hash.ll`, `src/value.ll`)**:
+   - Guarded signed overflow in `@buf_reserve` and `@buf_push_bytes`.
+   - Added `tbl == null || cap <= 0` guards in `@fp_set_insert_atomic`/`@fp_set_contains_atomic`, and `null` checks after `@sys_mmap` in `@intern_grow_entries`/`@intern_grow_buckets`.
+   - Added `null` propagation after every `@arena_alloc` and recursive copy in `@val_deep_copy`, `@state_deep_copy`, and `@val_func_except`.
+2. **Checker & CLI (`src/checker.ll`, `src/main.ll`)**:
+   - Fixed parallel worker barrier deadlocks when `@checker_par_claim_slab` fails (sets `err_code = 152` and increments `done_count` before exit) or when `sys_fork()` fails (waits on `actual_spawned`).
+   - Clamped `par_collect` output count, skipped null slots, guarded `@checker_print_trace`, checked `init_graph_structs`/`@fpidx_*` allocations, and checked `cvals` allocation in `src/main.ll`.
+3. **Evaluator (`src/eval.ll`)**:
+   - Added `0 < sym_id < 1024` bounds guards in `@bc_eval_bool` (`op_load_local`, `op_load_local_field`), bailing cleanly to `@eval_expr` for `sym_id >= 1024`.
+   - Added `SubSeq` out-of-bounds domain check, `INT64_MIN \div -1` overflow guard (prevents x86_64 `SIGFPE`), empty-set errors in `Min`/`Max`, `@g_call_depth` recursion guards in `@eval_apply_rec_func` and 0-arg ops, and OOM `null` checks in `@ptrvec_push`/`@kvvec_push`.
+4. **Lexer & Parser (`src/lexer.ll`, `src/parser.ll`)**:
+   - Added CRLF (`\r\n`) and standalone `\r` handling in preamble and nested `(* ... *)` comments, rejected raw `\r` / escaped newlines in strings, and added `@buf_init`/`@buf_push_bytes` OOM checks.
+   - Added `col_stack[64]` overflow error, 512-level expression recursion guard in `@parse_expr_bp`, empty/null token guards in `@parse_module`/`@parse_cfg`, and null guards across SANY checks.
+
+### Validation
+
+- `make clean && make all-targets && make test-runtime`: all 6 `no_std` targets built cleanly (`0` undefined libc/CRT symbols); runtime self-tests passed.
+- `./tests/test_stability.sh`: **19/19 PASS** on both `arm64-darwin` and `x86_64-darwin` (Rosetta 2) — covering CRLF files, unclosed comments/strings, missing files/bad CLI flags, `\div 0` / `% 0` / `Head(<<>>)` / `Tail(<<>>)` / `CHOOSE {}`, >1,100 interned symbols (`sym_id >= 1024`), and `-workers 2` / `-workers 4` error traces & liveness.
+- All existing suites **100% PASS**: `verify.sh` (**12/12**), `test_dropin.sh` (**25/25**), `test_all_gaps.sh` (**22/22**), `test_wave3.sh` (**25/25**), `test_liveness_oom.sh` (**2/2**), `test_issue1.sh` (**PASS**), and `test_upstream_fixes.sh` (**PASS**).

@@ -765,6 +765,13 @@ grow:
   %ncap = select i1 %is_zero, i64 8, i64 %dbl
   %nbytes = shl i64 %ncap, 3
   %narr = call ptr @arena_alloc(ptr %arena, i64 %nbytes)
+  %narr_null = icmp eq ptr %narr, null
+  br i1 %narr_null, label %oom_ret, label %chk_old
+
+oom_ret:
+  ret void
+
+chk_old:
   %has_old = icmp sgt i64 %len, 0
   br i1 %has_old, label %copy_old, label %set_new
 
@@ -804,6 +811,13 @@ grow:
   %ncap = select i1 %is_zero, i64 8, i64 %dbl
   %nbytes = shl i64 %ncap, 4
   %narr = call ptr @arena_alloc(ptr %arena, i64 %nbytes)
+  %narr_null = icmp eq ptr %narr, null
+  br i1 %narr_null, label %oom_ret, label %chk_old
+
+oom_ret:
+  ret void
+
+chk_old:
   %has_old = icmp sgt i64 %len, 0
   br i1 %has_old, label %copy_old, label %set_new
 
@@ -5014,6 +5028,18 @@ bi_ss_empty:
   ret ptr %r_sse
 
 bi_ss_slice:
+  %p_sslen = getelementptr inbounds %Val, ptr %vs_ss, i32 0, i32 3
+  %ss_orig_len = load i64, ptr %p_sslen, align 8
+  %m_bad = icmp slt i64 %m, 1
+  %n_bad = icmp sgt i64 %n, %ss_orig_len
+  %ss_oob = or i1 %m_bad, %n_bad
+  br i1 %ss_oob, label %bi_ss_oob, label %bi_ss_slice_ok
+
+bi_ss_oob:
+  %e_ss_oob = call ptr @eval_err(ptr @.str_err_domain, i32 %line)
+  ret ptr %e_ss_oob
+
+bi_ss_slice_ok:
   %p_ssd = getelementptr inbounds %Val, ptr %vs_ss, i32 0, i32 5
   %ssd = load ptr, ptr %p_ssd, align 8
   %m0 = sub i64 %m, 1
@@ -6448,8 +6474,14 @@ bi_mx_do:
   %mx_lp = alloca i64, align 8
   %mx_arr = call ptr @val_set_to_array(ptr %arena, ptr %v0_mx, ptr %mx_lp)
   %mx_len = load i64, ptr %mx_lp, align 8
-  %mx_emp = icmp sle i64 %mx_len, 0
-  br i1 %mx_emp, label %ret_null, label %bi_mx_ok
+  %mx_emp1 = icmp sle i64 %mx_len, 0
+  %mx_emp2 = icmp eq ptr %mx_arr, null
+  %mx_emp = or i1 %mx_emp1, %mx_emp2
+  br i1 %mx_emp, label %bi_mx_err, label %bi_mx_ok
+
+bi_mx_err:
+  %e_mx = call ptr @eval_err(ptr @.str_err_choose, i32 %line)
+  ret ptr %e_mx
 
 bi_mx_ok:
   ; val_set_to_array is sorted ascending! Max is last element, Min is first!
@@ -6469,8 +6501,10 @@ bi_mn_do:
   %mn_lp = alloca i64, align 8
   %mn_arr = call ptr @val_set_to_array(ptr %arena, ptr %v0_mn, ptr %mn_lp)
   %mn_len = load i64, ptr %mn_lp, align 8
-  %mn_emp = icmp sle i64 %mn_len, 0
-  br i1 %mn_emp, label %ret_null, label %bi_mn_ok
+  %mn_emp1 = icmp sle i64 %mn_len, 0
+  %mn_emp2 = icmp eq ptr %mn_arr, null
+  %mn_emp = or i1 %mn_emp1, %mn_emp2
+  br i1 %mn_emp, label %bi_mx_err, label %bi_mn_ok
 
 bi_mn_ok:
   %r_mn = load ptr, ptr %mn_arr, align 8
@@ -7783,6 +7817,17 @@ entry:
 ; using optional %RecFuncBinding* memo table (may be null).
 define internal ptr @eval_apply_rec_func(ptr %arena, ptr %env, ptr %op_def, ptr %rfb, ptr %key_v, i32 %line) {
 entry:
+  %rf_cd0 = load i32, ptr @g_call_depth, align 4
+  %rf_too = icmp sge i32 %rf_cd0, 256
+  br i1 %rf_too, label %rf_rec_err, label %rf_enter
+
+rf_rec_err:
+  %rf_re = call ptr @eval_err(ptr @.str_err_rec, i32 %line)
+  ret ptr %rf_re
+
+rf_enter:
+  %rf_cd1 = add i32 %rf_cd0, 1
+  store i32 %rf_cd1, ptr @g_call_depth, align 4
   %has_memo = icmp ne ptr %rfb, null
   br i1 %has_memo, label %memo_scan_init, label %do_eval
 
@@ -7808,6 +7853,7 @@ memo_body:
 memo_ret:
   %p_mv = getelementptr inbounds %KVEntry, ptr %mslot, i32 0, i32 1
   %mv = load ptr, ptr %p_mv, align 8
+  store i32 %rf_cd0, ptr @g_call_depth, align 4
   ret ptr %mv
 
 memo_next:
@@ -7981,9 +8027,11 @@ do_save:
   br label %ret_res
 
 ret_res:
+  store i32 %rf_cd0, ptr @g_call_depth, align 4
   ret ptr %res
 
 ret_null:
+  store i32 %rf_cd0, ptr @g_call_depth, align 4
   ret ptr null
 }
 
@@ -8813,7 +8861,19 @@ id_op_store_perm:
   ret ptr %rv_perm
 
 id_op_eval_normal:
+  %id_cd0 = load i32, ptr @g_call_depth, align 4
+  %id_too = icmp sge i32 %id_cd0, 256
+  br i1 %id_too, label %id_op_rec_err, label %id_op_run_norm
+
+id_op_rec_err:
+  %id_re = call ptr @eval_err(ptr @.str_err_rec, i32 %line)
+  ret ptr %id_re
+
+id_op_run_norm:
+  %id_cd1 = add i32 %id_cd0, 1
+  store i32 %id_cd1, ptr @g_call_depth, align 4
   %rv_mop = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ob)
+  store i32 %id_cd0, ptr @g_call_depth, align 4
   ret ptr %rv_mop
 
 id_chk_unnamed_inst:
@@ -9288,6 +9348,12 @@ b_div:
   br i1 %d2_z, label %err_div0, label %do_div
 
 do_div:
+  %d1_min = icmp eq i64 %d1, -9223372036854775808
+  %d2_m1 = icmp eq i64 %d2, -1
+  %div_ovf = and i1 %d1_min, %d2_m1
+  br i1 %div_ovf, label %err_div0, label %do_div_ok
+
+do_div_ok:
   %q = call i64 @tla_div(i64 %d1, i64 %d2)
   %rv_div = call ptr @val_make_int(ptr %arena, i64 %q)
   ret ptr %rv_div
@@ -14158,6 +14224,12 @@ op_push_val:
   br label %next_pc
 
 op_load_local:
+  %ll_ok1 = icmp sgt i32 %aux, 0
+  %ll_ok2 = icmp slt i32 %aux, 1024
+  %ll_ok = and i1 %ll_ok1, %ll_ok2
+  br i1 %ll_ok, label %op_ll_do, label %bail
+
+op_ll_do:
   %lidx = zext i32 %aux to i64
   %lslot = getelementptr inbounds [1024 x ptr], ptr @g_loc_vals, i64 0, i64 %lidx
   %lv = load ptr, ptr %lslot, align 8
@@ -14171,6 +14243,12 @@ ll_push:
   br label %next_pc
 
 op_load_local_field:
+  %llf_ok1 = icmp sgt i32 %aux, 0
+  %llf_ok2 = icmp slt i32 %aux, 1024
+  %llf_ok = and i1 %llf_ok1, %llf_ok2
+  br i1 %llf_ok, label %op_llf_do, label %bail
+
+op_llf_do:
   %lfidx = zext i32 %aux to i64
   %lfslot = getelementptr inbounds [1024 x ptr], ptr @g_loc_vals, i64 0, i64 %lfidx
   %lfrec = load ptr, ptr %lfslot, align 8

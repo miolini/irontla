@@ -237,7 +237,14 @@ after_md:
   store i32 %bol, ptr %f7, align 4
 
   %p_buf = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 10
-  call i32 @buf_push_bytes(ptr %p_buf, ptr %tok, i64 40)
+  %rc = call i32 @buf_push_bytes(ptr %p_buf, ptr %tok, i64 40)
+  %oom = icmp ne i32 %rc, 0
+  br i1 %oom, label %on_oom, label %ret_ok
+on_oom:
+  %p_err = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 8
+  store i32 1, ptr %p_err, align 4
+  br label %ret_ok
+ret_ok:
   ret void
 }
 
@@ -388,17 +395,39 @@ found:
 
 adv_char:
   %is_nl = icmp eq i8 %c, 10
-  br i1 %is_nl, label %on_nl, label %on_other
+  br i1 %is_nl, label %on_nl, label %chk_cr
+chk_cr:
+  %is_cr = icmp eq i8 %c, 13
+  br i1 %is_cr, label %on_cr, label %on_other
 on_nl:
   %l1 = add i32 %line, 1
+  %i_nl = add i64 %i, 1
+  br label %adv
+on_cr:
+  %i_p1 = add i64 %i, 1
+  %has_n = icmp slt i64 %i_p1, %len
+  br i1 %has_n, label %cr_peek, label %cr_one
+cr_peek:
+  %p_n = getelementptr inbounds i8, ptr %src, i64 %i_p1
+  %cn = load i8, ptr %p_n, align 1
+  %is_lf = icmp eq i8 %cn, 10
+  %cr_step = select i1 %is_lf, i64 2, i64 1
+  br label %cr_done
+cr_one:
+  br label %cr_done
+cr_done:
+  %step_cr = phi i64 [ %cr_step, %cr_peek ], [ 1, %cr_one ]
+  %l_cr = add i32 %line, 1
+  %i_cr = add i64 %i, %step_cr
   br label %adv
 on_other:
   %c1 = add i32 %col, 1
+  %i_ot = add i64 %i, 1
   br label %adv
 adv:
-  %line_next = phi i32 [ %l1, %on_nl ], [ %line, %on_other ]
-  %col_next  = phi i32 [ 1, %on_nl ],   [ %c1, %on_other ]
-  %i_next = add i64 %i, 1
+  %line_next = phi i32 [ %l1, %on_nl ], [ %l_cr, %cr_done ], [ %line, %on_other ]
+  %col_next  = phi i32 [ 1, %on_nl ],   [ 1, %cr_done ],    [ %c1, %on_other ]
+  %i_next    = phi i64 [ %i_nl, %on_nl ], [ %i_cr, %cr_done ], [ %i_ot, %on_other ]
   br label %loop
 
 not_found:
@@ -908,7 +937,23 @@ bcmt_close:
 
 bcmt_chk_nl:
   %bnl = icmp eq i8 %bc0, 10
-  br i1 %bnl, label %bcmt_nl, label %bcmt_other
+  br i1 %bnl, label %bcmt_nl, label %bcmt_chk_cr
+
+bcmt_chk_cr:
+  %bcr = icmp eq i8 %bc0, 13
+  br i1 %bcr, label %bcmt_cr, label %bcmt_other
+
+bcmt_cr:
+  %bc_lf = icmp eq i8 %bc1, 10
+  %bcr_step = select i1 %bc_lf, i64 2, i64 1
+  %bcr_p = add i64 %bp, %bcr_step
+  store i64 %bcr_p, ptr %p_pos, align 8
+  %bl_cr = load i32, ptr %p_line, align 4
+  %bnl_cr = add i32 %bl_cr, 1
+  store i32 %bnl_cr, ptr %p_line, align 4
+  store i32 1, ptr %p_col, align 4
+  store i32 1, ptr %p_bol, align 4
+  br label %bcmt_cont
 
 bcmt_nl:
   %bnp = add i64 %bp, 1
@@ -925,7 +970,7 @@ bcmt_other:
   br label %bcmt_cont
 
 bcmt_cont:
-  %depth_next = phi i32 [ %d_inc, %bcmt_nest ], [ %d_dec, %bcmt_close ], [ %depth, %bcmt_nl ], [ %depth, %bcmt_other ]
+  %depth_next = phi i32 [ %d_inc, %bcmt_nest ], [ %d_dec, %bcmt_close ], [ %depth, %bcmt_cr ], [ %depth, %bcmt_nl ], [ %depth, %bcmt_other ]
   br label %bcmt_loop
 
 done:
@@ -981,6 +1026,11 @@ esc:
 
 esc_char:
   %ec = call i8 @lex_peek(ptr %ls, i64 0)
+  %ec_nl = icmp eq i8 %ec, 10
+  %ec_cr = icmp eq i8 %ec, 13
+  %ec_eol = or i1 %ec_nl, %ec_cr
+  br i1 %ec_eol, label %unterm, label %esc_char_ok
+esc_char_ok:
   call void @lex_adv(ptr %ls, i64 1)
   switch i8 %ec, label %esc_lit [
     i8 110, label %esc_n ; 'n'
@@ -1006,15 +1056,23 @@ esc_lit:
 
 plain:
   %is_nl = icmp eq i8 %c, 10
-  br i1 %is_nl, label %unterm, label %plain_ok
+  %is_cr_s = icmp eq i8 %c, 13
+  %is_eol_s = or i1 %is_nl, %is_cr_s
+  br i1 %is_eol_s, label %unterm, label %plain_ok
 plain_ok:
   call void @lex_adv(ptr %ls, i64 1)
   store i8 %c, ptr %ch_slot, align 1
   br label %push_ch
 
 push_ch:
-  call i32 @buf_push_bytes(ptr %tmp_buf, ptr %ch_slot, i64 1)
-  br label %loop
+  %prc = call i32 @buf_push_bytes(ptr %tmp_buf, ptr %ch_slot, i64 1)
+  %poom = icmp ne i32 %prc, 0
+  br i1 %poom, label %str_oom, label %loop
+str_oom:
+  call void @buf_free(ptr %tmp_buf)
+  %p_serr = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 8
+  store i32 1, ptr %p_serr, align 4
+  ret void
 
 finish:
   call void @lex_adv(ptr %ls, i64 1) ; skip closing '"'
@@ -1389,8 +1447,11 @@ entry:
   store ptr %arena, ptr %p_ar, align 8
   %p_md0 = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 11
   store i32 0, ptr %p_md0, align 4
-  call i32 @buf_init(ptr %p_buf, i64 4096)
+  %bi_rc = call i32 @buf_init(ptr %p_buf, i64 4096)
+  %bi_fail = icmp ne i32 %bi_rc, 0
+  br i1 %bi_fail, label %fail, label %chk_mode
 
+chk_mode:
   %is_tla = icmp eq i32 %mode, 0
   br i1 %is_tla, label %skip_hdr, label %main_loop
 
@@ -1901,11 +1962,20 @@ emit_eof:
   %epos  = load i64, ptr %p_pos, align 8
   %eptr  = getelementptr inbounds i8, ptr %src, i64 %epos
   call void @lex_emit(ptr %ls, i32 0, i32 0, i64 0, ptr %eptr, i32 0, i32 %eline, i32 %ecol)
+  %err_end = load i32, ptr %p_err, align 4
+  %has_err_end = icmp ne i32 %err_end, 0
+  br i1 %has_err_end, label %fail, label %copy_prep
 
+copy_prep:
   %p_bdata = getelementptr inbounds %Buf, ptr %p_buf, i32 0, i32 0
   %p_blen  = getelementptr inbounds %Buf, ptr %p_buf, i32 0, i32 1
   %bdata = load ptr, ptr %p_bdata, align 8
   %blen  = load i64, ptr %p_blen, align 8
+  %bd_null = icmp eq ptr %bdata, null
+  %bl_zero = icmp sle i64 %blen, 0
+  %bd_bad = or i1 %bd_null, %bl_zero
+  br i1 %bd_bad, label %fail, label %alloc_out
+alloc_out:
   %res_arr = call ptr @arena_alloc(ptr %arena, i64 %blen)
   %oom = icmp eq ptr %res_arr, null
   br i1 %oom, label %fail, label %copy_out

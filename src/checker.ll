@@ -355,12 +355,18 @@ entry:
   %trace_buf = alloca %Buf, align 8
   %act_sym_p = alloca i32, align 4
   %act_ln_p  = alloca i64, align 8
+  %sa_null = icmp eq ptr %states_arr, null
+  %ti_neg  = icmp slt i64 %target_idx, 0
+  %bad_arg = or i1 %sa_null, %ti_neg
+  br i1 %bad_arg, label %done_no_free, label %pt_init
+
+pt_init:
   %rc = call i32 @buf_init(ptr %trace_buf, i64 4096)
   %init_err = icmp slt i32 %rc, 0
   br i1 %init_err, label %done_no_free, label %walk_loop
 
 walk_loop:
-  %cur_idx = phi i64 [ %target_idx, %entry ], [ %parent_idx, %walk_step ]
+  %cur_idx = phi i64 [ %target_idx, %pt_init ], [ %parent_idx, %walk_step ]
   %valid = icmp sge i64 %cur_idx, 0
   br i1 %valid, label %walk_step, label %print_init
 
@@ -1314,6 +1320,10 @@ entry:
   %p2g = getelementptr inbounds %FpIdxMap, ptr %m, i32 0, i32 2
   %cnt_g = load i64, ptr %p3g, align 8
   %cap_g = load i64, ptr %p2g, align 8
+  %cap_z = icmp sle i64 %cap_g, 0
+  br i1 %cap_z, label %done, label %chk_grow
+
+chk_grow:
   %cnt4 = shl i64 %cnt_g, 2
   %cap3 = mul i64 %cap_g, 3
   %need_grow = icmp sge i64 %cnt4, %cap3
@@ -1330,8 +1340,12 @@ start:
   %vals = load ptr, ptr %p1, align 8
   %cap  = load i64, ptr %p2, align 8
   %cnt  = load i64, ptr %p3, align 8
+  %k_bad = icmp eq ptr %keys, null
+  %v_bad = icmp eq ptr %vals, null
+  %kv_bad = or i1 %k_bad, %v_bad
   %cap_m1 = sub i64 %cap, 1
-  %full = icmp sge i64 %cnt, %cap_m1
+  %full0 = icmp sge i64 %cnt, %cap_m1
+  %full = or i1 %kv_bad, %full0
   br i1 %full, label %done, label %probe_init
 
 probe_init:
@@ -1390,6 +1404,14 @@ entry:
   %keys = load ptr, ptr %p0, align 8
   %vals = load ptr, ptr %p1, align 8
   %cap  = load i64, ptr %p2, align 8
+  %gk_bad = icmp eq ptr %keys, null
+  %gv_bad = icmp eq ptr %vals, null
+  %gc_bad = icmp sle i64 %cap, 0
+  %g_b1 = or i1 %gk_bad, %gv_bad
+  %g_bad = or i1 %g_b1, %gc_bad
+  br i1 %g_bad, label %not_found, label %fg_go
+
+fg_go:
   %cap_m1 = sub i64 %cap, 1
   %nz_fp = icmp eq i64 %fp, 0
   %efp = select i1 %nz_fp, i64 1, i64 %fp
@@ -1398,7 +1420,7 @@ entry:
   br label %probe
 
 probe:
-  %slot = phi i64 [ %slot0, %entry ], [ %slot_n, %step ]
+  %slot = phi i64 [ %slot0, %fg_go ], [ %slot_n, %step ]
   %vp = getelementptr inbounds i64, ptr %vals, i64 %slot
   %vv = load i64, ptr %vp, align 8
   %empty = icmp eq i64 %vv, 0
@@ -5962,7 +5984,14 @@ entry:
   %w_out_arena = alloca %Arena, align 8
   %slab_rc = call i32 @checker_par_claim_slab(ptr %ctrl, ptr %par_pool, ptr %w_out_arena)
   %slab_err = icmp slt i32 %slab_rc, 0
-  br i1 %slab_err, label %exit_worker, label %loop_init
+  br i1 %slab_err, label %init_slab_oom, label %loop_init
+
+init_slab_oom:
+  %p_ec_so = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
+  %p_dc_so = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 10
+  %cx_so = cmpxchg ptr %p_ec_so, i32 0, i32 152 acq_rel monotonic
+  %dc_so = atomicrmw add ptr %p_dc_so, i64 1 acq_rel, align 8
+  br label %exit_worker
 
 loop_init:
   %p_level_gen  = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 8
@@ -6214,6 +6243,7 @@ bfs_alloc_locals:
   %par_pool_p  = alloca ptr, align 8
   %err_st_idx_p = alloca i64, align 8
   %workers_forked_p = alloca i32, align 4
+  %actual_spawned_p = alloca i32, align 4
   %cur_gen_p = alloca i32, align 4
   store ptr %fpset_local, ptr %fpset_p, align 8
   store i32 0, ptr %first_err_p, align 4
@@ -6224,6 +6254,7 @@ bfs_alloc_locals:
   store ptr null, ptr %par_out_p, align 8
   store ptr null, ptr %par_pool_p, align 8
   store i32 0, ptr %workers_forked_p, align 4
+  store i32 0, ptr %actual_spawned_p, align 4
   store i32 0, ptr %cur_gen_p, align 4
   ; Zero-init fpidx_map, edge_u_buf, edge_v_buf so cleanup is always safe
   %fm0 = getelementptr inbounds %FpIdxMap, ptr %fpidx_map, i32 0, i32 0
@@ -6335,10 +6366,15 @@ bfs_alloc_locals:
   br i1 %record_graph, label %init_graph_structs, label %chk_pp_init
 
 init_graph_structs:
-  call i32 @fpidx_init(ptr %fpidx_map, i64 65536)
-  call i32 @buf_init(ptr %edge_u_buf, i64 32768)
-  call i32 @buf_init(ptr %edge_v_buf, i64 32768)
-  br label %chk_pp_init
+  %ig_r0 = call i32 @fpidx_init(ptr %fpidx_map, i64 65536)
+  %ig_r1 = call i32 @buf_init(ptr %edge_u_buf, i64 32768)
+  %ig_r2 = call i32 @buf_init(ptr %edge_v_buf, i64 32768)
+  %ig_e0 = icmp slt i32 %ig_r0, 0
+  %ig_e1 = icmp slt i32 %ig_r1, 0
+  %ig_e2 = icmp slt i32 %ig_r2, 0
+  %ig_e01 = or i1 %ig_e0, %ig_e1
+  %ig_oom = or i1 %ig_e01, %ig_e2
+  br i1 %ig_oom, label %err_oom_early, label %chk_pp_init
 
 chk_pp_init:
   br i1 %has_disktr, label %init_disktr_bb, label %chk_pp_init2
@@ -6863,6 +6899,11 @@ spawn_child:
 spawn_parent:
   %spid_slot = getelementptr inbounds i32, ptr %pids_arr, i64 %swi
   store i32 %spid, ptr %spid_slot, align 4
+  %fork_ok = icmp sgt i32 %spid, 0
+  %as0 = load i32, ptr %actual_spawned_p, align 4
+  %as_inc = zext i1 %fork_ok to i32
+  %as1 = add i32 %as0, %as_inc
+  store i32 %as1, ptr %actual_spawned_p, align 4
   %swi_next = add i64 %swi, 1
   %spawn_more = icmp slt i64 %swi_next, %w_sub1
   br i1 %spawn_more, label %spawn_loop, label %spawn_done
@@ -6927,8 +6968,8 @@ par_publish_copy:
       ptr %perms_arr, ptr %luts_arr, i32 %lut_len, i32 %model_only, ptr %sym_factor, i64 %num_perms,
       ptr %scratch_arena, ptr %parent_w_arena)
 
-  ; Wait for all W - 1 persistent workers to complete this level
-  %need_done32 = sub i32 %workers, 1
+  ; Wait for all actually-spawned persistent workers to complete this level
+  %need_done32 = load i32, ptr %actual_spawned_p, align 4
   %need_done = sext i32 %need_done32 to i64
   br label %barrier_spin
 
@@ -6948,8 +6989,10 @@ par_collect:
   %g_new = add i64 %g_old, %pgen
   store i64 %g_new, ptr %states_gen_p, align 8
 
-  ; Append all newly discovered states from par_out_states into states_buf
-  %ocnt = load i64, ptr %pc_ocnt, align 8
+  ; Append all newly discovered states from par_out_states into states_buf (clamped to 33554432!)
+  %ocnt_raw = load i64, ptr %pc_ocnt, align 8
+  %ocnt_hi = icmp sgt i64 %ocnt_raw, 33554432
+  %ocnt = select i1 %ocnt_hi, i64 33554432, i64 %ocnt_raw
   %err_st_ptr = load ptr, ptr %pc_est, align 8
   store i64 -1, ptr %err_st_idx_p, align 8
   %has_out = icmp sgt i64 %ocnt, 0
@@ -6959,6 +7002,10 @@ collect_loop:
   %oi = phi i64 [ 0, %par_collect ], [ %oi_next, %collect_cont ]
   %oslot = getelementptr inbounds ptr, ptr %po, i64 %oi
   %ost = load ptr, ptr %oslot, align 8
+  %ost_null = icmp eq ptr %ost, null
+  br i1 %ost_null, label %collect_cont, label %collect_push
+
+collect_push:
   %d_cur = load i64, ptr %distinct_p, align 8
   %opush = call i32 @buf_push_ptr(ptr %states_buf, ptr %ost)
   %opush_err = icmp slt i32 %opush, 0

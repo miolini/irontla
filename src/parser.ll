@@ -38,7 +38,9 @@
 ; 4: err (i32)
 ; 5: col_depth (i32)
 ; 6: col_stack ([64 x i32])
-%ParseState = type { ptr, ptr, i64, i64, i32, i32, [64 x i32], ptr }
+; 7: rec_buf (ptr)
+; 8: rec_depth (i32)
+%ParseState = type { ptr, ptr, i64, i64, i32, i32, [64 x i32], ptr, i32 }
 
 ; External declarations
 declare ptr  @arena_alloc(ptr, i64)
@@ -80,6 +82,7 @@ declare ptr  @intern_get_str(i32, ptr)
 @.err_mod_hdr    = private unnamed_addr constant [31 x i8] c"expected ---- MODULE Name ----\00"
 @.err_expr       = private unnamed_addr constant [20 x i8] c"expected expression\00"
 @.err_cfg        = private unnamed_addr constant [23 x i8] c"invalid .cfg directive\00"
+@.err_nest       = private unnamed_addr constant [31 x i8] c"maximum nesting depth exceeded\00"
 
 @.str_LAMBDA     = private unnamed_addr constant [6 x i8]  c"LAMBDA"
 @.str_PROOF      = private unnamed_addr constant [5 x i8]  c"PROOF"
@@ -268,13 +271,16 @@ entry:
   %p_d = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 5
   %d = load i32, ptr %p_d, align 4
   %ok = icmp slt i32 %d, 64
-  br i1 %ok, label %do_push, label %done
+  br i1 %ok, label %do_push, label %overflow
 do_push:
   %idx64 = sext i32 %d to i64
   %slot = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 6, i64 %idx64
   store i32 %col, ptr %slot, align 4
   %nd = add i32 %d, 1
   store i32 %nd, ptr %p_d, align 4
+  br label %done
+overflow:
+  call void @ps_error(ptr %ps, ptr @.err_nest)
   br label %done
 done:
   ret void
@@ -946,6 +952,27 @@ entry:
 ; Precedence climbing expression parser
 define private ptr @parse_expr_bp(ptr %ps, i32 %min_bp) #0 {
 entry:
+  %p_err = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 4
+  %ev = load i32, ptr %p_err, align 4
+  %has_err = icmp ne i32 %ev, 0
+  br i1 %has_err, label %ret_null_early, label %chk_depth
+
+chk_depth:
+  %p_rd = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 8
+  %rd = load i32, ptr %p_rd, align 4
+  %too_deep = icmp sge i32 %rd, 512
+  br i1 %too_deep, label %depth_err, label %enter_body
+
+depth_err:
+  call void @ps_error(ptr %ps, ptr @.err_nest)
+  ret ptr null
+
+ret_null_early:
+  ret ptr null
+
+enter_body:
+  %rd1 = add i32 %rd, 1
+  store i32 %rd1, ptr %p_rd, align 4
   %arena = call ptr @ps_arena(ptr %ps)
   %k0 = call i32 @ps_kind(ptr %ps, i64 0)
   %c0 = call i32 @ps_col(ptr %ps, i64 0)
@@ -961,6 +988,7 @@ entry:
 
 do_junc:
   %jnode = call ptr @parse_junction_list(ptr %ps, i32 %k0, i32 %c0)
+  store i32 %rd, ptr %p_rd, align 4
   ret ptr %jnode
 
 do_prefix:
@@ -1023,9 +1051,11 @@ infix_next:
   br label %infix_loop
 
 done:
+  store i32 %rd, ptr %p_rd, align 4
   ret ptr %lhs
 
 fail:
+  store i32 %rd, ptr %p_rd, align 4
   ret ptr null
 }
 
@@ -2652,6 +2682,13 @@ ret_f:
 ; =============================================================================
 define ptr @parse_module(ptr %arena, ptr %tokens, i64 %num_tokens) #0 {
 entry:
+  %t_null = icmp eq ptr %tokens, null
+  %n_bad  = icmp sle i64 %num_tokens, 0
+  %bad_in = or i1 %t_null, %n_bad
+  br i1 %bad_in, label %bad_ret, label %init
+bad_ret:
+  ret ptr null
+init:
   %ps = alloca %ParseState, align 8
   %p_ar   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 0
   %p_toks = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 1
@@ -2659,6 +2696,8 @@ entry:
   %p_pos  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 3
   %p_err  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 4
   %p_cd   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 5
+  %p_rb   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  %p_rd   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 8
 
   store ptr %arena, ptr %p_ar, align 8
   store ptr %tokens, ptr %p_toks, align 8
@@ -2666,6 +2705,8 @@ entry:
   store i64 0, ptr %p_pos, align 8
   store i32 0, ptr %p_err, align 4
   store i32 0, ptr %p_cd, align 4
+  store ptr null, ptr %p_rb, align 8
+  store i32 0, ptr %p_rd, align 4
 
   %m = call ptr @parse_module_from_ps(ptr %ps)
   ret ptr %m
@@ -3309,6 +3350,15 @@ fail:
 
 define i32 @parse_cfg(ptr %arena, ptr %tokens, i64 %num_tokens, ptr %out_cfg) #0 {
 entry:
+  %t_null = icmp eq ptr %tokens, null
+  %c_null = icmp eq ptr %out_cfg, null
+  %n_bad  = icmp sle i64 %num_tokens, 0
+  %b0 = or i1 %t_null, %c_null
+  %bad_in = or i1 %b0, %n_bad
+  br i1 %bad_in, label %bad_cfg_ret, label %init_cfg
+bad_cfg_ret:
+  ret i32 -1
+init_cfg:
   %ps = alloca %ParseState, align 8
   %p_ar   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 0
   %p_toks = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 1
@@ -3316,12 +3366,16 @@ entry:
   %p_pos  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 3
   %p_err  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 4
   %p_cd   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 5
+  %p_rb   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  %p_rd   = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 8
   store ptr %arena, ptr %p_ar, align 8
   store ptr %tokens, ptr %p_toks, align 8
   store i64 %num_tokens, ptr %p_num, align 8
   store i64 0, ptr %p_pos, align 8
   store i32 0, ptr %p_err, align 4
   store i32 0, ptr %p_cd, align 4
+  store ptr null, ptr %p_rb, align 8
+  store i32 0, ptr %p_rd, align 4
 
   ; Default check_deadlock = 1 if not already zeroed? Caller zeroes %Config, set default 1
   %p_dl = getelementptr inbounds %Config, ptr %out_cfg, i32 0, i32 3
@@ -3903,8 +3957,13 @@ define private void @sany_print_sym(i32 %fd, i32 %sym) #0 {
 entry:
   %lp = alloca i64, align 8
   %s = call ptr @intern_get_str(i32 %sym, ptr %lp)
+  %sn = icmp eq ptr %s, null
+  br i1 %sn, label %done, label %pr
+pr:
   %l = load i64, ptr %lp, align 8
   call void @io_write_str(i32 %fd, ptr %s, i64 %l)
+  br label %done
+done:
   ret void
 }
 
@@ -4126,19 +4185,28 @@ ok:
 ; Validate recursive declarations during ordinary model checking as well as SANY.
 define i32 @sany_check_recursive(ptr %mod) #0 {
 entry:
+  %mnull = icmp eq ptr %mod, null
+  br i1 %mnull, label %ret_zero, label %load_ops
+ret_zero:
+  ret i32 0
+load_ops:
   %ops_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 8
   %ops = load ptr, ptr %ops_p, align 8
   %count_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
   %count = load i64, ptr %count_p, align 8
-  br label %loop
+  %onull = icmp eq ptr %ops, null
+  br i1 %onull, label %ret_zero, label %loop
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next_i, %next ]
-  %errs = phi i32 [ 0, %entry ], [ %next_errs, %next ]
+  %i = phi i64 [ 0, %load_ops ], [ %next_i, %next ]
+  %errs = phi i32 [ 0, %load_ops ], [ %next_errs, %next ]
   %done = icmp uge i64 %i, %count
   br i1 %done, label %finish, label %check
 check:
   %slot = getelementptr inbounds ptr, ptr %ops, i64 %i
   %op = load ptr, ptr %slot, align 8
+  %op_null = icmp eq ptr %op, null
+  br i1 %op_null, label %next, label %chk_flags
+chk_flags:
   %fp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 3
   %flags = load i32, ptr %fp, align 4
   %recbit = and i32 %flags, 32
@@ -4159,7 +4227,7 @@ report:
   call void @io_write_cstr(i32 2, ptr @.sany_rec_arity2)
   br label %next
 next:
-  %next_errs = phi i32 [ %errs, %check ], [ %errs, %compare ], [ 1, %report ]
+  %next_errs = phi i32 [ %errs, %check ], [ %errs, %chk_flags ], [ %errs, %compare ], [ 1, %report ]
   %next_i = add i64 %i, 1
   br label %loop
 finish:
@@ -4184,11 +4252,13 @@ hdr:
   %p_vs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
   %nv = load i32, ptr %p_nv, align 4
   %vs = load ptr, ptr %p_vs, align 8
+  %vs_null = icmp eq ptr %vs, null
+  %nv_eff = select i1 %vs_null, i32 0, i32 %nv
   br label %v_outer
 v_outer:
   %vi = phi i32 [ 0, %hdr ], [ %vin, %v_onext ]
   %verr = phi i32 [ 0, %hdr ], [ %verr2, %v_onext ]
-  %vdone = icmp sge i32 %vi, %nv
+  %vdone = icmp sge i32 %vi, %nv_eff
   br i1 %vdone, label %chk_consts, label %v_inner_init
 v_inner_init:
   %vi64 = sext i32 %vi to i64
@@ -4228,11 +4298,13 @@ chk_consts:
   %p_cs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 5
   %nc = load i32, ptr %p_nc, align 4
   %cs = load ptr, ptr %p_cs, align 8
+  %cs_null = icmp eq ptr %cs, null
+  %nc_eff = select i1 %cs_null, i32 0, i32 %nc
   br label %c_outer
 c_outer:
   %ci = phi i32 [ 0, %chk_consts ], [ %cin, %c_onext ]
   %cerr = phi i32 [ %verr, %chk_consts ], [ %cerr2, %c_onext ]
-  %cdone = icmp sge i32 %ci, %nc
+  %cdone = icmp sge i32 %ci, %nc_eff
   br i1 %cdone, label %chk_ops, label %c_inner_init
 c_inner_init:
   %ci64 = sext i32 %ci to i64
@@ -4272,15 +4344,20 @@ chk_ops:
   %p_no  = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
   %ops = load ptr, ptr %p_ops, align 8
   %no  = load i64, ptr %p_no, align 8
+  %ops_null = icmp eq ptr %ops, null
+  %no_eff = select i1 %ops_null, i64 0, i64 %no
   br label %o_outer
 o_outer:
   %oi = phi i64 [ 0, %chk_ops ], [ %oin, %o_onext ]
   %oerr = phi i32 [ %cerr, %chk_ops ], [ %oerr2, %o_onext ]
-  %odone = icmp sge i64 %oi, %no
+  %odone = icmp sge i64 %oi, %no_eff
   br i1 %odone, label %finish, label %o_body
 o_body:
   %os1 = getelementptr inbounds ptr, ptr %ops, i64 %oi
   %op1 = load ptr, ptr %os1, align 8
+  %op1_null = icmp eq ptr %op1, null
+  br i1 %op1_null, label %o_onext, label %o_body_ok
+o_body_ok:
   %p_ob = getelementptr inbounds %AstNode, ptr %op1, i32 0, i32 5
   %ob = load ptr, ptr %p_ob, align 8
   %ae = call i32 @sany_check_expr(ptr %mod, ptr %ob)
@@ -4326,6 +4403,9 @@ o_inner:
 o_cmp:
   %os2 = getelementptr inbounds ptr, ptr %ops, i64 %oj
   %op2 = load ptr, ptr %os2, align 8
+  %op2_null = icmp eq ptr %op2, null
+  br i1 %op2_null, label %o_inext, label %o_cmp_fl
+o_cmp_fl:
   %p_fl2 = getelementptr inbounds %AstNode, ptr %op2, i32 0, i32 3
   %fl2 = load i32, ptr %p_fl2, align 4
   %is_as2 = and i32 %fl2, 16
@@ -4343,11 +4423,11 @@ o_report:
   %oe1 = add i32 %oe, 1
   br label %o_inext
 o_inext:
-  %oen = phi i32 [ %oe, %o_cmp ], [ %oe, %o_cmp2 ], [ %oe1, %o_report ]
+  %oen = phi i32 [ %oe, %o_cmp ], [ %oe, %o_cmp_fl ], [ %oe, %o_cmp2 ], [ %oe1, %o_report ]
   %ojn = add i64 %oj, 1
   br label %o_inner
 o_onext:
-  %oerr2 = phi i32 [ %oerr_a, %o_body ], [ %oe, %o_inner ]
+  %oerr2 = phi i32 [ %oerr, %o_body ], [ %oerr_a, %o_body_ok ], [ %oe, %o_inner ]
   %oin = add i64 %oi, 1
   br label %o_outer
 
@@ -4374,11 +4454,13 @@ init:
   %p_ni = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
   %is = load ptr, ptr %p_is, align 8
   %ni = load i64, ptr %p_ni, align 8
+  %is_null = icmp eq ptr %is, null
+  %ni_eff = select i1 %is_null, i64 0, i64 %ni
   br label %loop
 loop:
   %i = phi i64 [ 0, %init ], [ %in, %next ]
   %errs = phi i32 [ 0, %init ], [ %errn, %next ]
-  %done = icmp sge i64 %i, %ni
+  %done = icmp sge i64 %i, %ni_eff
   br i1 %done, label %finish, label %body
 body:
   %sl = getelementptr inbounds i32, ptr %is, i64 %i

@@ -1739,9 +1739,20 @@ do_alloc_cvals:
   %nc64 = sext i32 %nc32 to i64
   %cv_bytes = shl i64 %nc64, 3
   %cvals = call ptr @arena_alloc(ptr %perm_arena, i64 %cv_bytes)
+  %cvals_null = icmp eq ptr %cvals, null
+  br i1 %cvals_null, label %cleanup_oom, label %store_cvals
+
+store_cvals:
   %p_cv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 6
   store ptr %cvals, ptr %p_cv, align 8
   br label %chk_sany_subcmd
+
+cleanup_oom:
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_write_cstr(i32 2, ptr @.err_oom)
+  call void @io_flush_all()
+  ret i32 153
 
 chk_sany_subcmd:
   %is_sany_cmd = icmp eq i32 %subcmd, 1

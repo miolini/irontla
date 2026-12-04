@@ -413,6 +413,10 @@ fail:
 
 define i32 @buf_reserve(ptr %buf, i64 %needed) {
 entry:
+  %nonpos = icmp sle i64 %needed, 0
+  br i1 %nonpos, label %ok_noop, label %chk_cap
+
+chk_cap:
   %p_data = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 0
   %p_len  = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
   %p_cap  = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 2
@@ -436,7 +440,8 @@ calc_loop:
 
 calc_double:
   %doubled = shl i64 %nc, 1
-  br label %calc_loop
+  %ovf = icmp sle i64 %doubled, 0
+  br i1 %ovf, label %fail, label %calc_loop
 
 do_alloc:
   %new_data = call ptr @sys_mmap(ptr null, i64 %nc, i32 3, i32 4098, i32 -1, i64 0)
@@ -485,6 +490,10 @@ push:
   %p_len = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
   %len = load i64, ptr %p_len, align 8
   %needed = add i64 %len, %n
+  %ovf = icmp slt i64 %needed, %len
+  br i1 %ovf, label %fail, label %do_res
+
+do_res:
   %rc = call i32 @buf_reserve(ptr %buf, i64 %needed)
   %err = icmp slt i32 %rc, 0
   br i1 %err, label %fail, label %write

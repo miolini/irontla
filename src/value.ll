@@ -2542,12 +2542,20 @@ kv_clone:
   %p_old_v = getelementptr inbounds %KVEntry, ptr %data, i64 %mid, i32 1
   %old_v = load ptr, ptr %p_old_v, align 8
   %res = call ptr @arena_alloc(ptr %arena, i64 40)
+  %res_null = icmp eq ptr %res, null
+  br i1 %res_null, label %kv_oom, label %kv_clone_buf
+kv_oom:
+  ret ptr null
+kv_clone_buf:
   %p_rt = getelementptr inbounds %Val, ptr %res, i32 0, i32 0
   store i32 %tag, ptr %p_rt, align 4
   %p_rl = getelementptr inbounds %Val, ptr %res, i32 0, i32 3
   store i64 %len, ptr %p_rl, align 8
   %bytes = shl i64 %len, 4
   %nbuf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %nbuf_null = icmp eq ptr %nbuf, null
+  br i1 %nbuf_null, label %kv_oom, label %kv_clone_fill
+kv_clone_fill:
   call ptr @rt_memcpy(ptr %nbuf, ptr %data, i64 %bytes)
   %p_upd_v = getelementptr inbounds %KVEntry, ptr %nbuf, i64 %mid, i32 1
   store ptr %new_val, ptr %p_upd_v, align 8
@@ -3492,12 +3500,18 @@ ret_shared_rec:
 ; VAL_STR (2), VAL_MODEL (3), VAL_INTERVAL (8), and large VAL_INT (1)
 copy_scalar:
   %dst_s = call ptr @arena_alloc(ptr %arena, i64 40)
+  %ds_n = icmp eq ptr %dst_s, null
+  br i1 %ds_n, label %dc_oom, label %cs_ok
+cs_ok:
   call ptr @rt_memcpy(ptr %dst_s, ptr %v, i64 40)
   ret ptr %dst_s
 
 ; VAL_SET (4) and VAL_SEQ (5)
 copy_arr:
   %dst_a = call ptr @arena_alloc(ptr %arena, i64 40)
+  %da_n = icmp eq ptr %dst_a, null
+  br i1 %da_n, label %dc_oom, label %ca_ok
+ca_ok:
   call ptr @rt_memcpy(ptr %dst_a, ptr %v, i64 40)
   %p_alen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %alen = load i64, ptr %p_alen, align 8
@@ -3512,12 +3526,15 @@ arr_empty:
 arr_alloc:
   %abytes = shl i64 %alen, 3
   %abuf = call ptr @arena_alloc(ptr %arena, i64 %abytes)
+  %ab_n = icmp eq ptr %abuf, null
+  br i1 %ab_n, label %dc_oom, label %arr_prep
+arr_prep:
   %p_adata = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   %adata = load ptr, ptr %p_adata, align 8
   br label %arr_loop
 
 arr_loop:
-  %ai = phi i64 [ 0, %arr_alloc ], [ %ai_n, %arr_body ]
+  %ai = phi i64 [ 0, %arr_prep ], [ %ai_n, %arr_store ]
   %amore = icmp slt i64 %ai, %alen
   br i1 %amore, label %arr_body, label %arr_done
 
@@ -3525,6 +3542,11 @@ arr_body:
   %p_ael = getelementptr inbounds ptr, ptr %adata, i64 %ai
   %ael = load ptr, ptr %p_ael, align 8
   %cel = call ptr @val_deep_copy(ptr %arena, ptr %ael)
+  %ael_nn = icmp ne ptr %ael, null
+  %cel_n = icmp eq ptr %cel, null
+  %cel_oom = and i1 %ael_nn, %cel_n
+  br i1 %cel_oom, label %dc_oom, label %arr_store
+arr_store:
   %p_adst = getelementptr inbounds ptr, ptr %abuf, i64 %ai
   store ptr %cel, ptr %p_adst, align 8
   %ai_n = add i64 %ai, 1
@@ -3538,6 +3560,9 @@ arr_done:
 ; VAL_RECORD (6) and VAL_FUNC (7)
 copy_kv:
   %dst_k = call ptr @arena_alloc(ptr %arena, i64 40)
+  %dk_n = icmp eq ptr %dst_k, null
+  br i1 %dk_n, label %dc_oom, label %ck_ok
+ck_ok:
   call ptr @rt_memcpy(ptr %dst_k, ptr %v, i64 40)
   %p_klen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %klen = load i64, ptr %p_klen, align 8
@@ -3552,12 +3577,15 @@ kv_empty:
 kv_alloc:
   %kbytes = shl i64 %klen, 4
   %kbuf = call ptr @arena_alloc(ptr %arena, i64 %kbytes)
+  %kb_n = icmp eq ptr %kbuf, null
+  br i1 %kb_n, label %dc_oom, label %kv_prep
+kv_prep:
   %p_kdata = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   %kdata = load ptr, ptr %p_kdata, align 8
   br label %kv_loop
 
 kv_loop:
-  %ki = phi i64 [ 0, %kv_alloc ], [ %ki_n, %kv_body ]
+  %ki = phi i64 [ 0, %kv_prep ], [ %ki_n, %kv_store ]
   %kmore = icmp slt i64 %ki, %klen
   br i1 %kmore, label %kv_body, label %kv_done
 
@@ -3568,6 +3596,15 @@ kv_body:
   %kv = load ptr, ptr %p_kv, align 8
   %ckk = call ptr @val_deep_copy(ptr %arena, ptr %kk)
   %ckv = call ptr @val_deep_copy(ptr %arena, ptr %kv)
+  %kk_nn = icmp ne ptr %kk, null
+  %ckk_n = icmp eq ptr %ckk, null
+  %kk_oom = and i1 %kk_nn, %ckk_n
+  %kv_nn = icmp ne ptr %kv, null
+  %ckv_n = icmp eq ptr %ckv, null
+  %kv_oom = and i1 %kv_nn, %ckv_n
+  %k_any_oom = or i1 %kk_oom, %kv_oom
+  br i1 %k_any_oom, label %dc_oom, label %kv_store
+kv_store:
   %p_dkk = getelementptr inbounds %KVEntry, ptr %kbuf, i64 %ki, i32 0
   %p_dkv = getelementptr inbounds %KVEntry, ptr %kbuf, i64 %ki, i32 1
   store ptr %ckk, ptr %p_dkk, align 8
@@ -3579,6 +3616,9 @@ kv_done:
   %p_kd_out = getelementptr inbounds %Val, ptr %dst_k, i32 0, i32 5
   store ptr %kbuf, ptr %p_kd_out, align 8
   ret ptr %dst_k
+
+dc_oom:
+  ret ptr null
 }
 
 define ptr @state_deep_copy(ptr %arena, ptr %st) {
@@ -3591,6 +3631,9 @@ ret_null:
 
 alloc_st:
   %dst = call ptr @arena_alloc(ptr %arena, i64 32)
+  %dst_n = icmp eq ptr %dst, null
+  br i1 %dst_n, label %ret_null, label %st_ok
+st_ok:
   call ptr @rt_memcpy(ptr %dst, ptr %st, i64 32)
   %p_nv = getelementptr inbounds %State, ptr %st, i32 0, i32 1
   %nv32 = load i32, ptr %p_nv, align 4
@@ -3606,12 +3649,15 @@ no_vars:
 alloc_vals:
   %bytes = shl i64 %nv, 3
   %vbuf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %vb_n = icmp eq ptr %vbuf, null
+  br i1 %vb_n, label %ret_null, label %vals_prep
+vals_prep:
   %p_svals = getelementptr inbounds %State, ptr %st, i32 0, i32 0
   %svals = load ptr, ptr %p_svals, align 8
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %alloc_vals ], [ %i_n, %body ]
+  %i = phi i64 [ 0, %vals_prep ], [ %i_n, %st_store ]
   %more = icmp slt i64 %i, %nv
   br i1 %more, label %body, label %done
 
@@ -3619,6 +3665,11 @@ body:
   %p_sv = getelementptr inbounds ptr, ptr %svals, i64 %i
   %sv = load ptr, ptr %p_sv, align 8
   %cv = call ptr @val_deep_copy(ptr %arena, ptr %sv)
+  %sv_nn = icmp ne ptr %sv, null
+  %cv_n = icmp eq ptr %cv, null
+  %sv_oom = and i1 %sv_nn, %cv_n
+  br i1 %sv_oom, label %ret_null, label %st_store
+st_store:
   %p_dv = getelementptr inbounds ptr, ptr %vbuf, i64 %i
   store ptr %cv, ptr %p_dv, align 8
   %i_n = add i64 %i, 1

@@ -560,14 +560,20 @@ probe_start:
   %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
   %tbl = load ptr, ptr %p_tbl, align 8
   %cap = load i64, ptr %p_cap, align 8
+  %tbl_bad = icmp eq ptr %tbl, null
+  %cap_bad = icmp sle i64 %cap, 0
+  %bad = or i1 %tbl_bad, %cap_bad
+  br i1 %bad, label %ret_full, label %probe_init
+
+probe_init:
   %mask = sub i64 %cap, 1
   %h = call i64 @hash_mix64(i64 %fp)
   %idx0 = and i64 %h, %mask
   br label %probe
 
 probe:
-  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %advance ]
-  %probes = phi i64 [ 0, %probe_start ], [ %probes_next, %advance ]
+  %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %advance ]
+  %probes = phi i64 [ 0, %probe_init ], [ %probes_next, %advance ]
   %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
   %cur = load atomic i64, ptr %sp acquire, align 8
   %eq = icmp eq i64 %cur, %fp
@@ -627,14 +633,20 @@ probe_start:
   %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
   %tbl = load ptr, ptr %p_tbl, align 8
   %cap = load i64, ptr %p_cap, align 8
+  %tbl_bad = icmp eq ptr %tbl, null
+  %cap_bad = icmp sle i64 %cap, 0
+  %bad = or i1 %tbl_bad, %cap_bad
+  br i1 %bad, label %not_found, label %probe_init
+
+probe_init:
   %mask = sub i64 %cap, 1
   %h = call i64 @hash_mix64(i64 %fp)
   %idx0 = and i64 %h, %mask
   br label %probe
 
 probe:
-  %idx = phi i64 [ %idx0, %probe_start ], [ %idx_next, %advance ]
-  %probes = phi i64 [ 0, %probe_start ], [ %probes_next, %advance ]
+  %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %advance ]
+  %probes = phi i64 [ 0, %probe_init ], [ %probes_next, %advance ]
   %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
   %cur = load atomic i64, ptr %sp acquire, align 8
   %empty = icmp eq i64 %cur, 0
@@ -891,10 +903,15 @@ entry:
   %old_bytes = mul i64 %old_cap, 24
   %new_bytes = mul i64 %new_cap, 24
   %new_ents = call ptr @sys_mmap(ptr null, i64 %new_bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %is_null = icmp eq ptr %new_ents, null
+  br i1 %is_null, label %oom, label %ok
+ok:
   %cp = call ptr @rt_memcpy(ptr %new_ents, ptr %old_ents, i64 %old_bytes)
   %rc = call i32 @sys_munmap(ptr %old_ents, i64 %old_bytes)
   store ptr %new_ents, ptr @.intern_entries, align 8
   store i64 %new_cap, ptr @.intern_ent_cap, align 8
+  ret void
+oom:
   ret void
 }
 
@@ -906,12 +923,17 @@ entry:
   %old_bytes = shl i64 %old_cap, 2
   %new_bytes = shl i64 %new_cap, 2
   %new_bkts = call ptr @sys_mmap(ptr null, i64 %new_bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %is_null = icmp eq ptr %new_bkts, null
+  br i1 %is_null, label %oom, label %init_rehash
+oom:
+  ret void
+init_rehash:
   %ents = load ptr, ptr @.intern_entries, align 8
   %mask = sub i64 %new_cap, 1
   br label %outer
 
 outer:
-  %i = phi i64 [ 0, %entry ], [ %next_i, %outer_next ]
+  %i = phi i64 [ 0, %init_rehash ], [ %next_i, %outer_next ]
   %bp = getelementptr inbounds i32, ptr %old_bkts, i64 %i
   %id = load i32, ptr %bp, align 4
   %is_empty = icmp eq i32 %id, 0
