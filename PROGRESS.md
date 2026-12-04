@@ -15,6 +15,7 @@ Implemented three general engine optimizations in pure `no_std` LLVM IR to push 
    - `MultiCarElevator/ElevatorSafetyLarge`: `549,223,541` gen, `59,250,334` distinct, depth `44`, **`3m49s`** (vs `10m00s` Java TLC — `2.6×` faster).
    - `MultiPaxos-SMR/MultiPaxos_MC`: `101,413,181` gen, `37,078,209` distinct, depth `37`, `SYMMETRY`, **`14m39s`**.
 5. **Corpus & regression totals:** **182/192 (94.8%)** full completions + **10/192** bounded `-depth` verified (5 multi-hour `> 32 GB` RAM models up to `7h16m` in TLC + 5 TLC-`unknown` models) = **192/192 (100%) error-free** (`0` crashes, `0` OOMs, `0` divergences). All 6 `no_std` targets (`0` libc/CRT symbols), `22/22` `verify-ir`, `test-runtime`, and all **10/10** regression suites PASS.
+6. **Documentation assets:** Added `docs/assets/speed_banner.jpg` (Swiss editorial / industrial blueprint speed-improvement banner summarizing the verified `18,751×` MLIR GPU speedup on `Jump3DWide_150` and `65×` CPU speedup across 12 golden specs) to `README.md`.
 
 ## Pure `no_std` LLVM IR + MLIR GPU Apalache SMT Engine (December 4, 2026)
 

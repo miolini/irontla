@@ -35,6 +35,10 @@
 > **What is TLA+?**
 > [TLA+](https://lamport.azurewebsites.net/tla/tla.html) (Temporal Logic of Actions, by Leslie Lamport) is a formal specification language for modeling concurrent and distributed algorithms such as Paxos, Raft, and two-phase commit. Its model checker, TLC, explores all reachable states of a spec to find deadlocks, race conditions, and invariant violations, printing the shortest counterexample trace when one fails. IronTLA is a native, drop-in replacement for Java TLC written entirely in `no_std` LLVM IR.
 
+<div align="center">
+  <img src="docs/assets/speed_banner.jpg" alt="IronTLA Speed Improvement: 18,751x faster than TLC (798M states in 78ms on MLIR GPU, 65x faster CPU than TLC)" width="100%" />
+</div>
+
 ---
 
 ## Live Demo
