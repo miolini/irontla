@@ -930,19 +930,26 @@ entry:
 
 define void @checker_set_simulate(i32 %en, i64 %num) {
 entry:
-  %nz = icmp ne i32 %en, 0
-  %v = zext i1 %nz to i32
-  store i32 %v, ptr @g_simulate, align 4
+  ; mode: 0 = bfs, 1 = simulate, 2 = generate
+  store i32 %en, ptr @g_simulate, align 4
   %pos = icmp sgt i64 %num, 0
   %n = select i1 %pos, i64 %num, i64 100
   store i64 %n, ptr @g_sim_num, align 8
   ret void
 }
 
-define i32 @checker_is_simulate() {
+define i32 @checker_get_mode() {
 entry:
   %v = load i32, ptr @g_simulate, align 4
   ret i32 %v
+}
+
+define i32 @checker_is_simulate() {
+entry:
+  %v = load i32, ptr @g_simulate, align 4
+  %nz = icmp ne i32 %v, 0
+  %r = zext i1 %nz to i32
+  ret i32 %r
 }
 
 define void @checker_set_seed(i64 %seed) {
@@ -5414,7 +5421,11 @@ chk_fp:
   br i1 %has_view, label %fp_view, label %chk_fp_sym
 
 fp_view:
+  %old_lvl_v = load i64, ptr @g_stat_level, align 8
+  %nxt_lvl_v = load i64, ptr %p_nd64, align 8
+  store i64 %nxt_lvl_v, ptr @g_stat_level, align 8
   %nfp_v = call i64 @checker_eval_view_fp(ptr %sc, ptr %mod, ptr %view_body, ptr %nxt_st)
+  store i64 %old_lvl_v, ptr @g_stat_level, align 8
   br label %fp_ready
 
 chk_fp_sym:
@@ -6677,6 +6688,7 @@ init_fp:
   br i1 %has_view_f, label %init_fp_view, label %init_fp_sym
 
 init_fp_view:
+  store i64 1, ptr @g_stat_level, align 8
   %fp_v = call i64 @checker_eval_view_fp(ptr %scratch_arena, ptr %mod, ptr %view_body, ptr %st)
   br label %init_fp_ins
 

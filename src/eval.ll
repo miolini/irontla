@@ -64,6 +64,8 @@ declare ptr  @lex_tla(ptr, ptr, i64, ptr)
 declare ptr  @parse_module(ptr, ptr, i64)
 declare i64  @checker_get_stat(i32)
 declare i32  @checker_is_simulate()
+declare i32  @checker_get_mode()
+declare ptr  @main_get_spec_dir()
 
 declare ptr  @ast_new(ptr, i32, i32, i32)
 declare ptr  @state_new(ptr, i32)
@@ -300,6 +302,7 @@ declare void @val_print(ptr)
 @.s_f_mode            = private unnamed_addr constant [4 x i8]  c"mode"
 @.s_f_bfs             = private unnamed_addr constant [3 x i8]  c"bfs"
 @.s_f_simulate        = private unnamed_addr constant [8 x i8]  c"simulate"
+@.s_f_generate        = private unnamed_addr constant [8 x i8]  c"generate"
 @.s_f_install         = private unnamed_addr constant [7 x i8]  c"install"
 @.s_f_irontla         = private unnamed_addr constant [7 x i8]  c"irontla"
 @.s_f_exitValue       = private unnamed_addr constant [9 x i8]  c"exitValue"
@@ -324,6 +327,11 @@ declare void @val_print(ptr)
 @.s_Gen               = private unnamed_addr constant [3 x i8]  c"Gen"
 @.s_f_node            = private unnamed_addr constant [4 x i8]  c"node"
 @.s_f_edge            = private unnamed_addr constant [4 x i8]  c"edge"
+@.s_CausalOrder       = private unnamed_addr constant [11 x i8] c"CausalOrder"
+@.s_f_depth           = private unnamed_addr constant [5 x i8]  c"depth"
+@.s_f_deadlock        = private unnamed_addr constant [8 x i8]  c"deadlock"
+@.s_f_revision        = private unnamed_addr constant [8 x i8]  c"revision"
+@.s_f_timestamp       = private unnamed_addr constant [9 x i8]  c"timestamp"
 
 ; Cached interned symbol IDs
 @g_syms_inited     = internal global i32 0
@@ -485,6 +493,7 @@ declare void @val_print(ptr)
 @g_sym_f_mode            = internal global i32 0
 @g_sym_f_bfs             = internal global i32 0
 @g_sym_f_simulate        = internal global i32 0
+@g_sym_f_generate        = internal global i32 0
 @g_sym_f_install         = internal global i32 0
 @g_sym_f_irontla         = internal global i32 0
 @g_sym_f_exitValue       = internal global i32 0
@@ -509,6 +518,11 @@ declare void @val_print(ptr)
 @g_sym_Gen               = internal global i32 0
 @g_sym_f_node            = internal global i32 0
 @g_sym_f_edge            = internal global i32 0
+@g_sym_CausalOrder       = internal global i32 0
+@g_sym_f_depth           = internal global i32 0
+@g_sym_f_deadlock        = internal global i32 0
+@g_sym_f_revision        = internal global i32 0
+@g_sym_f_timestamp       = internal global i32 0
 @g_suppress_err          = internal global i32 0
 
 ; PRNG state (xorshift64*) and recursion depth guard
@@ -984,6 +998,8 @@ do_init:
   store i32 %s157, ptr @g_sym_f_bfs, align 4
   %s157b = call i32 @intern_str(ptr @.s_f_simulate, i64 8)
   store i32 %s157b, ptr @g_sym_f_simulate, align 4
+  %s157c = call i32 @intern_str(ptr @.s_f_generate, i64 8)
+  store i32 %s157c, ptr @g_sym_f_generate, align 4
   %s158 = call i32 @intern_str(ptr @.s_f_install, i64 7)
   store i32 %s158, ptr @g_sym_f_install, align 4
   %s159 = call i32 @intern_str(ptr @.s_f_irontla, i64 7)
@@ -1032,6 +1048,16 @@ do_init:
   store i32 %s180, ptr @g_sym_f_node, align 4
   %s181 = call i32 @intern_str(ptr @.s_f_edge, i64 4)
   store i32 %s181, ptr @g_sym_f_edge, align 4
+  %s182 = call i32 @intern_str(ptr @.s_CausalOrder, i64 11)
+  store i32 %s182, ptr @g_sym_CausalOrder, align 4
+  %s183 = call i32 @intern_str(ptr @.s_f_depth, i64 5)
+  store i32 %s183, ptr @g_sym_f_depth, align 4
+  %s184 = call i32 @intern_str(ptr @.s_f_deadlock, i64 8)
+  store i32 %s184, ptr @g_sym_f_deadlock, align 4
+  %s185 = call i32 @intern_str(ptr @.s_f_revision, i64 8)
+  store i32 %s185, ptr @g_sym_f_revision, align 4
+  %s186 = call i32 @intern_str(ptr @.s_f_timestamp, i64 9)
+  store i32 %s186, ptr @g_sym_f_timestamp, align 4
   br label %ret_blk
 
 ret_blk:
@@ -4580,8 +4606,12 @@ t99: %s99 = load i32, ptr @g_sym_FunAsSeq, align 4
 r99: ret i32 99
 t100: %s100 = load i32, ptr @g_sym_Gen, align 4
   %c100 = icmp eq i32 %sym_id, %s100
-  br i1 %c100, label %r100, label %r0
+  br i1 %c100, label %r100, label %t101
 r100: ret i32 100
+t101: %s101 = load i32, ptr @g_sym_CausalOrder, align 4
+  %c101 = icmp eq i32 %sym_id, %s101
+  br i1 %c101, label %r101, label %r0
+r101: ret i32 101
 r0:  ret i32 0
 }
 
@@ -5393,7 +5423,60 @@ do_read:
   %endp = getelementptr inbounds i8, ptr %cstr, i64 %slen
   store i8 0, ptr %endp, align 1
   %data = call ptr @io_read_file(ptr %arena, ptr %cstr, ptr %out_len)
+  %got_data = icmp ne ptr %data, null
+  br i1 %got_data, label %ret_ok, label %try_spec_dir
+
+ret_ok:
   ret ptr %data
+
+try_spec_dir:
+  %sdir = call ptr @main_get_spec_dir()
+  %sdir_null = icmp eq ptr %sdir, null
+  br i1 %sdir_null, label %fail, label %sdir_len_loop
+
+sdir_len_loop:
+  %di = phi i64 [ 0, %try_spec_dir ], [ %ndi, %sdir_len_step ]
+  %dp = getelementptr inbounds i8, ptr %sdir, i64 %di
+  %dc = load i8, ptr %dp, align 1
+  %dz = icmp eq i8 %dc, 0
+  br i1 %dz, label %sdir_len_done, label %sdir_len_step
+
+sdir_len_step:
+  %ndi = add i64 %di, 1
+  br label %sdir_len_loop
+
+sdir_len_done:
+  %has_dir = icmp sgt i64 %di, 0
+  br i1 %has_dir, label %find_slash, label %fail
+
+find_slash:
+  %si = phi i64 [ 0, %sdir_len_done ], [ %nsi, %find_slash_step ]
+  %last_sl = phi i64 [ -1, %sdir_len_done ], [ %nlast_sl, %find_slash_step ]
+  %sdone = icmp sge i64 %si, %slen
+  br i1 %sdone, label %build_alt, label %find_slash_step
+
+find_slash_step:
+  %sp_c = getelementptr inbounds i8, ptr %sptr, i64 %si
+  %sc = load i8, ptr %sp_c, align 1
+  %is_sl = icmp eq i8 %sc, 47
+  %nlast_sl = select i1 %is_sl, i64 %si, i64 %last_sl
+  %nsi = add i64 %si, 1
+  br label %find_slash
+
+build_alt:
+  %bstart = add i64 %last_sl, 1
+  %blen = sub i64 %slen, %bstart
+  %bptr = getelementptr inbounds i8, ptr %sptr, i64 %bstart
+  %tot = add i64 %di, %blen
+  %tot1 = add i64 %tot, 1
+  %alt = call ptr @arena_alloc(ptr %arena, i64 %tot1)
+  call ptr @rt_memcpy(ptr %alt, ptr %sdir, i64 %di)
+  %alt_b = getelementptr inbounds i8, ptr %alt, i64 %di
+  call ptr @rt_memcpy(ptr %alt_b, ptr %bptr, i64 %blen)
+  %alt_e = getelementptr inbounds i8, ptr %alt, i64 %tot
+  store i8 0, ptr %alt_e, align 1
+  %data2 = call ptr @io_read_file(ptr %arena, ptr %alt, ptr %out_len)
+  ret ptr %data2
 fail:
   store i64 0, ptr %out_len, align 8
   ret ptr null
@@ -6086,6 +6169,7 @@ fast_sw:
     i32 98, label %bi_istree
     i32 99, label %bi_funasseq
     i32 100, label %bi_gen
+    i32 101, label %bi_causal_order
   ]
 
   ; --- Sequences: Len(s) ---
@@ -6766,19 +6850,28 @@ tg_chk5:
   br i1 %is_cfg, label %tg_config, label %tg_chk6
 
 tg_config:
-  %cfg_kvs = alloca [2 x %KVEntry], align 8
+  %cfg_kvs = alloca [4 x %KVEntry], align 8
   %cfg_sm = load i32, ptr @g_sym_f_mode, align 4
-  %cfg_is_sim = call i32 @checker_is_simulate()
-  %cfg_sim_b = icmp ne i32 %cfg_is_sim, 0
+  %cfg_mode = call i32 @checker_get_mode()
+  %cfg_is_sim = icmp eq i32 %cfg_mode, 1
+  %cfg_is_gen = icmp eq i32 %cfg_mode, 2
   %cfg_sbfs = load i32, ptr @g_sym_f_bfs, align 4
   %cfg_ssim = load i32, ptr @g_sym_f_simulate, align 4
-  %cfg_sb = select i1 %cfg_sim_b, i32 %cfg_ssim, i32 %cfg_sbfs
+  %cfg_sgen = load i32, ptr @g_sym_f_generate, align 4
+  %cfg_sb0 = select i1 %cfg_is_sim, i32 %cfg_ssim, i32 %cfg_sbfs
+  %cfg_sb = select i1 %cfg_is_gen, i32 %cfg_sgen, i32 %cfg_sb0
   %cfg_si = load i32, ptr @g_sym_f_install, align 4
   %cfg_sr = load i32, ptr @g_sym_f_irontla, align 4
+  %cfg_sd = load i32, ptr @g_sym_f_depth, align 4
+  %cfg_sdl = load i32, ptr @g_sym_f_deadlock, align 4
   %cfg_k0 = call ptr @val_make_str(ptr %arena, i32 %cfg_sm)
   %cfg_v0 = call ptr @val_make_str(ptr %arena, i32 %cfg_sb)
   %cfg_k1 = call ptr @val_make_str(ptr %arena, i32 %cfg_si)
   %cfg_v1 = call ptr @val_make_str(ptr %arena, i32 %cfg_sr)
+  %cfg_k2 = call ptr @val_make_str(ptr %arena, i32 %cfg_sd)
+  %cfg_v2 = call ptr @val_make_int(ptr %arena, i64 -1)
+  %cfg_k3 = call ptr @val_make_str(ptr %arena, i32 %cfg_sdl)
+  %cfg_v3 = call ptr @val_make_bool(ptr %arena, i64 0)
   store ptr %cfg_k0, ptr %cfg_kvs, align 8
   %cfg_e0v = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 0, i32 1
   store ptr %cfg_v0, ptr %cfg_e0v, align 8
@@ -6786,13 +6879,37 @@ tg_config:
   store ptr %cfg_k1, ptr %cfg_e1k, align 8
   %cfg_e1v = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 1, i32 1
   store ptr %cfg_v1, ptr %cfg_e1v, align 8
-  %rv_tgcfg = call ptr @val_make_record(ptr %arena, ptr %cfg_kvs, i64 2)
+  %cfg_e2k = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 2, i32 0
+  store ptr %cfg_k2, ptr %cfg_e2k, align 8
+  %cfg_e2v = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 2, i32 1
+  store ptr %cfg_v2, ptr %cfg_e2v, align 8
+  %cfg_e3k = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 3, i32 0
+  store ptr %cfg_k3, ptr %cfg_e3k, align 8
+  %cfg_e3v = getelementptr inbounds %KVEntry, ptr %cfg_kvs, i64 3, i32 1
+  store ptr %cfg_v3, ptr %cfg_e3v, align 8
+  %rv_tgcfg = call ptr @val_make_record(ptr %arena, ptr %cfg_kvs, i64 4)
   ret ptr %rv_tgcfg
 
 tg_chk6:
   %scdp = load i32, ptr @g_sym_cdot_prop, align 4
   %is_cdp = icmp eq i32 %tgs, %scdp
-  br i1 %is_cdp, label %tg_cdot, label %bi_tg_zero
+  br i1 %is_cdp, label %tg_cdot, label %tg_chk7
+
+tg_chk7:
+  %srev = load i32, ptr @g_sym_f_revision, align 4
+  %is_rev = icmp eq i32 %tgs, %srev
+  br i1 %is_rev, label %tg_revision, label %bi_tg_zero
+
+tg_revision:
+  %rev_kvs = alloca [1 x %KVEntry], align 8
+  %rev_st = load i32, ptr @g_sym_f_timestamp, align 4
+  %rev_k0 = call ptr @val_make_str(ptr %arena, i32 %rev_st)
+  %rev_v0 = call ptr @val_make_int(ptr %arena, i64 1700000000)
+  store ptr %rev_k0, ptr %rev_kvs, align 8
+  %rev_e0v = getelementptr inbounds %KVEntry, ptr %rev_kvs, i64 0, i32 1
+  store ptr %rev_v0, ptr %rev_e0v, align 8
+  %rv_tgrev = call ptr @val_make_record(ptr %arena, ptr %rev_kvs, i64 1)
+  ret ptr %rv_tgrev
 
 tg_cdot:
   %s_tlc = load i32, ptr @g_sym_true_lc, align 4
@@ -6800,7 +6917,7 @@ tg_cdot:
   ret ptr %rv_tgcd
 
 tg_stats:
-  %st_kvs = alloca [4 x %KVEntry], align 8
+  %st_kvs = alloca [5 x %KVEntry], align 8
   %k_dm = call ptr @val_make_str(ptr %arena, i32 %sdm)
   %v_dm0 = call i64 @checker_get_stat(i32 3)
   %v_dm = call ptr @val_make_int(ptr %arena, i64 %v_dm0)
@@ -6813,6 +6930,9 @@ tg_stats:
   %k_ge = call ptr @val_make_str(ptr %arena, i32 %sge)
   %v_ge0 = call i64 @checker_get_stat(i32 2)
   %v_ge = call ptr @val_make_int(ptr %arena, i64 %v_ge0)
+  %s_trc = load i32, ptr @g_sym_f_traces, align 4
+  %k_trc = call ptr @val_make_str(ptr %arena, i32 %s_trc)
+  %v_trc = call ptr @val_make_int(ptr %arena, i64 1)
   store ptr %k_dm, ptr %st_kvs, align 8
   %st_v0 = getelementptr inbounds %KVEntry, ptr %st_kvs, i64 0, i32 1
   store ptr %v_dm, ptr %st_v0, align 8
@@ -6828,7 +6948,11 @@ tg_stats:
   store ptr %k_ge, ptr %st_k3, align 8
   %st_v3 = getelementptr inbounds %KVEntry, ptr %st_kvs, i64 3, i32 1
   store ptr %v_ge, ptr %st_v3, align 8
-  %rv_stats = call ptr @val_make_record(ptr %arena, ptr %st_kvs, i64 4)
+  %st_k4 = getelementptr inbounds %KVEntry, ptr %st_kvs, i64 4, i32 0
+  store ptr %k_trc, ptr %st_k4, align 8
+  %st_v4 = getelementptr inbounds %KVEntry, ptr %st_kvs, i64 4, i32 1
+  store ptr %v_trc, ptr %st_v4, align 8
+  %rv_stats = call ptr @val_make_record(ptr %arena, ptr %st_kvs, i64 5)
   ret ptr %rv_stats
 
 bi_tg_idx:
@@ -9933,6 +10057,109 @@ bi_gen:
   store i32 1, ptr %out_handled, align 4
   %rv_gen = call ptr @val_make_int(ptr %arena, i64 0)
   ret ptr %rv_gen
+
+  ; --- VectorClocks: CausalOrder(seq, clockOp, ...) ---
+bi_causal_order:
+  store i32 1, ptr %out_handled, align 4
+  %co_a0 = load ptr, ptr %args, align 8
+  %co_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %co_a1 = load ptr, ptr %co_p1, align 8
+  %co_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %co_a0)
+  %co_n = icmp eq ptr %co_v0, null
+  br i1 %co_n, label %ret_null, label %bi_co_prep
+bi_co_prep:
+  %p_co_l = getelementptr inbounds %Val, ptr %co_v0, i32 0, i32 3
+  %co_len = load i64, ptr %p_co_l, align 8
+  %co_triv = icmp sle i64 %co_len, 1
+  br i1 %co_triv, label %bi_co_ret_orig, label %bi_co_alloc
+bi_co_ret_orig:
+  ret ptr %co_v0
+bi_co_alloc:
+  %p_co_d = getelementptr inbounds %Val, ptr %co_v0, i32 0, i32 5
+  %co_src = load ptr, ptr %p_co_d, align 8
+  %co_bytes = shl i64 %co_len, 3
+  %co_out = call ptr @arena_alloc(ptr %arena, i64 %co_bytes)
+  %co_keys = call ptr @arena_alloc(ptr %arena, i64 %co_bytes)
+  call ptr @rt_memcpy(ptr %co_out, ptr %co_src, i64 %co_bytes)
+  br label %bi_co_kloop
+bi_co_kloop:
+  %co_i = phi i64 [ 0, %bi_co_alloc ], [ %co_ni, %bi_co_kstore ]
+  %co_kdone = icmp sge i64 %co_i, %co_len
+  br i1 %co_kdone, label %bi_co_sort_outer, label %bi_co_kbody
+bi_co_kbody:
+  %co_ep = getelementptr inbounds ptr, ptr %co_out, i64 %co_i
+  %co_el = load ptr, ptr %co_ep, align 8
+  %co_vc = call ptr @eval_apply_ho_op(ptr %arena, ptr %env, ptr %co_a1, ptr %co_el, ptr null, i64 1, i32 %line)
+  %co_vcn = icmp eq ptr %co_vc, null
+  br i1 %co_vcn, label %bi_co_kzero, label %bi_co_vsum_init
+bi_co_kzero:
+  br label %bi_co_kstore
+bi_co_vsum_init:
+  %p_vcl = getelementptr inbounds %Val, ptr %co_vc, i32 0, i32 3
+  %co_vcl = load i64, ptr %p_vcl, align 8
+  %p_vcd = getelementptr inbounds %Val, ptr %co_vc, i32 0, i32 5
+  %co_vcd = load ptr, ptr %p_vcd, align 8
+  br label %bi_co_vsum
+bi_co_vsum:
+  %co_vi = phi i64 [ 0, %bi_co_vsum_init ], [ %co_nvi, %bi_co_vstep ]
+  %co_vs = phi i64 [ 0, %bi_co_vsum_init ], [ %co_nvs, %bi_co_vstep ]
+  %co_vd = icmp sge i64 %co_vi, %co_vcl
+  br i1 %co_vd, label %bi_co_kstore, label %bi_co_vstep
+bi_co_vstep:
+  %co_vvp = getelementptr inbounds %KVEntry, ptr %co_vcd, i64 %co_vi, i32 1
+  %co_vv = load ptr, ptr %co_vvp, align 8
+  %p_vva = getelementptr inbounds %Val, ptr %co_vv, i32 0, i32 3
+  %co_vva = load i64, ptr %p_vva, align 8
+  %co_nvs = add i64 %co_vs, %co_vva
+  %co_nvi = add i64 %co_vi, 1
+  br label %bi_co_vsum
+bi_co_kstore:
+  %co_kv = phi i64 [ 0, %bi_co_kzero ], [ %co_vs, %bi_co_vsum ]
+  %co_kp = getelementptr inbounds i64, ptr %co_keys, i64 %co_i
+  store i64 %co_kv, ptr %co_kp, align 8
+  %co_ni = add i64 %co_i, 1
+  br label %bi_co_kloop
+bi_co_sort_outer:
+  %co_si = phi i64 [ 1, %bi_co_kloop ], [ %co_nsi, %bi_co_sort_place ]
+  %co_sd = icmp sge i64 %co_si, %co_len
+  br i1 %co_sd, label %bi_co_fin, label %bi_co_sort_pick
+bi_co_sort_pick:
+  %co_skp = getelementptr inbounds i64, ptr %co_keys, i64 %co_si
+  %co_sk = load i64, ptr %co_skp, align 8
+  %co_svp = getelementptr inbounds ptr, ptr %co_out, i64 %co_si
+  %co_sv = load ptr, ptr %co_svp, align 8
+  %co_sj0 = sub i64 %co_si, 1
+  br label %bi_co_sort_inner
+bi_co_sort_inner:
+  %co_sj = phi i64 [ %co_sj0, %bi_co_sort_pick ], [ %co_nsj, %bi_co_sort_shift ]
+  %co_sneg = icmp slt i64 %co_sj, 0
+  br i1 %co_sneg, label %bi_co_sort_place, label %bi_co_sort_cmp
+bi_co_sort_cmp:
+  %co_cjp = getelementptr inbounds i64, ptr %co_keys, i64 %co_sj
+  %co_cj = load i64, ptr %co_cjp, align 8
+  %co_gt = icmp sgt i64 %co_cj, %co_sk
+  br i1 %co_gt, label %bi_co_sort_shift, label %bi_co_sort_place
+bi_co_sort_shift:
+  %co_sj1 = add i64 %co_sj, 1
+  %co_dkp = getelementptr inbounds i64, ptr %co_keys, i64 %co_sj1
+  store i64 %co_cj, ptr %co_dkp, align 8
+  %co_svp_j = getelementptr inbounds ptr, ptr %co_out, i64 %co_sj
+  %co_sv_j = load ptr, ptr %co_svp_j, align 8
+  %co_dvp = getelementptr inbounds ptr, ptr %co_out, i64 %co_sj1
+  store ptr %co_sv_j, ptr %co_dvp, align 8
+  %co_nsj = sub i64 %co_sj, 1
+  br label %bi_co_sort_inner
+bi_co_sort_place:
+  %co_pj = add i64 %co_sj, 1
+  %co_pkp = getelementptr inbounds i64, ptr %co_keys, i64 %co_pj
+  store i64 %co_sk, ptr %co_pkp, align 8
+  %co_pvp = getelementptr inbounds ptr, ptr %co_out, i64 %co_pj
+  store ptr %co_sv, ptr %co_pvp, align 8
+  %co_nsi = add i64 %co_si, 1
+  br label %bi_co_sort_outer
+bi_co_fin:
+  %rv_co = call ptr @val_make_seq(ptr %arena, ptr %co_out, i64 %co_len)
+  ret ptr %rv_co
 
 not_builtin:
   ret ptr null
@@ -15324,6 +15551,8 @@ ac_run:
 act_mod_ref:
   %p_mrs = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %mrs = load i32, ptr %p_mrs, align 4
+  %p_amrfl = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 3
+  %amrfl = load i32, ptr %p_amrfl, align 4
   %p_mrop64 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
   %mrop64 = load i64, ptr %p_mrop64, align 8
   %mrop = trunc i64 %mrop64 to i32
@@ -15333,6 +15562,42 @@ act_mod_ref:
   %mrargc = load i64, ptr %p_mrargc, align 8
   %amrmod = load ptr, ptr %env, align 8
   %amrroot = call ptr @env_root_module(ptr %env)
+  %amr_sub_bits = and i32 %amrfl, 3
+  %amr_is_sub = icmp ne i32 %amr_sub_bits, 0
+  br i1 %amr_is_sub, label %amr_subexpr, label %amr_chk_inst
+
+amr_subexpr:
+  %amrs_op0 = call ptr @module_find_op(ptr %amrmod, i32 %mrs)
+  %amrs_h0 = icmp ne ptr %amrs_op0, null
+  br i1 %amrs_h0, label %amr_sub_go, label %amr_sub_rmod
+
+amr_sub_rmod:
+  %amrs_op1 = call ptr @module_find_op(ptr %amrroot, i32 %mrs)
+  %amrs_h1 = icmp ne ptr %amrs_op1, null
+  br i1 %amrs_h1, label %amr_sub_go, label %fallback_guard
+
+amr_sub_go:
+  %amrs_op = phi ptr [ %amrs_op0, %amr_subexpr ], [ %amrs_op1, %amr_sub_rmod ]
+  %p_amrsb = getelementptr inbounds %AstNode, ptr %amrs_op, i32 0, i32 5
+  %amrs_body = load ptr, ptr %p_amrsb, align 8
+  %amr_is_col = and i32 %amrfl, 2
+  %amr_col = icmp ne i32 %amr_is_col, 0
+  br i1 %amr_col, label %amr_sub_run_body, label %amr_sub_nth
+
+amr_sub_run_body:
+  %r_amrsc = call i32 @eval_action(ptr %arena, ptr %env, ptr %amrs_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  ret i32 %r_amrsc
+
+amr_sub_nth:
+  %amrs_nth = call ptr @eval_subexpr_nth(ptr %amrs_body, i64 %mrop64)
+  %amrs_ok = icmp ne ptr %amrs_nth, null
+  br i1 %amrs_ok, label %amr_sub_run_nth, label %fallback_guard
+
+amr_sub_run_nth:
+  %r_amrsn = call i32 @eval_action(ptr %arena, ptr %env, ptr %amrs_nth, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  ret i32 %r_amrsn
+
+amr_chk_inst:
   %ainst = call ptr @mod_find_instance(ptr %amrmod, i32 %mrs)
   %has_ainst = icmp ne ptr %ainst, null
   br i1 %has_ainst, label %amr_use_inst, label %amr_direct

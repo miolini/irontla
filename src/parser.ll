@@ -1026,8 +1026,8 @@ after_labels:
 
 do_junc:
   %jnode = call ptr @parse_junction_list(ptr %ps, i32 %k0, i32 %c0)
-  store i32 %rd, ptr %p_rd, align 4
-  ret ptr %jnode
+  %jn_null = icmp eq ptr %jnode, null
+  br i1 %jn_null, label %fail, label %infix_loop
 
 do_prefix:
   %lhs0 = call ptr @parse_prefix(ptr %ps)
@@ -1035,7 +1035,7 @@ do_prefix:
   br i1 %lhs0_null, label %fail, label %infix_loop
 
 infix_loop:
-  %lhs = phi ptr [ %lhs0, %do_prefix ], [ %bin_node, %infix_next ]
+  %lhs = phi ptr [ %lhs0, %do_prefix ], [ %jnode, %do_junc ], [ %bin_node, %infix_next ]
   %tk = call i32 @ps_kind(ptr %ps, i64 0)
   %bp = call i32 @infix_bp(i32 %tk)
   %too_low = icmp slt i32 %bp, %min_bp
@@ -1048,11 +1048,15 @@ chk_col:
   br i1 %in_col, label %chk_tlaps_step, label %done
 
 chk_tlaps_step:
-  ; Do not consume TLAPS proof step `<n>...` at column 1 as infix `<`
+  ; Do not consume TLAPS proof step `<n>...` at start of a line (any col) as infix `<`
   %is_lt_tk = icmp eq i32 %tk, 88 ; '<'
-  %is_c1_lt = icmp eq i32 %tcol, 1
-  %lt_c1 = and i1 %is_lt_tk, %is_c1_lt
-  br i1 %lt_c1, label %chk_tlaps_step2, label %do_infix
+  br i1 %is_lt_tk, label %chk_tlaps_bol, label %do_infix
+chk_tlaps_bol:
+  %t_cur = call ptr @ps_tok_at(ptr %ps, i64 0)
+  %p_bol = getelementptr inbounds %Token, ptr %t_cur, i32 0, i32 7
+  %bol_v = load i32, ptr %p_bol, align 4
+  %is_bol = icmp ne i32 %bol_v, 0
+  br i1 %is_bol, label %chk_tlaps_step2, label %do_infix
 chk_tlaps_step2:
   %tk_n1 = call i32 @ps_kind(ptr %ps, i64 1)
   %tk_n2 = call i32 @ps_kind(ptr %ps, i64 2)

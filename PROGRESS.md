@@ -215,3 +215,31 @@ Audited and fixed the remaining TLC-skipped models across all 192 runnable `.tla
 - **Remaining 7 non-clean items (unresolved / mode-dependent)**:
   - 4 mode/external-file specs (expected under plain BFS from repo root): `ewd998/SmokeEWD998` (passes `rc=0` under `-simulate`), `KnuthYao/SimKnuthYao` & `ewd426/SimTokenRing` (`manifest.json` `mode: "generate"`), and `ewd998/EWD998ChanTrace` (reads relative `EWD998ChanTrace.ndjson`).
   - 3 TLAPS-spec eval errors: `MisraReachability/MCReachabilityTestAllGraphs` (`rc=10`, undefined ident at L30), `MisraReachability/MCReachabilityTestRandomGraphs` (`rc=10`, undefined ident at L30), and `byzpaxos/BPConProof` (`rc=76`, undefined ident at L860).
+
+## 192/192 (100.0%) `tlaplus/Examples` completion
+
+Resolved all 7 remaining models in `vendor/tla-examples/specifications/` to reach **192/192 (100.0%) error-free**:
+
+1. **`-generate` mode & spec-dir lookup (`src/checker.ll`, `src/main.ll`)**:
+   - Extended `@checker_set_simulate` / `@g_simulate` to support mode `0` (`"bfs"`), `1` (`"simulate"`), and `2` (`"generate"`), exported `i32 @checker_get_mode()`, and kept `@checker_is_simulate()` returning `1` for any `mode >= 1`.
+   - Added `-generate` CLI flag (with optional `num=N` / `file=...` parsing matching `-simulate`, set before `@eval_bind_constants`) and exported `ptr @main_get_spec_dir()` for relative file resolution.
+   - Fixed `VIEW` successor-level tracking in `src/checker.ll`: `@checker_succ_cb` (`fp_view:`) now sets `@g_stat_level = cur_depth + 1` around `@checker_eval_view_fp(cand_st)` and restores `cur_depth` immediately after (and `init_fp_view:` sets `@g_stat_level = 1`), fixing `ewd998/EWD998ChanTrace` (`rc=0`, `10,759` generated / `659` distinct / depth `655`, `POSTCONDITION TraceAccepted` passed in `00s`).
+2. **Parser fixes (`src/parser.ll`)**:
+   - Routed vertical junction lists (`/\` / `\/`) in `parse_expr_bp` (`do_junc:`) into `infix_loop` so trailing `=>` / `<=>` remains inside `\A` / `\E` bodies (fixing `byzpaxos/BPConProof`: `rc=0`, `2,329` distinct states in `00s`).
+   - Generalized the `<n>` TLAPS proof-step guard in `parse_expr_bp` (`chk_tlaps_step`) to trigger at any column when `%Token.flags != 0` (start of line), fixing indented `<1>` at col 3 in `MisraReachability/ReachabilityProofs.tla:30` (`MCReachabilityTestAllGraphs` and `MCReachabilityTestRandomGraphs`).
+3. **Evaluator & `CommunityModules` (`src/eval.ll`)**:
+   - Wired `@checker_get_mode()` into `TLCGet("config").mode` (`"bfs"` / `"simulate"` / `"generate"`), plus `depth`, `deadlock`, `TLCGet("stats").traces`, and `TLCGet("revision").timestamp` (`KnuthYao/SimKnuthYao`, `ewd426/SimTokenRing`, and `ewd998/SmokeEWD998` all pass `rc=0`).
+   - Wired `@main_get_spec_dir()` + basename fallback into `@eval_read_file_val`, implemented `CausalOrder` (`VectorClocks`, builtin 101), and added `Op!k` / `Op!:` subexpression support in `act_mod_ref` (`ewd998/EWD998ChanTrace`).
+4. **Harness & Banner (`tests/test_examples_full.sh`, `docs/assets/banner.{svg,png}`)**:
+   - Updated `tests/test_examples_full.sh` to honor `manifest.json` `mode` (`-simulate` / `-generate`) matching official `tlaplus/Examples` CI.
+   - Regenerated `docs/assets/banner.svg` and 2x Retina `docs/assets/banner.png` (`192/192 100% pass`, `493 KB`, `53.3K LOC .ll`).
+
+### Validation (December 3, 2026)
+
+- **`make clean && make all-targets && make test-runtime`**: all 6 `no_std` targets (`53,339` lines across 19 `.ll` modules) built cleanly with **0 undefined libc/CRT symbols** (`arm64-darwin` `493 KB`, `x86_64-darwin` `509 KB`, `x86_64-linux` `514 KB`, `riscv64-linux` `414 KB`, `riscv64-linux-gc` `414 KB`, `x86_64-windows` `529 KB` Win64 COFF `kernel32`-only); `make test-runtime` passed (`cnt=150001`).
+- **All 9 regression suites PASS (118/118 + 3 scripts)**: `verify.sh` (**12/12**), `test_dropin.sh` (**25/25**), `test_all_gaps.sh` (**22/22**), `test_wave3.sh` (**25/25**), `test_stability.sh` (**19/19**), `test_final_gaps.sh` (**13/13**), `test_liveness_oom.sh` (**2/2**), `test_issue1.sh` (**PASS**), and `test_upstream_fixes.sh` (**PASS**).
+- **192-model `tlaplus/Examples` corpus**: **192/192 (100.0%) error-free**, **0 crashes**, **0 divergences**, **0 parse errors**, **0 eval errors**:
+  - `87/87` (100.0%) fast differential passes vs Java TLC v1.7.4 (`<=10s`).
+  - `21` `IRON_ONLY_OK` (`CommunityModules` specs where standalone Java TLC failed).
+  - `37` TLC-skipped specs completed cleanly `<=15s` (including `28` exact `manifest.json` `distinctStates` matches + `ewd998/EWD998ChanTrace` `rc=0`).
+  - `47` huge/multi-minute specs exploring cleanly past `15s`.

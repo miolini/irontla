@@ -56,6 +56,7 @@ def is_skipped_name(path):
 # 1. Discover all (tla, cfg) pairs from manifest.json + directory scan
 seen = set()
 models = []
+model_modes = {}
 
 for mp in sorted(glob.glob("vendor/tla-examples/specifications/**/manifest.json", recursive=True)):
     try:
@@ -76,6 +77,11 @@ for mp in sorted(glob.glob("vendor/tla-examples/specifications/**/manifest.json"
             cfg = os.path.normpath(os.path.join("vendor/tla-examples", cfg_rel))
             if not os.path.exists(cfg) or is_skipped_name(cfg):
                 continue
+            mode_val = mdl.get("mode", "")
+            if mode_val == "generate":
+                model_modes[cfg] = ["-generate", "num=5", "-depth", "20"]
+            elif isinstance(mode_val, dict) and "simulate" in mode_val:
+                model_modes[cfg] = ["-simulate", "num=5", "-depth", "20"]
             key = (tla, cfg)
             if key not in seen:
                 seen.add(key)
@@ -104,13 +110,14 @@ def parse_distinct(out):
 
 def run_one(item):
     label, tla, cfg = item
+    mode_flags = model_modes.get(cfg, [])
     # Run Java TLC first
     md = tempfile.mkdtemp(prefix="fsweep_tlc_")
     tlc_rc, tlc_dist, tlc_note = None, None, ""
     try:
         p = subprocess.run(
             [java_bin, "-XX:+UseParallelGC", "-cp", tlc_jar, "tlc2.TLC",
-             "-workers", "1", "-cleanup", "-metadir", md, "-config", cfg, tla],
+             "-workers", "1", *mode_flags, "-cleanup", "-metadir", md, "-config", cfg, tla],
             capture_output=True, text=True, timeout=timeout_s
         )
         tlc_rc = p.returncode
@@ -139,7 +146,7 @@ def run_one(item):
         t0 = time.perf_counter()
         try:
             p2 = subprocess.run(
-                [iron_bin, "-workers", "1", "-cleanup", "-config", cfg, tla],
+                [iron_bin, "-workers", "1", *mode_flags, "-cleanup", "-config", cfg, tla],
                 capture_output=True, text=True, timeout=timeout_s
             )
             ir_rc = p2.returncode
@@ -158,7 +165,7 @@ def run_one(item):
         else:
             verdict = "TLC_SKIP"
     else:
-        is_rand = ("Random" in label)
+        is_rand = ("Random" in label) or bool(mode_flags)
         ok = (ir_rc == tlc_rc) and (tlc_rc != 0 or is_rand or ir_dist == tlc_dist)
         verdict = "PASS" if ok else "FAIL"
 

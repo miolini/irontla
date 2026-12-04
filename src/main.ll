@@ -112,6 +112,7 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_noTrace       = private unnamed_addr constant [9 x i8] c"-noTrace\00"
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
+@.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
 @.fl_num           = private unnamed_addr constant [5 x i8] c"-num\00"
 @.fl_dump          = private unnamed_addr constant [6 x i8] c"-dump\00"
 @.fl_diskfp        = private unnamed_addr constant [8 x i8] c"-diskfp\00"
@@ -192,6 +193,13 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.str_slash         = private unnamed_addr constant [2 x i8] c"/\00"
 @g_tla_lib_cli      = internal global ptr null, align 8
 @g_tla_lib_env      = internal global ptr null, align 8
+@g_spec_dir         = internal global ptr null, align 8
+
+define ptr @main_get_spec_dir() {
+entry:
+  %d = load ptr, ptr @g_spec_dir, align 8
+  ret ptr %d
+}
 @.fl_gen_spec_te    = private unnamed_addr constant [16 x i8] c"-generateSpecTE\00"
 @.fl_disktrace      = private unnamed_addr constant [11 x i8] c"-disktrace\00"
 @.sub_tex1          = private unnamed_addr constant [7 x i8] c"tlatex\00"
@@ -1398,10 +1406,21 @@ chk_aot:
 
 chk_simulate:
   %is_sim = call i1 @rt_cstreq(ptr %arg, ptr @.fl_simulate)
-  br i1 %is_sim, label %do_simulate, label %chk_num
+  br i1 %is_sim, label %do_simulate, label %chk_generate
+
+chk_generate:
+  %is_gen = call i1 @rt_cstreq(ptr %arg, ptr @.fl_generate)
+  br i1 %is_gen, label %do_generate, label %chk_num
+
+do_generate:
+  store i32 2, ptr %simulate_p, align 4
+  br label %sim_after_store
 
 do_simulate:
   store i32 1, ptr %simulate_p, align 4
+  br label %sim_after_store
+
+sim_after_store:
   %idx_sim1 = add i32 %idx, 1
   %sim_has_nxt = icmp slt i32 %idx_sim1, %argc
   br i1 %sim_has_nxt, label %sim_peek_opt, label %sim_done_1
@@ -1920,6 +1939,7 @@ paths_merged:
   %spec_base_len = phi i64 [ %base_len1, %path_has_tla ], [ %raw_len, %path_add_tla ]
 
   %spec_dir = call ptr @extract_dir(ptr %perm_arena, ptr %spec_tla, i64 %spec_tla_len, ptr %dir_len_p)
+  store ptr %spec_dir, ptr @g_spec_dir, align 8
   %spec_dir_len = load i64, ptr %dir_len_p, align 8
 
   ; --- Print banner & load main .tla file ---

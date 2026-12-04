@@ -73,16 +73,16 @@
     <!-- Pill 3 -->
     <rect x="436" y="0" width="198" height="64" rx="12" fill="#161e2e" stroke="#ffffff" stroke-opacity="0.12"/>
     <text x="452" y="25" font-size="11" font-weight="600" letter-spacing="0.8" fill="#94a3b8">BINARY FOOTPRINT</text>
-    <text x="452" y="51" font-size="23.5" font-weight="800" fill="#4ade80">477 KB <tspan font-size="12" font-weight="500" fill="#94a3b8">no_std LTO</tspan></text>
+    <text x="452" y="51" font-size="23.5" font-weight="800" fill="#4ade80">493 KB <tspan font-size="12" font-weight="500" fill="#94a3b8">no_std LTO</tspan></text>
 
     <!-- Pill 4 -->
     <rect x="654" y="0" width="198" height="64" rx="12" fill="#161e2e" stroke="#ffffff" stroke-opacity="0.12"/>
     <text x="670" y="25" font-size="11" font-weight="600" letter-spacing="0.8" fill="#94a3b8">LIBC SYMBOLS</text>
-    <text x="670" y="51" font-size="23.5" font-weight="800" fill="#f472b6">0 <tspan font-size="12" font-weight="500" fill="#94a3b8">50.5K LOC .ll</tspan></text>
+    <text x="670" y="51" font-size="23.5" font-weight="800" fill="#f472b6">0 <tspan font-size="12" font-weight="500" fill="#94a3b8">53.3K LOC .ll</tspan></text>
 
     <!-- Pill 5 -->
     <rect x="872" y="0" width="200" height="64" rx="12" fill="#161e2e" stroke="#ffffff" stroke-opacity="0.12"/>
     <text x="888" y="25" font-size="11" font-weight="600" letter-spacing="0.8" fill="#94a3b8">EXAMPLES PARITY</text>
-    <text x="888" y="51" font-size="23.5" font-weight="800" fill="#a78bfa">90 / 90 <tspan font-size="11.5" font-weight="500" fill="#94a3b8">100% TLC</tspan></text>
+    <text x="888" y="51" font-size="21.5" font-weight="800" fill="#a78bfa">192/192 <tspan font-size="11" font-weight="500" fill="#94a3b8">100% pass</tspan></text>
   </g>
 </svg>
