@@ -75,6 +75,7 @@ declare void @io_write_nl(i32)
 @G_VAL_TRUE   = internal global %Val { i32 0, i32 0, i64 0, i64 1, i64 0, ptr null }, align 8
 @G_EMPTY_SET  = internal global %Val { i32 4, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
 @G_EMPTY_SEQ  = internal global %Val { i32 5, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
+@G_EMPTY_FUNC = internal global %Val { i32 7, i32 0, i64 0, i64 0, i64 0, ptr null }, align 8
 @G_SMALL_INTS = internal global [144 x %Val] zeroinitializer, align 8
 @G_STR_VALS   = internal global [1024 x %Val] zeroinitializer, align 8
 @G_MODEL_VALS = internal global [1024 x %Val] zeroinitializer, align 8
@@ -4270,11 +4271,33 @@ dispatch:
   switch i32 %tag, label %copy_scalar [
     i32 0, label %copy_bool
     i32 1, label %copy_int
+    i32 2, label %copy_str
+    i32 3, label %copy_model
     i32 4, label %copy_arr
     i32 5, label %copy_arr
     i32 6, label %copy_kv
     i32 7, label %copy_kv
   ]
+
+copy_str:
+  %p_sa = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %sa = load i64, ptr %p_sa, align 8
+  %s_in = icmp ult i64 %sa, 1024
+  br i1 %s_in, label %copy_str_pool, label %copy_scalar
+copy_str_pool:
+  %sa32 = trunc i64 %sa to i32
+  %sp = call ptr @val_make_str(ptr %dst_arena, i32 %sa32)
+  ret ptr %sp
+
+copy_model:
+  %p_ma = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %ma = load i64, ptr %p_ma, align 8
+  %m_in = icmp ult i64 %ma, 1024
+  br i1 %m_in, label %copy_model_pool, label %copy_scalar
+copy_model_pool:
+  %ma32 = trunc i64 %ma to i32
+  %mp = call ptr @val_make_model(ptr %dst_arena, i32 %ma32)
+  ret ptr %mp
 
 copy_bool:
   %p_ba = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
@@ -4352,20 +4375,33 @@ arr_done:
   ret ptr %dst_a
 
 copy_kv:
+  %p_klen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %klen = load i64, ptr %p_klen, align 8
+  %k_empty = icmp sle i64 %klen, 0
+  br i1 %k_empty, label %kv_empty, label %kv_alloc_hdr
+
+kv_empty:
+  %is_fn_e = icmp eq i32 %tag, 7
+  br i1 %is_fn_e, label %kv_empty_fn, label %kv_empty_alloc
+kv_empty_fn:
+  ret ptr @G_EMPTY_FUNC
+kv_empty_alloc:
+  %dst_ke = call ptr @arena_alloc(ptr %dst_arena, i64 40)
+  %dst_ke_n = icmp eq ptr %dst_ke, null
+  br i1 %dst_ke_n, label %copy_oom, label %kv_empty_ok
+kv_empty_ok:
+  call ptr @rt_memcpy(ptr %dst_ke, ptr %v, i64 40)
+  %p_kd_z = getelementptr inbounds %Val, ptr %dst_ke, i32 0, i32 5
+  store ptr null, ptr %p_kd_z, align 8
+  ret ptr %dst_ke
+
+kv_alloc_hdr:
   %dst_k = call ptr @arena_alloc(ptr %dst_arena, i64 40)
   %dst_k_null = icmp eq ptr %dst_k, null
   br i1 %dst_k_null, label %copy_oom, label %copy_kv_header
 copy_kv_header:
   call ptr @rt_memcpy(ptr %dst_k, ptr %v, i64 40)
-  %p_klen = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
-  %klen = load i64, ptr %p_klen, align 8
-  %k_empty = icmp sle i64 %klen, 0
-  br i1 %k_empty, label %kv_empty, label %kv_alloc
-
-kv_empty:
-  %p_kd_z = getelementptr inbounds %Val, ptr %dst_k, i32 0, i32 5
-  store ptr null, ptr %p_kd_z, align 8
-  ret ptr %dst_k
+  br label %kv_alloc
 
 kv_alloc:
   %kbytes = shl i64 %klen, 4

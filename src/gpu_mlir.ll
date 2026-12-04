@@ -67,6 +67,7 @@
 ; 32: var_mask ([16 x i64])
 ; 33: par_init_arm (i32)    ; 1 while awaiting outermost scf.for in parallel @init_kernel
 ; 34: par_init_inner (i64)  ; inner scf.for result reg when wrapped in scf.if (%plox < %hix)
+; 35: bit_idx_packed (i32)  ; 1 if packed i32 is used directly as bitset index (0 muli!)
 %GpuCtx = type {
   %Buf, ptr, ptr, i64,
   i32, i32, i32, i64, i64, i64,
@@ -79,7 +80,7 @@
   [16 x i32], [16 x i32],
   i64, i32, i32,
   i32, [16 x i64], [16 x i64],
-  i32, i64
+  i32, i64, i32
 }
 
 ; External runtime & parser/eval declarations (zero libc!)
@@ -1710,11 +1711,14 @@ chk_ok:
 build_idx:
   %r_acc0 = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
   %r_ok0  = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  %p_bip = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 35
+  %bip = load i32, ptr %p_bip, align 4
+  %use_bip = icmp ne i32 %bip, 0
   br label %idx_loop
 idx_loop:
-  %ii = phi i64 [ 0, %build_idx ], [ %nii, %idx_step ]
-  %r_acc = phi i64 [ %r_acc0, %build_idx ], [ %r_acc2, %idx_step ]
-  %r_ok  = phi i64 [ %r_ok0, %build_idx ], [ %r_ok2, %idx_step ]
+  %ii = phi i64 [ 0, %build_idx ], [ %nii, %idx_next ]
+  %r_acc = phi i64 [ %r_acc0, %build_idx ], [ %r_acc2, %idx_next ]
+  %r_ok  = phi i64 [ %r_ok0, %build_idx ], [ %r_ok2, %idx_next ]
   %idone = icmp sge i64 %ii, %nv64
   br i1 %idone, label %do_bitset, label %idx_step
 idx_step:
@@ -1724,16 +1728,43 @@ idx_step:
   %v_min = load i64, ptr %v_mp, align 8
   %v_sp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 20, i64 %ii
   %v_span = load i64, ptr %v_sp, align 8
-  %r_min = call i64 @gm_emit_const_i32(ptr %ctx, i64 %v_min)
   %r_sp  = call i64 @gm_emit_const_i32(ptr %ctx, i64 %v_span)
   %r_z   = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
-  %r_off = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_sub, i64 %v_r, i64 %r_min, ptr @.g_t_i32)
+  %has_vmin = icmp ne i64 %v_min, 0
+  br i1 %has_vmin, label %idx_sub, label %idx_chk
+idx_sub:
+  %r_min = call i64 @gm_emit_const_i32(ptr %ctx, i64 %v_min)
+  %r_off0 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_sub, i64 %v_r, i64 %r_min, ptr @.g_t_i32)
+  br label %idx_chk
+idx_chk:
+  %r_off = phi i64 [ %v_r, %idx_step ], [ %r_off0, %idx_sub ]
   %r_ge0 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_ge, i64 %r_off, i64 %r_z, ptr @.g_t_i32)
   %r_lts = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %r_off, i64 %r_sp, ptr @.g_t_i32)
   %r_in  = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_ge0, i64 %r_lts, ptr @.g_t_i1)
   %r_ok2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_ok, i64 %r_in, ptr @.g_t_i1)
+  br i1 %use_bip, label %idx_bip, label %idx_mul
+idx_bip:
+  %b_shp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 31, i64 %ii
+  %b_sh = load i64, ptr %b_shp, align 8
+  %b_has_sh = icmp sgt i64 %b_sh, 0
+  br i1 %b_has_sh, label %idx_bip_sh, label %idx_bip_or
+idx_bip_sh:
+  %r_bsh = call i64 @gm_emit_const_i32(ptr %ctx, i64 %b_sh)
+  %r_bshv = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_shl, i64 %r_off, i64 %r_bsh, ptr @.g_t_i32)
+  br label %idx_bip_or
+idx_bip_or:
+  %r_bv = phi i64 [ %r_off, %idx_bip ], [ %r_bshv, %idx_bip_sh ]
+  %b_is0 = icmp eq i64 %ii, 0
+  br i1 %b_is0, label %idx_next, label %idx_bip_do_or
+idx_bip_do_or:
+  %r_bor = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %r_acc, i64 %r_bv, ptr @.g_t_i32)
+  br label %idx_next
+idx_mul:
   %r_mul = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_mul, i64 %r_acc, i64 %r_sp, ptr @.g_t_i32)
-  %r_acc2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %r_mul, i64 %r_off, ptr @.g_t_i32)
+  %r_madd = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %r_mul, i64 %r_off, ptr @.g_t_i32)
+  br label %idx_next
+idx_next:
+  %r_acc2 = phi i64 [ %r_bv, %idx_bip_or ], [ %r_bor, %idx_bip_do_or ], [ %r_madd, %idx_mul ]
   %nii = add i64 %ii, 1
   br label %idx_loop
 
@@ -1847,7 +1878,10 @@ push_front:
   br i1 %is_pk_s, label %st_pack_init, label %st_unpk_init
 
 st_pack_init:
-  br label %st_pk_loop
+  ; If bit_idx_packed==1, %r_acc IS ALREADY the packed 1xi32 frontier word!
+  br i1 %use_bip, label %st_pk_reuse, label %st_pk_loop
+st_pk_reuse:
+  br label %st_pk_store
 st_pk_loop:
   %pi = phi i64 [ 0, %st_pack_init ], [ %npi, %st_pk_next ]
   %r_pk_acc = phi i64 [ -1, %st_pack_init ], [ %nr_pk, %st_pk_next ]
@@ -1886,9 +1920,10 @@ st_pk_next:
   %npi = add i64 %pi, 1
   br label %st_pk_loop
 st_pk_store:
+  %r_pk_final = phi i64 [ %r_acc, %st_pk_reuse ], [ %r_pk_acc, %st_pk_loop ]
   %r_sl_idx = call i64 @gm_emit_i32_to_idx(ptr %ctx, i64 %r_slot)
   call void @gm_put_str(ptr %ctx, ptr @.g_st_fa)
-  call void @gm_put_i64(ptr %ctx, i64 %r_pk_acc)
+  call void @gm_put_i64(ptr %ctx, i64 %r_pk_final)
   call void @gm_put_str(ptr %ctx, ptr %st_dst)
   call void @gm_put_reg(ptr %ctx, i64 %r_sl_idx)
   call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
@@ -3359,6 +3394,20 @@ pk_done:
   %is_pk_v = zext i1 %can_pk to i32
   %p_ispk = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 30
   store i32 %is_pk_v, ptr %p_ispk, align 4
+  %pk_le26 = icmp sle i64 %pk_sh, 26
+  %bip_tot = shl i64 1, %pk_sh
+  %prod_h = lshr i64 %prod, 1
+  %prod_15 = add i64 %prod, %prod_h
+  %bip_dense = icmp sle i64 %bip_tot, %prod_15
+  %can_bip0 = and i1 %can_pk, %pk_le26
+  %can_bip = and i1 %can_bip0, %bip_dense
+  %bip_v = zext i1 %can_bip to i32
+  %p_bip0 = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 35
+  store i32 %bip_v, ptr %p_bip0, align 4
+  %bip_p31 = add i64 %bip_tot, 31
+  %bip_w = lshr i64 %bip_p31, 5
+  %words_use = select i1 %can_bip, i64 %bip_w, i64 %words
+  store i64 %words_use, ptr %p_vw, align 8
   %meta_nv = select i1 %can_pk, i64 1, i64 %nv64
   ; Tight frontier capacity: clamp(prod, 256, 4194304)
   %mf_c1 = icmp sgt i64 %prod, 4194304
@@ -3380,7 +3429,7 @@ emit_header:
   call void @gm_put_str(ptr %ctx, ptr @.g_meta1)
   call void @gm_put_i64(ptr %ctx, i64 %meta_nv)
   call void @gm_put_str(ptr %ctx, ptr @.g_meta2)
-  call void @gm_put_i64(ptr %ctx, i64 %words)
+  call void @gm_put_i64(ptr %ctx, i64 %words_use)
   call void @gm_put_str(ptr %ctx, ptr @.g_meta3)
   call void @gm_put_i64(ptr %ctx, i64 %mf)
   call void @gm_put_str(ptr %ctx, ptr @.g_meta4)

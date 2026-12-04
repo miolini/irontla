@@ -1456,7 +1456,7 @@ wd_upd:
   call i32 @vkCreateCommandPool(ptr %dev, ptr %cp_ci, ptr null, ptr %cpool_p)
   %cpool = load ptr, ptr %cpool_p, align 8
 
-  %cbs = alloca [3 x ptr], align 8
+  %cbs = alloca [2 x ptr], align 8
   %cbai = alloca %VkCommandBufferAllocateInfo, align 8
   call ptr @memset(ptr %cbai, i32 0, i64 32)
   %cbai_st = getelementptr inbounds %VkCommandBufferAllocateInfo, ptr %cbai, i32 0, i32 0
@@ -1464,7 +1464,7 @@ wd_upd:
   %cbai_cn = getelementptr inbounds %VkCommandBufferAllocateInfo, ptr %cbai, i32 0, i32 4
   store i32 40, ptr %cbai_st, align 4    ; VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
   store ptr %cpool, ptr %cbai_cp, align 8
-  store i32 3, ptr %cbai_cn, align 4
+  store i32 2, ptr %cbai_cn, align 4
   call i32 @vkAllocateCommandBuffers(ptr %dev, ptr %cbai, ptr %cbs)
 
   %cbbi = alloca %VkCommandBufferBeginInfo, align 8
@@ -1483,12 +1483,10 @@ wd_upd:
   %pipe3 = load ptr, ptr %pipe3_p, align 8
   %pipe4 = load ptr, ptr %pipe4_p, align 8
 
-  %cb0_p = getelementptr inbounds [3 x ptr], ptr %cbs, i64 0, i64 0
-  %cb1_p = getelementptr inbounds [3 x ptr], ptr %cbs, i64 0, i64 1
-  %cb2_p = getelementptr inbounds [3 x ptr], ptr %cbs, i64 0, i64 2
+  %cb0_p = getelementptr inbounds [2 x ptr], ptr %cbs, i64 0, i64 0
+  %cb1_p = getelementptr inbounds [2 x ptr], ptr %cbs, i64 0, i64 1
   %cb0_h = load ptr, ptr %cb0_p, align 8
   %cb1_h = load ptr, ptr %cb1_p, align 8
-  %cb2_h = load ptr, ptr %cb2_p, align 8
 
   ; Record cb_init: GPU-side vkCmdFillBuffer(visited, 0) + init_kernel(init_wg) [+ prepare_next_ba if init_wg > 1]
   call i32 @vkBeginCommandBuffer(ptr %cb0_h, ptr %cbbi)
@@ -1526,50 +1524,14 @@ cb0_bfs_loop:
   call void @cmd_compute_barrier(ptr %cb0_h)
   %c0k_n = add i32 %c0k, 1
   %c0more = icmp slt i32 %c0k_n, 2
-  br i1 %c0more, label %cb0_bfs_loop, label %cb0_finish
-cb0_finish:
-  call i32 @vkEndCommandBuffer(ptr %cb0_h)
-
-  ; Record cb_small (2 pairs = 4 levels) and cb_batch (128 pairs = 256 levels)
-  br label %rec_outer
-rec_outer:
-  %bi_r = phi i32 [ 0, %cb0_finish ], [ %bi_rn, %rec_outer_end ]
-  %is_b0 = icmp eq i32 %bi_r, 0
-  %cur_cb = select i1 %is_b0, ptr %cb1_h, ptr %cb2_h
-  %npairs = select i1 %is_b0, i32 2, i32 128
-  call i32 @vkBeginCommandBuffer(ptr %cur_cb, ptr %cbbi)
-  call void @vkCmdBindDescriptorSets(ptr %cur_cb, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
-  br label %rec_inner
-rec_inner:
-  %rk = phi i32 [ 0, %rec_outer ], [ %rk_n, %rec_inner ]
-  call void @vkCmdBindPipeline(ptr %cur_cb, i32 1, ptr %pipe1)
-  call void @vkCmdDispatchIndirect(ptr %cur_cb, ptr %h_ind, i64 0)
-  call void @cmd_compute_barrier(ptr %cur_cb)
-  call void @vkCmdBindPipeline(ptr %cur_cb, i32 1, ptr %pipe2)
-  call void @vkCmdDispatch(ptr %cur_cb, i32 1, i32 1, i32 1)
-  call void @cmd_compute_barrier(ptr %cur_cb)
-  call void @vkCmdBindPipeline(ptr %cur_cb, i32 1, ptr %pipe3)
-  call void @vkCmdDispatchIndirect(ptr %cur_cb, ptr %h_ind, i64 0)
-  call void @cmd_compute_barrier(ptr %cur_cb)
-  call void @vkCmdBindPipeline(ptr %cur_cb, i32 1, ptr %pipe4)
-  call void @vkCmdDispatch(ptr %cur_cb, i32 1, i32 1, i32 1)
-  call void @cmd_compute_barrier(ptr %cur_cb)
-  %rk_n = add i32 %rk, 1
-  %rmore = icmp slt i32 %rk_n, %npairs
-  br i1 %rmore, label %rec_inner, label %rec_outer_end
-rec_outer_end:
-  call i32 @vkEndCommandBuffer(ptr %cur_cb)
-  %bi_rn = add i32 %bi_r, 1
-  %brmore = icmp slt i32 %bi_rn, 2
-  br i1 %brmore, label %rec_outer, label %run_bfs
+  br i1 %c0more, label %cb0_bfs_loop, label %run_bfs
 
 run_bfs:
+  call i32 @vkEndCommandBuffer(ptr %cb0_h)
   %si0 = alloca %VkSubmitInfo, align 8
   %si1 = alloca %VkSubmitInfo, align 8
-  %si2 = alloca %VkSubmitInfo, align 8
   call ptr @memset(ptr %si0, i32 0, i64 72)
   call ptr @memset(ptr %si1, i32 0, i64 72)
-  call ptr @memset(ptr %si2, i32 0, i64 72)
   %s0_st = getelementptr inbounds %VkSubmitInfo, ptr %si0, i32 0, i32 0
   %s0_cc = getelementptr inbounds %VkSubmitInfo, ptr %si0, i32 0, i32 5
   %s0_cb = getelementptr inbounds %VkSubmitInfo, ptr %si0, i32 0, i32 6
@@ -1582,12 +1544,6 @@ run_bfs:
   store i32 4, ptr %s1_st, align 4
   store i32 1, ptr %s1_cc, align 4
   store ptr %cb1_p, ptr %s1_cb, align 8
-  %s2_st = getelementptr inbounds %VkSubmitInfo, ptr %si2, i32 0, i32 0
-  %s2_cc = getelementptr inbounds %VkSubmitInfo, ptr %si2, i32 0, i32 5
-  %s2_cb = getelementptr inbounds %VkSubmitInfo, ptr %si2, i32 0, i32 6
-  store i32 4, ptr %s2_st, align 4
-  store i32 1, ptr %s2_cc, align 4
-  store ptr %cb2_p, ptr %s2_cb, align 8
 
   %t0 = call double @now_ms()
   call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si0, ptr null)
@@ -1605,13 +1561,37 @@ run_bfs:
   %st0_1 = or i1 %s0_a, %s0_b
   %st0_2 = or i1 %s0_c, %s0_d
   %done_init = or i1 %st0_1, %st0_2
-  br i1 %done_init, label %bfs_done, label %bfs_loop
+  br i1 %done_init, label %bfs_done, label %rec_batch
+
+rec_batch:
+  ; Lazily record cb_batch (64 pairs = 128 levels) ONLY for deep specs (> 4 levels)
+  call i32 @vkBeginCommandBuffer(ptr %cb1_h, ptr %cbbi)
+  call void @vkCmdBindDescriptorSets(ptr %cb1_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
+  br label %rec_inner
+rec_inner:
+  %rk = phi i32 [ 0, %rec_batch ], [ %rk_n, %rec_inner ]
+  call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe1)
+  call void @vkCmdDispatchIndirect(ptr %cb1_h, ptr %h_ind, i64 0)
+  call void @cmd_compute_barrier(ptr %cb1_h)
+  call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe2)
+  call void @vkCmdDispatch(ptr %cb1_h, i32 1, i32 1, i32 1)
+  call void @cmd_compute_barrier(ptr %cb1_h)
+  call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe3)
+  call void @vkCmdDispatchIndirect(ptr %cb1_h, ptr %h_ind, i64 0)
+  call void @cmd_compute_barrier(ptr %cb1_h)
+  call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe4)
+  call void @vkCmdDispatch(ptr %cb1_h, i32 1, i32 1, i32 1)
+  call void @cmd_compute_barrier(ptr %cb1_h)
+  %rk_n = add i32 %rk, 1
+  %rmore = icmp slt i32 %rk_n, 64
+  br i1 %rmore, label %rec_inner, label %rec_batch_end
+rec_batch_end:
+  call i32 @vkEndCommandBuffer(ptr %cb1_h)
+  br label %bfs_loop
 
 bfs_loop:
-  %it = phi i32 [ 0, %run_bfs ], [ %it_n, %bfs_loop ]
-  %use_sm = icmp slt i32 %it, 1
-  %si_cur = select i1 %use_sm, ptr %si1, ptr %si2
-  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si_cur, ptr null)
+  %it = phi i32 [ 0, %rec_batch_end ], [ %it_n, %bfs_loop ]
+  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si1, ptr null)
   call i32 @vkQueueWaitIdle(ptr %queue)
   %ind0 = load volatile i32, ptr %ind_ptr, align 4
   %c0v  = load volatile i32, ptr %ctrl_ptr, align 4

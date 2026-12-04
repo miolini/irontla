@@ -339,6 +339,25 @@ Ported the optional Vulkan/MLIR GPU runner completely from C into hand-written t
   - `Jump3DWide_150` (`3.375M` distinct / `798.2M` gen): **`117.95 ms`** kernel (`6.77B st/s` = **`19,938×`** vs Java TLC), `295.0 ms` E2E warm (`7,972×`).
   - `Jump3D_120` (`1.728M` distinct / `124.6M` gen): **`54.99 ms`** kernel (`2.27B st/s` = **`7,593×`**), `157.9 ms` E2E warm (`2,643×`).
   - `Grid3D_200` (`8M` distinct / `47.76M` gen): **`100.82 ms`** kernel (`473.7M st/s` = **`518×`**), `219.2 ms` E2E warm (`238×`).
+
+## Round-4 pure LLVM IR optimizations (`10.23B states/s`, `11,444×` E2E vs Java TLC)
+
+1. **Lazy `cb_batch` Recording & 2-Buffer GPU Dispatch (`gpu/irontla_gpu_runner.ll`)**:
+   - Reduced Vulkan command buffers from 3 to 2 (`cb_init` fused with first 2 BFS pairs, `cb_batch` [64 pairs = 128 levels] recorded lazily only if `cb_init` did not finish BFS), cutting warm E2E latency on `Jump3DWide_150` from `295.0 ms` to **`140.8 ms`** and `CoffeeCan1000` to **`77.9 ms`**.
+2. **Density-Guarded 0-`muli` Shift/Mask GPU Bitset Indexing (`src/gpu_mlir.ll`)**:
+   - When `is_packed == 1`, `total_bits <= 26`, and `2^total_bits <= 1.5 * prod` (e.g., `CoffeeCan1000`, `DieHard`), uses pure `shli`/`ori` bitset indexing (0 `muli`) and reuses the bitset index register directly as the packed `1×i32` frontier word while keeping dense mixed-radix bitsets for sparse power-of-2 spans.
+3. **Extended Zero-Alloc Pooling in `@val_deep_copy_shared` (`src/value.ll`)**:
+   - Pooled `VAL_STR` (`sym_id < 1024`), `VAL_MODEL` (`sym_id < 1024`), and static empty-function singleton `@G_EMPTY_FUNC` (`klen <= 0`) inside recursive tree-level COW copying.
+
+### Validation & Records (December 4, 2026)
+
+- **`make clean && make all-targets && make gpu && make test-runtime`**: all 21 `.ll` modules (`59,132` LOC, 0 C/C++ files) pass `make verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols** (`arm64-darwin` `543 KB`, `x86_64-darwin` `550 KB`, `x86_64-linux` `554 KB`, `riscv64-linux` `454 KB`, `riscv64-linux-gc` `455 KB`, `x86_64-windows` `588 KB`), `build/irontla-gpu-runner` (`38 KB`), `make test-runtime` PASS (`cnt=150001`), **all 9/9 regression suites PASS**, and **5/5 GPU portability checks PASS** (`spirv-val`, `nvptx` `sm_80`, `rocdl` `gfx90a`, CPU fallback).
+- **Round-4 GPU Records (`tests/bench_gpu_results.md`, Apple M2 Pro Vulkan/MLIR)**:
+  - `Jump3DWide_150` (`3.375M` distinct / `798.2M` gen): **`78.04 ms`** kernel = **`10.23B states/s`** (**`20,645×`** vs Java TLC `-w 1`), **`140.8 ms`** E2E warm (**`11,444×` end-to-end** vs Java TLC `-w 1`).
+  - `Jump3D_120` (`1.728M` distinct / `124.6M` gen): **`37.21 ms`** kernel = **`3.35B states/s`** (**`7,465×`**), **`102.6 ms`** E2E warm (`2,708×`).
+  - `Grid3D_200` (`8M` distinct / `47.76M` gen): **`65.39 ms`** kernel (`730.4M st/s` = **`542×`**), **`134.7 ms`** E2E warm (`263×`).
+  - `CoffeeCan1000` (`501,500` distinct / `2,000,002` gen): **`12.68 ms`** kernel (`157.7M st/s` = **`226×`** vs Java TLC, **`95×`** vs IronTLA CPU), **`77.9 ms`** E2E warm (`37×`).
+- **CPU**: `3.1 Chandy-Lamport` `-w 1` **`355.80 MB` RSS** (`-21.5%`, `8.7×` lower than Java TLC), `-w 4` **`365.38 MB` RSS** / **`4.04s`** (`49×` faster than Java TLC); `simplified_paxos` `-w 1` `74.67 ms` (`6.61 MB`), `-w 4` `63.56 ms` (`21.22 MB`).
 - **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix to `README.md`.
 - **Lazy `AST_SET_FILTER` membership optimization & 60s exact-timing pass (December 3, 2026):**
   - Added lazy `AST_SET_FILTER` (`24`) membership checking (and 0-arg operator unwrapping) to `@eval_set_member_ast` in `src/eval.ll` (`llvm-as` clean, `verify.sh` 12/12 PASS, 0 undefined symbols): `LoopInvariance/MCQuicksort` dropped from `>20s` to `1,431.5 ms` (`rc=0`, exact `4,548` distinct states vs Java TLC's `5s`).
