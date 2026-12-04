@@ -306,6 +306,16 @@ Implemented a portable MLIR GPU execution mode targeting **any GPU** (Vulkan/SPI
   - `-workers 1`: RSS **`452.97 -> 384.13 MB`** (**`-68.8 MB` / `-15.2%`**, `8.0×` lower than Java TLC), wall **`6,959 -> 6,149 ms`** (`-11.6%`).
   - `-workers 4`: RSS **`463.27 -> 395.95 MB`** (**`-67.3 MB` / `-14.5%`**, `7.6×` lower than Java TLC), wall **`4,840 -> 3,902 ms`** (**`-19.4%`** -> **`50.8×` faster** than Java TLC's `198.1 s`).
   - `simplified_paxos`: `-w 1` `86.32 -> 71.75 ms` (`6.61 MB`), `-w 4` `79.44 -> 65.55 ms` (`21.22 MB`).
+
+## 100% pure LLVM IR + MLIR codebase (`gpu/irontla_gpu_runner.ll`)
+
+Ported the optional Vulkan/MLIR GPU runner completely from C into hand-written target-independent LLVM IR (`gpu/irontla_gpu_runner.ll`, `1,789` LOC, `0` `target` lines), deleted `gpu/irontla_gpu_runner.c`, updated `Makefile` (`make gpu` compiles `gpu/irontla_gpu_runner.ll` directly via `opt -O3` -> `llc -O3 -filetype=obj` -> link `-lvulkan`, and `make verify-ir` validates all 21 `.ll` modules), and codified the permanent 100% LLVM IR / MLIR rule in `AGENTS.md`.
+
+### Validation (December 4, 2026)
+
+- **Repository language audit (`git ls-files`)**: **0 `.c`/`.cpp`/`.h`/`.rs`/`.go`/`.py`/`.js` files** anywhere in the repository — **58,988 lines across 21 pure `.ll` modules** (`Makefile` and `.sh` scripts for build/test/benchmark only).
+- **`make clean && make all-targets && make gpu && make test-runtime`**: all 21 `.ll` modules verified (`make verify-ir`), all 6 `no_std` targets built with **0 undefined libc/CRT symbols** (`arm64-darwin` `543 KB`, `x86_64-darwin` `550 KB`, `x86_64-linux` `552 KB`, `riscv64-linux` `452 KB`, `riscv64-linux-gc` `453 KB`, `x86_64-windows` `585 KB`), `build/irontla-gpu-runner` (`38 KB`) built purely from `gpu/irontla_gpu_runner.ll`, `make test-runtime` PASS (`cnt=150001`), `verify.sh` **12/12 PASS**, `test_stability.sh` **19/19 PASS**.
+- **Pure-LLVM-IR GPU runner verification (Apple M2 Pro Vulkan/MLIR + NVPTX + ROCDL + CPU fallback)**: `HourClock` (`24` gen / `12` distinct / `EC=0`), `DieHard` (`73` gen / `12` distinct / `EC=12`), `CoffeeCan1000` (`2,000,002` gen / `501,500` distinct / `EC=0`, `16.236 ms` = `123.18M st/s`), NVIDIA NVPTX (`sm_80`) PASS, AMD ROCDL (`gfx90a`) PASS, and `TwoPhase --gpu` CPU fallback (`288` distinct, `EC=0`) PASS.
 - **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix to `README.md`.
 - **Lazy `AST_SET_FILTER` membership optimization & 60s exact-timing pass (December 3, 2026):**
   - Added lazy `AST_SET_FILTER` (`24`) membership checking (and 0-arg operator unwrapping) to `@eval_set_member_ast` in `src/eval.ll` (`llvm-as` clean, `verify.sh` 12/12 PASS, 0 undefined symbols): `LoopInvariance/MCQuicksort` dropped from `>20s` to `1,431.5 ms` (`rc=0`, exact `4,548` distinct states vs Java TLC's `5s`).

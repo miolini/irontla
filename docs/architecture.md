@@ -597,7 +597,7 @@ declare i32  @abi_verify_sizes()
 
 ---
 
-## 10. Portable GPU Mode over MLIR (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.c`)
+## 10. Portable GPU Mode over MLIR (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`)
 
 To support any GPU vendor while keeping `build/irontla` strictly `no_std` (`0` undefined libc/CRT symbols across all 6 targets), GPU mode is split into two clean layers:
 
@@ -606,6 +606,6 @@ To support any GPU vendor while keeping `build/irontla` strictly `no_std` (`0` u
    - Emits a metadata header (`// IRONTLA_GPU_META nvars=<N> dedup=<0|1> visited_words=<W> max_frontier=<F> has_inv=<0|1> check_deadlock=<0|1>`) followed by a `gpu.module @irontla_gpu` with 5 kernels (`@init_kernel`, `@bfs_step_ab`, `@prepare_next_ab`, `@bfs_step_ba`, `@prepare_next_ba`) and 5 `set = 0` `memref<?xi32>` storage buffers (`binding 0=front_a`, `1=front_b`, `2=visited`, `3=ctrl[0..15]`, `4=indirect[0..3]`).
    - Uses strictly `i32` storage-buffer atomics (`memref.atomic_rmw ori|addi|maxs`) and structured `scf.if`/`scf.for` so the identical `.mlir` module lowers cleanly via MLIR 23.1.4 to **SPIR-V** (`--convert-gpu-to-spirv` -> `spirv-val` PASS), **NVIDIA NVPTX** (`--convert-gpu-to-nvvm` -> `sm_80` PTX), and **AMD ROCDL** (`--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU ISA).
    - Optimizations: parallel grid-stride `@init_kernel` (`init_wg=64` for loop `Init` finalized via `@prepare_next_ba`), bit-packed `1×i32` frontier states when `total_bits <= 32` (`3×` lower VRAM & bandwidth), tight `max_frontier` (`clamp(prod, 256, 4194304)`), non-atomic `visited` pre-check before `atomic_rmw ori`, 4× thread coarsening (`indirect[0] = (n + 1023) / 1024`), 4-way striped generation counters (`ctrl[10..13]`), flat-record field flattening, and nested/multi-bound `\E` lowering.
-2. **Optional Standalone Vulkan/MLIR Host Runner (`gpu/irontla_gpu_runner.c`, `make gpu` -> `build/irontla-gpu-runner`)**:
-   - Invoked by `src/main.ll` on `--gpu` via raw `@sys_fork` + `@sys_execve` + `@sys_wait4`.
+2. **Optional Standalone Vulkan/MLIR Host Runner (`gpu/irontla_gpu_runner.ll`, `make gpu` -> `build/irontla-gpu-runner`)**:
+   - Written in 100% pure target-independent LLVM IR (`0` `target` lines; compiled directly via `opt -O3` -> `llc -O3 -filetype=obj` -> link `-lvulkan`) and invoked by `src/main.ll` on `--gpu` via raw `@sys_fork` + `@sys_execve` + `@sys_wait4`.
    - Compiles `.mlir` -> content-addressed `/tmp/irontla_gpu_cache/<fnv64>.spv` + persistent `VkPipelineCache` (`<fnv64>.vkcache`) and executes adaptive batched `vkCmdDispatchIndirect` multi-level BFS on Vulkan 1.1+ / MoltenVK with zero host-GPU sync per level, or exports `.spv` / `.ptx` / `.s` for `--gpu-backend spirv|nvptx|rocdl`.

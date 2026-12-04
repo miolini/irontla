@@ -18,7 +18,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 57,199 lines of hand-written modern LLVM IR across 20 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 58,988 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
 </p>
 
 <p>
@@ -91,7 +91,7 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 
 ## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `16,339×` Kernel / `9,970×` E2E vs Java TLC)
 
-IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.c`) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
+IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.ll`, 100% hand-written LLVM IR) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
 - **NVIDIA CUDA (`--gpu-backend nvptx`)**: lowers via `--convert-gpu-to-nvvm` -> `sm_80` PTX ISA.
 - **AMD ROCm (`--gpu-backend rocdl`)**: lowers via `--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU GCN ISA.
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Module Breakdown (20 pure <code>.ll</code> files, 57,199 lines + optional 810-line Vulkan/MLIR GPU runner)</strong></summary>
+<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 58,988 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
 
 <br />
 
@@ -170,7 +170,7 @@ flowchart LR
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
 | [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 3,498 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM), tight `max_frontier`, flat-int & flat-record field flattening, nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
 | [`src/main.ll`](src/main.ll) | 2,483 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `--gpu`/`--emit-mlir`/`--gpu-backend` dispatch with automatic CPU fallback, `-generate` mode, sibling multi-module lookup, `@main_get_spec_dir`, `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
-| [`gpu/irontla_gpu_runner.c`](gpu/irontla_gpu_runner.c) | 810 | Optional standalone Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): persistent `VkPipelineCache`, content-addressed `.spv` cache, parallel `init_wg` dispatch, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
+| [`gpu/irontla_gpu_runner.ll`](gpu/irontla_gpu_runner.ll) | 1,789 | Pure target-independent LLVM IR Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): persistent `VkPipelineCache`, content-addressed `.spv` cache, parallel `init_wg` dispatch, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 681 | Self-contained `no_std` runtime test suite (syscalls, auto-chaining arenas, SwissTable, disk-backed & barrier-grown shared `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `@sys_time_ms`, `@sys_getenv`, `sys_ncpu`) |
 
 </details>

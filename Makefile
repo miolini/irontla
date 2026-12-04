@@ -75,10 +75,10 @@ else
 endif
 
 RT_SRCS    := $(SYS_SRC) $(RT_COMMON)
-ALL_LL     := $(wildcard runtime/*.ll) $(SRC_SRCS)
+ALL_LL     := $(wildcard runtime/*.ll) $(SRC_SRCS) $(wildcard gpu/*.ll)
 T_PREFIX   := $(BUILD_DIR)/$(TARGET)
 
-.PHONY: all clean test-runtime verify-ir check-nostd all-targets
+.PHONY: all clean test-runtime verify-ir check-nostd all-targets gpu
 
 all: $(TARGET_BIN)
 
@@ -157,20 +157,20 @@ all-targets: verify-ir
 	$(MAKE) TARGET=riscv64-linux-gc check-nostd
 	$(MAKE) TARGET=x86_64-windows   check-nostd
 
-# Optional Vulkan/MLIR GPU runner (keeps build/irontla 100% no_std with 0 libc symbols)
+# Optional Vulkan/MLIR GPU runner in pure LLVM IR (keeps build/irontla 100% no_std with 0 libc symbols)
 GPU_RUNNER := $(BUILD_DIR)/irontla-gpu-runner
 UNAME_S    := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
-  VULKAN_CFLAGS  ?= -I/opt/homebrew/include
   VULKAN_LDFLAGS ?= -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lvulkan
 else
-  VULKAN_CFLAGS  ?= $(shell pkg-config --cflags vulkan 2>/dev/null)
   VULKAN_LDFLAGS ?= $(shell pkg-config --libs vulkan 2>/dev/null || echo -lvulkan)
 endif
 
-$(GPU_RUNNER): gpu/irontla_gpu_runner.c
+$(GPU_RUNNER): gpu/irontla_gpu_runner.ll
 	@mkdir -p $(BUILD_DIR)
-	$(CLANG) -O3 -Wall -Wextra $(VULKAN_CFLAGS) $< -o $@ $(VULKAN_LDFLAGS)
+	$(OPT) -O3 $< -o $(BUILD_DIR)/gpu_runner.opt.bc
+	$(LLC) -O3 -mcpu=native -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner.opt.bc -o $(BUILD_DIR)/gpu_runner.o
+	$(CLANG) $(BUILD_DIR)/gpu_runner.o -o $@ $(VULKAN_LDFLAGS)
 
 gpu: $(GPU_RUNNER)
 
