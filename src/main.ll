@@ -35,6 +35,7 @@
 ; External Runtime & Cross-Module Declarations
 ; -----------------------------------------------------------------------------
 declare i32  @sys_ncpu()
+declare ptr  @sys_getenv(ptr)
 
 declare i32  @arena_init(ptr, i64)
 declare ptr  @arena_alloc(ptr, i64)
@@ -171,6 +172,15 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.std_CSV           = private unnamed_addr constant [4 x i8] c"CSV\00"
 @.std_TLCExt        = private unnamed_addr constant [7 x i8] c"TLCExt\00"
 @.std_IOUtils       = private unnamed_addr constant [8 x i8] c"IOUtils\00"
+@.std_SVG           = private unnamed_addr constant [4 x i8] c"SVG\00"
+@.std_Statistics    = private unnamed_addr constant [11 x i8] c"Statistics\00"
+@.std_VectorClocks  = private unnamed_addr constant [13 x i8] c"VectorClocks\00"
+@.std_DyadicRat     = private unnamed_addr constant [16 x i8] c"DyadicRationals\00"
+@.fl_tla_lib        = private unnamed_addr constant [13 x i8] c"-TLA-Library\00"
+@.env_tla_lib       = private unnamed_addr constant [12 x i8] c"TLA_LIBRARY\00"
+@.str_slash         = private unnamed_addr constant [2 x i8] c"/\00"
+@g_tla_lib_cli      = internal global ptr null, align 8
+@g_tla_lib_env      = internal global ptr null, align 8
 @.fl_gen_spec_te    = private unnamed_addr constant [16 x i8] c"-generateSpecTE\00"
 @.fl_disktrace      = private unnamed_addr constant [11 x i8] c"-disktrace\00"
 @.sub_tex1          = private unnamed_addr constant [7 x i8] c"tlatex\00"
@@ -468,7 +478,19 @@ t20:
   br i1 %c20, label %yes, label %t21
 t21:
   %c21 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_IOUtils, i64 7)
-  ret i1 %c21
+  br i1 %c21, label %yes, label %t22
+t22:
+  %c22 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_SVG, i64 3)
+  br i1 %c22, label %yes, label %t23
+t23:
+  %c23 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Statistics, i64 10)
+  br i1 %c23, label %yes, label %t24
+t24:
+  %c24 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_VectorClocks, i64 12)
+  br i1 %c24, label %yes, label %t25
+t25:
+  %c25 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_DyadicRat, i64 15)
+  ret i1 %c25
 yes:
   ret i1 true
 }
@@ -590,6 +612,80 @@ done:
 ; Loads, lexes, parses, and recursively resolves a sub-module .tla file.
 ; Returns 0 on success, 150 on error.
 ; -----------------------------------------------------------------------------
+
+; Searches colon-separated directory list %lib_str for <dir>/<name>.tla
+define internal ptr @try_read_from_lib(ptr %arena, ptr %lib_str, ptr %name, i64 %name_len, ptr %out_path, ptr %out_len) {
+entry:
+  %is_null = icmp eq ptr %lib_str, null
+  br i1 %is_null, label %not_found, label %dir_loop
+
+dir_loop:
+  %cur = phi ptr [ %lib_str, %entry ], [ %next_start, %adv_col ]
+  %ch0 = load i8, ptr %cur, align 1
+  %at_end = icmp eq i8 %ch0, 0
+  br i1 %at_end, label %not_found, label %find_sep
+
+find_sep:
+  %dlen = phi i64 [ 0, %dir_loop ], [ %dlen1, %find_sep_step ]
+  %cp = getelementptr inbounds i8, ptr %cur, i64 %dlen
+  %c = load i8, ptr %cp, align 1
+  %is_col = icmp eq i8 %c, 58 ; ':'
+  %is_nul = icmp eq i8 %c, 0
+  %stop = or i1 %is_col, %is_nul
+  br i1 %stop, label %chk_nonempty, label %find_sep_step
+
+find_sep_step:
+  %dlen1 = add i64 %dlen, 1
+  br label %find_sep
+
+chk_nonempty:
+  %has_d = icmp sgt i64 %dlen, 0
+  br i1 %has_d, label %build_dir, label %next_dir
+
+build_dir:
+  %last_i = sub i64 %dlen, 1
+  %last_p = getelementptr inbounds i8, ptr %cur, i64 %last_i
+  %last_c = load i8, ptr %last_p, align 1
+  %has_sl = icmp eq i8 %last_c, 47 ; '/'
+  br i1 %has_sl, label %build_no_sl, label %build_add_sl
+
+build_add_sl:
+  %dir_sl = call ptr @str_concat2(ptr %arena, ptr %cur, i64 %dlen, ptr @.str_slash, i64 1)
+  %dlen_sl = add i64 %dlen, 1
+  br label %build_full
+
+build_no_sl:
+  br label %build_full
+
+build_full:
+  %d_ptr = phi ptr [ %dir_sl, %build_add_sl ], [ %cur, %build_no_sl ]
+  %d_len = phi i64 [ %dlen_sl, %build_add_sl ], [ %dlen, %build_no_sl ]
+  %cand = call ptr @str_concat3(ptr %arena, ptr %d_ptr, i64 %d_len, ptr %name, i64 %name_len, ptr @.str_ext_tla, i64 4)
+  %c_null = icmp eq ptr %cand, null
+  br i1 %c_null, label %next_dir, label %try_open
+
+try_open:
+  store i64 0, ptr %out_len, align 8
+  %src = call ptr @io_read_file(ptr %arena, ptr %cand, ptr %out_len)
+  %ok = icmp ne ptr %src, null
+  br i1 %ok, label %found, label %next_dir
+
+found:
+  store ptr %cand, ptr %out_path, align 8
+  ret ptr %src
+
+next_dir:
+  br i1 %is_nul, label %not_found, label %adv_col
+
+adv_col:
+  %adv = add i64 %dlen, 1
+  %next_start = getelementptr inbounds i8, ptr %cur, i64 %adv
+  br label %dir_loop
+
+not_found:
+  ret ptr null
+}
+
 define internal i32 @load_sub_file(ptr %arena, ptr %dir, i64 %dir_len, ptr %name, i64 %name_len, i32 %depth, ptr %out_mod) {
 entry:
   %sub_len_p = alloca i64, align 8
@@ -602,13 +698,31 @@ entry:
   br i1 %p_null, label %fail, label %do_read
 
 do_read:
-  call void @io_write_cstr(i32 1, ptr @.str_parsing)
-  call void @io_write_cstr(i32 1, ptr %path)
-  call void @io_write_nl(i32 1)
+  %found_path_p = alloca ptr, align 8
+  store ptr %path, ptr %found_path_p, align 8
+  %src0 = call ptr @io_read_file(ptr %arena, ptr %path, ptr %sub_len_p)
+  %s0_ok = icmp ne ptr %src0, null
+  br i1 %s0_ok, label %have_src, label %try_cli_lib
 
-  %src = call ptr @io_read_file(ptr %arena, ptr %path, ptr %sub_len_p)
-  %s_null = icmp eq ptr %src, null
-  br i1 %s_null, label %err_read, label %do_lex
+try_cli_lib:
+  %cli_lib = load ptr, ptr @g_tla_lib_cli, align 8
+  %src1 = call ptr @try_read_from_lib(ptr %arena, ptr %cli_lib, ptr %name, i64 %name_len, ptr %found_path_p, ptr %sub_len_p)
+  %s1_ok = icmp ne ptr %src1, null
+  br i1 %s1_ok, label %have_src, label %try_env_lib
+
+try_env_lib:
+  %env_lib = load ptr, ptr @g_tla_lib_env, align 8
+  %src2 = call ptr @try_read_from_lib(ptr %arena, ptr %env_lib, ptr %name, i64 %name_len, ptr %found_path_p, ptr %sub_len_p)
+  %s2_ok = icmp ne ptr %src2, null
+  br i1 %s2_ok, label %have_src, label %err_read
+
+have_src:
+  %src = phi ptr [ %src0, %do_read ], [ %src1, %try_cli_lib ], [ %src2, %try_env_lib ]
+  %f_path = load ptr, ptr %found_path_p, align 8
+  call void @io_write_cstr(i32 1, ptr @.str_parsing)
+  call void @io_write_cstr(i32 1, ptr %f_path)
+  call void @io_write_nl(i32 1)
+  br label %do_lex
 
 err_read:
   call void @io_write_cstr(i32 2, ptr @.err_read_spec)
@@ -992,6 +1106,9 @@ entry:
   store i64 0, ptr %dfid_p, align 8
   store i32 0, ptr %gen_te_p, align 4
   store ptr null, ptr %disktr_p, align 8
+  store ptr null, ptr @g_tla_lib_cli, align 8
+  %env_tl = call ptr @sys_getenv(ptr @.env_tla_lib)
+  store ptr %env_tl, ptr @g_tla_lib_env, align 8
 
   ; --- Check companion subcommand in argv[1] ---
   %has_a1 = icmp sgt i32 %argc, 1
@@ -1407,7 +1524,25 @@ do_gen_te:
 
 chk_disktr:
   %is_dtr = call i1 @rt_cstreq(ptr %arg, ptr @.fl_disktrace)
-  br i1 %is_dtr, label %do_disktr, label %chk_noop_flag
+  br i1 %is_dtr, label %do_disktr, label %chk_tla_lib
+
+chk_tla_lib:
+  %is_tlib = call i1 @rt_cstreq(ptr %arg, ptr @.fl_tla_lib)
+  br i1 %is_tlib, label %do_tla_lib, label %chk_noop_flag
+
+do_tla_lib:
+  %tl_n = add i32 %idx, 1
+  %tl_oob = icmp sge i32 %tl_n, %argc
+  br i1 %tl_oob, label %err_missing_arg, label %read_tla_lib
+
+read_tla_lib:
+  %tl64 = sext i32 %tl_n to i64
+  %tl_slot = getelementptr inbounds ptr, ptr %argv, i64 %tl64
+  %tl_val = load ptr, ptr %tl_slot, align 8
+  store ptr %tl_val, ptr @g_tla_lib_cli, align 8
+  %idx_tl2 = add i32 %idx, 2
+  store i32 %idx_tl2, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_disktr:
   %dtr_n = add i32 %idx, 1

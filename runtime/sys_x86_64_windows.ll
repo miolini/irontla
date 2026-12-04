@@ -410,6 +410,11 @@ entry:
   ret i32 %r2
 }
 
+define ptr @sys_get_envp() {
+entry:
+  ret ptr null
+}
+
 define i64 @sys_time_ms() {
 entry:
   %ms = call i64 @GetTickCount64()

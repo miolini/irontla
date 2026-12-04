@@ -1,0 +1,62 @@
+name: IronTLA Multi-Platform CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM & lld
+        run: brew install llvm lld
+      - name: Build all 6 no_std targets & verify 0 libc/CRT symbols
+        run: make clean && make all-targets
+      - name: Run runtime self-tests
+        run: make test-runtime
+      - name: Run test suites (dropin, gaps, wave3, stability, liveness OOM)
+        run: |
+          ./tests/test_dropin.sh
+          ./tests/test_all_gaps.sh
+          ./tests/test_wave3.sh
+          ./tests/test_stability.sh
+          ./tests/test_liveness_oom.sh
+
+  linux-x86_64-and-riscv64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM, lld, and QEMU RISC-V user-mode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld qemu-user
+      - name: Build static ELF x86_64-linux & riscv64-linux (0 undef)
+        run: |
+          LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=x86_64-linux check-nostd
+          LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=riscv64-linux-gc check-nostd
+      - name: Run native x86_64-linux runtime self-tests & stability suite
+        run: |
+          LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=x86_64-linux test-runtime
+          IRONTLA_BIN=./build/irontla-x86_64-linux ./tests/test_stability.sh --bin ./build/irontla-x86_64-linux
+      - name: Run riscv64-linux-gc binary under qemu-riscv64
+        run: |
+          qemu-riscv64 ./build/irontla-riscv64-linux-gc -h || true
+
+  windows-x86_64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Win64 COFF object (0 CRT) & link native .exe with kernel32.lib
+        shell: pwsh
+        run: |
+          mkdir -Force build
+          $rt = @("runtime/sys_x86_64_windows.ll", "runtime/mem.ll", "runtime/io.ll", "runtime/hash.ll")
+          $src = (Get-ChildItem src/*.ll | ForEach-Object { $_.FullName })
+          llvm-link @rt @src -o build/x86_64-windows.bc
+          opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>' build/x86_64-windows.bc -o build/x86_64-windows.opt.bc
+          llc -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj build/x86_64-windows.opt.bc -o build/irontla-x86_64-windows.obj
+          lld-link /subsystem:console /entry:start /nodefaultlib kernel32.lib build/irontla-x86_64-windows.obj /out:build/irontla.exe
+          ./build/irontla.exe -config tests/fixtures/UserInfix.cfg tests/fixtures/UserInfix.tla

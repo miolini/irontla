@@ -25,6 +25,7 @@ declare i32  @sys_ulock_wait(ptr %addr, i32 %val)
 declare i32  @sys_ulock_wake_all(ptr %addr)
 declare i32  @sys_ncpu()
 declare i64  @sys_time_ms()
+declare ptr  @sys_getenv(ptr %name)
 declare void @sys_exit(i32 %code) noreturn
 
 declare i32  @arena_init(ptr %arena, i64 %cap)
@@ -62,6 +63,7 @@ declare i32  @fp_set_contains(ptr %set, i64 %fp)
 declare i64  @fp_set_count(ptr %set)
 declare void @fp_set_free(ptr %set)
 declare i32  @fp_set_init_shared(ptr %set, i64 %cap_pow2)
+declare i32  @fp_set_grow_shared(ptr %set)
 declare i32  @fp_set_insert_atomic(ptr %set, i64 %fp)
 declare i32  @fp_set_contains_atomic(ptr %set, i64 %fp)
 declare void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n)
@@ -72,6 +74,8 @@ declare ptr  @intern_get_str(i32 %id, ptr %out_len)
 
 @.s_banner   = private unnamed_addr constant [32 x i8] c"=== IronTLA Runtime Tests ===\0A\00\00"
 @.s_fail     = private unnamed_addr constant [12 x i8] c"FAIL step \00\00"
+@.s_env_path  = private unnamed_addr constant [5 x i8] c"PATH\00"
+@.s_env_none  = private unnamed_addr constant [25 x i8] c"IRONTLA_NONEXISTENT_XYZ1\00"
 @.s_pass_all = private unnamed_addr constant [32 x i8] c"ALL RUNTIME TESTS PASSED! cnt=\00\00"
 @.s_argc     = private unnamed_addr constant [8 x i8] c"argc=\00\00\00"
 @.s_arg1_exp = private unnamed_addr constant [6 x i8] c"hello\00"
@@ -624,6 +628,48 @@ df_verify:
   %c67 = icmp ne ptr %cp3, null
   call void @assert_true(i1 %c67, i64 67)
   call void @arena_destroy(ptr %ca)
+
+  ; 13. @fp_set_grow_shared (1024 -> 2048) & @sys_getenv
+  %gset = alloca %FpSet, align 8
+  %grc0 = call i32 @fp_set_init_shared(ptr %gset, i64 1024)
+  %c68 = icmp eq i32 %grc0, 0
+  call void @assert_true(i1 %c68, i64 68)
+  br label %gs_ins_loop
+
+gs_ins_loop:
+  %gi = phi i64 [ 1, %df_verify ], [ %gi_n, %gs_ins_loop ]
+  %gfp = mul i64 %gi, 11400714819323198485
+  %gins = call i32 @fp_set_insert_atomic(ptr %gset, i64 %gfp)
+  %c69 = icmp eq i32 %gins, 1
+  call void @assert_true(i1 %c69, i64 69)
+  %gi_n = add i64 %gi, 1
+  %gmore = icmp sle i64 %gi_n, 800
+  br i1 %gmore, label %gs_ins_loop, label %gs_do_grow
+
+gs_do_grow:
+  %grow_rc = call i32 @fp_set_grow_shared(ptr %gset)
+  %c70 = icmp eq i32 %grow_rc, 0
+  call void @assert_true(i1 %c70, i64 70)
+  br label %gs_chk_loop
+
+gs_chk_loop:
+  %gj = phi i64 [ 1, %gs_do_grow ], [ %gj_n, %gs_chk_loop ]
+  %gfp2 = mul i64 %gj, 11400714819323198485
+  %ghas = call i32 @fp_set_contains_atomic(ptr %gset, i64 %gfp2)
+  %c71 = icmp eq i32 %ghas, 1
+  call void @assert_true(i1 %c71, i64 71)
+  %gj_n = add i64 %gj, 1
+  %gmore2 = icmp sle i64 %gj_n, 800
+  br i1 %gmore2, label %gs_chk_loop, label %gs_done
+
+gs_done:
+  call void @fp_set_free(ptr %gset)
+  %ep_none = call ptr @sys_getenv(ptr @.s_env_none)
+  %c72 = icmp eq ptr %ep_none, null
+  call void @assert_true(i1 %c72, i64 72)
+  %ep_path = call ptr @sys_getenv(ptr @.s_env_path)
+  %c73 = icmp ne ptr %ep_path, null
+  call void @assert_true(i1 %c73, i64 73)
 
   call void @io_write_cstr(i32 1, ptr @.s_pass_all)
   call void @io_write_i64(i32 1, i64 %cnt)

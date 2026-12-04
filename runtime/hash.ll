@@ -537,6 +537,79 @@ fail:
   ret i32 -1
 }
 
+; Barrier-grown shared %FpSet: called by parent at BFS level barrier when count*10 >= cap*7.
+; Allocates 2*cap MAP_SHARED table, rehashes all non-zero entries, unmaps old table, updates %set.
+; Returns 0 on success, -1 on OOM (leaving old table intact).
+define i32 @fp_set_grow_shared(ptr %set) {
+entry:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %old_tbl = load ptr, ptr %p_tbl, align 8
+  %old_cap = load i64, ptr %p_cap, align 8
+  %tbl_bad = icmp eq ptr %old_tbl, null
+  %cap_bad = icmp sle i64 %old_cap, 0
+  %bad = or i1 %tbl_bad, %cap_bad
+  br i1 %bad, label %fail, label %alloc_new
+
+alloc_new:
+  %new_cap = shl i64 %old_cap, 1
+  %ovf = icmp sle i64 %new_cap, %old_cap
+  br i1 %ovf, label %fail, label %do_mmap
+
+do_mmap:
+  %new_bytes = shl i64 %new_cap, 3
+  %new_tbl = call ptr @sys_mmap_shared(i64 %new_bytes)
+  %is_null = icmp eq ptr %new_tbl, null
+  br i1 %is_null, label %fail, label %rehash_init
+
+rehash_init:
+  %new_mask = sub i64 %new_cap, 1
+  br label %outer
+
+outer:
+  %i = phi i64 [ 0, %rehash_init ], [ %next_i, %outer_next ]
+  %sp = getelementptr inbounds i64, ptr %old_tbl, i64 %i
+  %val = load i64, ptr %sp, align 8
+  %is_empty = icmp eq i64 %val, 0
+  br i1 %is_empty, label %outer_next, label %probe_init
+
+probe_init:
+  %h = call i64 @hash_mix64(i64 %val)
+  %idx0 = and i64 %h, %new_mask
+  br label %probe
+
+probe:
+  %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %probe_adv ]
+  %np = getelementptr inbounds i64, ptr %new_tbl, i64 %idx
+  %cur = load i64, ptr %np, align 8
+  %slot_empty = icmp eq i64 %cur, 0
+  br i1 %slot_empty, label %place, label %probe_adv
+
+probe_adv:
+  %idx1 = add i64 %idx, 1
+  %idx_next = and i64 %idx1, %new_mask
+  br label %probe
+
+place:
+  store i64 %val, ptr %np, align 8
+  br label %outer_next
+
+outer_next:
+  %next_i = add nuw nsw i64 %i, 1
+  %more = icmp slt i64 %next_i, %old_cap
+  br i1 %more, label %outer, label %commit
+
+commit:
+  %old_bytes = shl i64 %old_cap, 3
+  %urc = call i32 @sys_munmap(ptr %old_tbl, i64 %old_bytes)
+  store ptr %new_tbl, ptr %p_tbl, align 8
+  store i64 %new_cap, ptr %p_cap, align 8
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
 ; Lock-free atomic insert (fixed-capacity table).
 ; Returns 1 if newly inserted, 0 if already present, -1 if table is full.
 define i32 @fp_set_insert_atomic(ptr %set, i64 %fp) {

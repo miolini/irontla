@@ -63,6 +63,12 @@ declare ptr  @intern_get_str(i32, ptr)
 @g_cfg_ext     = internal global [16 x %CfgExt] zeroinitializer
 @g_cfg_ext_cnt = internal global i32 0
 
+; Side-table for AST_OP_DEF source spans (zero %AstNode ABI size change)
+; { node_ptr, start_col, end_line, end_col }
+%AstSpan = type { ptr, i32, i32, i32 }
+@g_ast_spans    = internal global [4096 x %AstSpan] zeroinitializer
+@g_ast_span_cnt = internal global i32 0
+
 @.sany_proc  = private unnamed_addr constant [32 x i8] c"Semantic processing of module \00\00"
 @.sany_ok    = private unnamed_addr constant [37 x i8] c"Parsing completed. No errors found.\0A\00"
 @.sany_dvar  = private unnamed_addr constant [33 x i8] c"SANY error: duplicate VARIABLE \00\00"
@@ -694,10 +700,11 @@ ret:
 ;   f[x \in S] == body  (emits AST_OP_DEF with flags|=2, child0=AST_FUNC_DEF)
 define private ptr @parse_op_def(ptr %ps, i32 %init_flags) #0 {
 entry:
-  %arena = call ptr @ps_arena(ptr %ps)
-  %line  = call i32 @ps_line(ptr %ps, i64 0)
-  %name  = call i32 @ps_sym(ptr %ps, i64 0)
-  %ok_id = call i1 @ps_expect(ptr %ps, i32 10)
+  %arena     = call ptr @ps_arena(ptr %ps)
+  %line      = call i32 @ps_line(ptr %ps, i64 0)
+  %start_col = call i32 @ps_col(ptr %ps, i64 0)
+  %name      = call i32 @ps_sym(ptr %ps, i64 0)
+  %ok_id     = call i1 @ps_expect(ptr %ps, i32 10)
   br i1 %ok_id, label %chk_kind, label %fail
 
 chk_kind:
@@ -732,6 +739,7 @@ ui_build:
   store ptr %ui_b, ptr %ui_c0, align 8
   store ptr %ui_par, ptr %ui_it, align 8
   store i64 2, ptr %ui_cn, align 8
+  call void @ast_record_span(ptr %ps, ptr %ui_node, i32 %start_col)
   ret ptr %ui_node
 
 chk_lp_op:
@@ -784,6 +792,7 @@ fdef_build:
   store i32 %fl, ptr %op_fl, align 4
   %op_c0 = getelementptr inbounds %AstNode, ptr %opn, i32 0, i32 5
   store ptr %fnode, ptr %op_c0, align 8
+  call void @ast_record_span(ptr %ps, ptr %opn, i32 %start_col)
   ret ptr %opn
 
 no_params:
@@ -820,6 +829,7 @@ finish_op:
   store ptr %par_arr, ptr %p_oit, align 8
   %p_ocn = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
   store i64 %final_pcnt, ptr %p_ocn, align 8
+  call void @ast_record_span(ptr %ps, ptr %op, i32 %start_col)
   ret ptr %op
 
 fail:
@@ -3946,6 +3956,110 @@ define i32 @cfg_get_postcondition(ptr %cfg) #0 {
 entry:
   %r = call i32 @cfg_ext_get(ptr %cfg, i32 4)
   ret i32 %r
+}
+
+; =============================================================================
+; AST_OP_DEF Source Span Side-Table (zero %AstNode ABI size change)
+; =============================================================================
+define private void @ast_record_span(ptr %ps, ptr %node, i32 %start_col) #0 {
+entry:
+  %n_null = icmp eq ptr %node, null
+  br i1 %n_null, label %done, label %chk_cap
+chk_cap:
+  %cnt = load i32, ptr @g_ast_span_cnt, align 4
+  %full = icmp sge i32 %cnt, 4096
+  br i1 %full, label %done, label %compute_end
+compute_end:
+  %p_toks = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 1
+  %p_num  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 2
+  %p_pos  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 3
+  %toks = load ptr, ptr %p_toks, align 8
+  %num  = load i64, ptr %p_num, align 8
+  %pos  = load i64, ptr %p_pos, align 8
+  %pm1  = sub i64 %pos, 1
+  %neg  = icmp slt i64 %pm1, 0
+  %idx0 = select i1 %neg, i64 0, i64 %pm1
+  %last = sub i64 %num, 1
+  %oob  = icmp sge i64 %idx0, %num
+  %idx  = select i1 %oob, i64 %last, i64 %idx0
+  %tok  = getelementptr inbounds %Token, ptr %toks, i64 %idx
+  %p_tl = getelementptr inbounds %Token, ptr %tok, i32 0, i32 4
+  %p_ln = getelementptr inbounds %Token, ptr %tok, i32 0, i32 5
+  %p_cl = getelementptr inbounds %Token, ptr %tok, i32 0, i32 6
+  %tlen = load i32, ptr %p_tl, align 4
+  %eln  = load i32, ptr %p_ln, align 4
+  %cl   = load i32, ptr %p_cl, align 4
+  %has_len = icmp sgt i32 %tlen, 0
+  %lm1  = sub i32 %tlen, 1
+  %addc = select i1 %has_len, i32 %lm1, i32 0
+  %ecl  = add i32 %cl, %addc
+
+  %c64  = sext i32 %cnt to i64
+  %s0   = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %c64, i32 0
+  %s1   = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %c64, i32 1
+  %s2   = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %c64, i32 2
+  %s3   = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %c64, i32 3
+  store ptr %node, ptr %s0, align 8
+  store i32 %start_col, ptr %s1, align 4
+  store i32 %eln, ptr %s2, align 4
+  store i32 %ecl, ptr %s3, align 4
+  %cnt1 = add i32 %cnt, 1
+  store i32 %cnt1, ptr @g_ast_span_cnt, align 4
+  br label %done
+done:
+  ret void
+}
+
+; Exported: @ast_get_span(ptr %node, ptr %out_col, ptr %out_end_line, ptr %out_end_col) -> i32
+; Returns 1 if span found, 0 otherwise.
+define i32 @ast_get_span(ptr %node, ptr %out_col, ptr %out_end_line, ptr %out_end_col) #0 {
+entry:
+  %n_null = icmp eq ptr %node, null
+  br i1 %n_null, label %not_found, label %scan
+scan:
+  %cnt = load i32, ptr @g_ast_span_cnt, align 4
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %scan ], [ %in, %next ]
+  %done = icmp sge i32 %i, %cnt
+  br i1 %done, label %not_found, label %chk
+chk:
+  %i64 = sext i32 %i to i64
+  %p_nd = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %i64, i32 0
+  %nd = load ptr, ptr %p_nd, align 8
+  %eq = icmp eq ptr %nd, %node
+  br i1 %eq, label %found, label %next
+next:
+  %in = add i32 %i, 1
+  br label %loop
+found:
+  %has_c = icmp ne ptr %out_col, null
+  br i1 %has_c, label %st_c, label %chk_el
+st_c:
+  %p1 = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %i64, i32 1
+  %v1 = load i32, ptr %p1, align 4
+  store i32 %v1, ptr %out_col, align 4
+  br label %chk_el
+chk_el:
+  %has_el = icmp ne ptr %out_end_line, null
+  br i1 %has_el, label %st_el, label %chk_ec
+st_el:
+  %p2 = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %i64, i32 2
+  %v2 = load i32, ptr %p2, align 4
+  store i32 %v2, ptr %out_end_line, align 4
+  br label %chk_ec
+chk_ec:
+  %has_ec = icmp ne ptr %out_end_col, null
+  br i1 %has_ec, label %st_ec, label %ret1
+st_ec:
+  %p3 = getelementptr inbounds [4096 x %AstSpan], ptr @g_ast_spans, i64 0, i64 %i64, i32 3
+  %v3 = load i32, ptr %p3, align 4
+  store i32 %v3, ptr %out_end_col, align 4
+  br label %ret1
+ret1:
+  ret i32 1
+not_found:
+  ret i32 0
 }
 
 ; =============================================================================

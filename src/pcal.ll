@@ -174,6 +174,8 @@ declare void @io_write_cstr(i32, ptr)
 @.t_mwf1      = private unnamed_addr constant [25 x i8] c"\0A        /\5C \5CA self \5Cin \00"
 @.t_mwf2      = private unnamed_addr constant [12 x i8] c" : WF_vars(\00"
 @.t_mwf_eq    = private unnamed_addr constant [21 x i8] c"\0A        /\5C WF_vars(\00"
+@.t_msf2      = private unnamed_addr constant [12 x i8] c" : SF_vars(\00"
+@.t_msf_eq    = private unnamed_addr constant [21 x i8] c"\0A        /\5C SF_vars(\00"
 
 @.err_no_pcal = private unnamed_addr constant [37 x i8] c"PlusCal error: no --algorithm found\0A\00"
 @.err_open    = private unnamed_addr constant [34 x i8] c"PlusCal error: cannot write file\0A\00"
@@ -460,7 +462,7 @@ nf:
 }
 
 ; Read raw TLA+ expression until delimiter:
-; stop_mode: 0=';' or '}'/end/else/elsif/or, 1='then' or '{', 2='do' or '{', 3=',' or ';' or '}', 4=')' or ','
+; stop_mode: 0=';' or '}'/end/else/elsif/or, 1='then' or '{', 2='do' or '{', 3=',' or ';' or '}', 4=')' or ',', 5='do' only
 define private void @pc_read_expr(ptr %st, i32 %stop_mode, ptr %out_ptr, ptr %out_len) #0 {
 entry:
   call void @pc_skip_ws(ptr %st)
@@ -497,6 +499,7 @@ sm_switch:
     i32 2, label %sm_do
     i32 3, label %sm_var
     i32 4, label %sm_arg
+    i32 5, label %sm_do_only
   ]
 
 sm_semi:
@@ -543,6 +546,10 @@ sm_arg:
   %is_ap = icmp eq i8 %c0, 41 ; ')'
   %astop = or i1 %is_ac, %is_ap
   br i1 %astop, label %finish, label %chk_delim
+
+sm_do_only:
+  %kw_do5 = call i1 @pc_match_kw_noskip(ptr %st, ptr @.k_do, i64 2)
+  br i1 %kw_do5, label %finish, label %chk_delim
 
 chk_delim:
   %cd = call i8 @pc_peek(ptr %st, i64 0)
@@ -1096,6 +1103,7 @@ w_eat_end:
 
 w_emit:
   %wm = load i64, ptr %wmask, align 8
+  %wspv = load i32, ptr %wspc, align 4
   %p_wbd = getelementptr inbounds %Buf, ptr %wbody, i32 0, i32 0
   %p_wbl = getelementptr inbounds %Buf, ptr %wbody, i32 0, i32 1
   %wbd = load ptr, ptr %p_wbd, align 8
@@ -1109,8 +1117,13 @@ w_emit:
   call void @pc_puts(ptr %buf, ptr %wbd, i64 %wbl)
   call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
   call void @pc_emit_unchanged_inline(ptr %st, ptr %buf, i64 %wm)
+  %w_need_pc = icmp eq i32 %wspv, 0
+  br i1 %w_need_pc, label %w_emit_pc, label %w_after_pc
+w_emit_pc:
   call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
   call void @pc_emit_pc_assign(ptr %st, ptr %buf, ptr %cur_lbl_p, i64 %cur_lbl_l)
+  br label %w_after_pc
+w_after_pc:
   call void @pc_cstr(ptr %buf, ptr @.t_rp)
   call void @pc_cstr(ptr %buf, ptr @.t_else1)
   call void @pc_cstr(ptr %buf, ptr @.t_lp)
@@ -1132,7 +1145,9 @@ chk_either:
 s_either:
   call void @pc_cstr(ptr %buf, ptr @.t_lp)
   %efirst = alloca i32, align 4
+  %e_any_spc = alloca i32, align 4
   store i32 1, ptr %efirst, align 4
+  store i32 0, ptr %e_any_spc, align 4
   br label %ei_loop
 ei_loop:
   %efv = load i32, ptr %efirst, align 4
@@ -1163,6 +1178,10 @@ ei_emit_b:
   %ebd = load ptr, ptr %p_ebd, align 8
   %ebl = load i64, ptr %p_ebl, align 8
   %emv = load i64, ptr %emask, align 8
+  %espv = load i32, ptr %espc, align 4
+  %eas0 = load i32, ptr %e_any_spc, align 4
+  %eas1 = or i32 %eas0, %espv
+  store i32 %eas1, ptr %e_any_spc, align 4
   call void @pc_cstr(ptr %buf, ptr @.t_lp)
   call void @pc_puts(ptr %buf, ptr %ebd, i64 %ebl)
   call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
@@ -1172,10 +1191,19 @@ ei_emit_b:
   %more_or = call i1 @pc_eat_kw(ptr %st, ptr @.k_or, i64 2)
   br i1 %more_or, label %ei_loop, label %ei_end
 ei_end:
+  br i1 %ei_cs, label %ei_close_rp, label %ei_eat_end
+ei_eat_end:
   call i1 @pc_eat_kw(ptr %st, ptr @.k_end, i64 3)
   call i1 @pc_eat_kw(ptr %st, ptr @.k_either, i64 6)
+  br label %ei_close_rp
+ei_close_rp:
   call void @pc_cstr(ptr %buf, ptr @.t_rp)
   store i64 -1, ptr %io_mask, align 8
+  %eas_fin = load i32, ptr %e_any_spc, align 4
+  %eas_set = icmp ne i32 %eas_fin, 0
+  br i1 %eas_set, label %ei_set_pc, label %loop
+ei_set_pc:
+  store i32 1, ptr %io_sets_pc, align 4
   br label %loop
 
 chk_with:
@@ -1198,7 +1226,7 @@ w_eat_eq:
 w_dom:
   %wdp = alloca ptr, align 8
   %wdl = alloca i64, align 8
-  %wd_mode = select i1 %w_lp, i32 4, i32 2
+  %wd_mode = select i1 %w_lp, i32 4, i32 5
   call void @pc_read_expr(ptr %st, i32 %wd_mode, ptr %wdp, ptr %wdl)
   br i1 %w_lp, label %w_eat_rp, label %w_eat_do2
 w_eat_rp:
@@ -1408,6 +1436,10 @@ eat_end_if:
 emit:
   %tm = load i64, ptr %tmask, align 8
   %em = load i64, ptr %emask, align 8
+  %tspv = load i32, ptr %tspc, align 4
+  %espv = load i32, ptr %espc, align 4
+  %any_spc_i = or i32 %tspv, %espv
+  %has_if_spc = icmp ne i32 %any_spc_i, 0
   %p_td = getelementptr inbounds %Buf, ptr %tbuf, i32 0, i32 0
   %p_tl = getelementptr inbounds %Buf, ptr %tbuf, i32 0, i32 1
   %td = load ptr, ptr %p_td, align 8
@@ -1425,18 +1457,40 @@ emit:
   call void @pc_puts(ptr %buf, ptr %td, i64 %tl)
   call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
   call void @pc_emit_unchanged_inline(ptr %st, ptr %buf, i64 %tm)
+  %t_need_pc = and i1 %has_if_spc, true
+  %t_no_pc   = icmp eq i32 %tspv, 0
+  %t_add_pc  = and i1 %t_need_pc, %t_no_pc
+  br i1 %t_add_pc, label %if_t_pc, label %if_t_done
+if_t_pc:
+  call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
+  call void @pc_emit_pc_assign(ptr %st, ptr %buf, ptr %next_lbl_p, i64 %next_lbl_l)
+  br label %if_t_done
+if_t_done:
   call void @pc_cstr(ptr %buf, ptr @.t_rp)
   call void @pc_cstr(ptr %buf, ptr @.t_else1)
   call void @pc_cstr(ptr %buf, ptr @.t_lp)
   call void @pc_puts(ptr %buf, ptr %ed, i64 %el)
   call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
   call void @pc_emit_unchanged_inline(ptr %st, ptr %buf, i64 %em)
+  %e_no_pc  = icmp eq i32 %espv, 0
+  %e_add_pc = and i1 %has_if_spc, %e_no_pc
+  br i1 %e_add_pc, label %if_e_pc, label %if_e_done
+if_e_pc:
+  call void @pc_cstr(ptr %buf, ptr @.t_and_sp)
+  call void @pc_emit_pc_assign(ptr %st, ptr %buf, ptr %next_lbl_p, i64 %next_lbl_l)
+  br label %if_e_done
+if_e_done:
   call void @pc_cstr(ptr %buf, ptr @.t_rp)
   call void @pc_cstr(ptr %buf, ptr @.t_rp)
 
   call void @buf_free(ptr %tbuf)
   call void @buf_free(ptr %ebuf)
   store i64 -1, ptr %io_mask, align 8
+  br i1 %has_if_spc, label %if_prop_spc, label %if_ret
+if_prop_spc:
+  store i32 1, ptr %io_sets_pc, align 4
+  br label %if_ret
+if_ret:
   ret void
 }
 
@@ -1937,6 +1991,15 @@ prd_end:
 
 chk_real_proc:
   %p_is_fair = call i1 @pc_eat_kw(ptr %st, ptr @.k_fair_kw, i64 4)
+  br i1 %p_is_fair, label %chk_fair_plus, label %no_fair_proc
+chk_fair_plus:
+  %p_is_sf = call i1 @pc_eat_ch(ptr %st, i8 43) ; '+' for fair+ process
+  %fr_val = select i1 %p_is_sf, i32 2, i32 1
+  br label %eat_proc_kw
+no_fair_proc:
+  br label %eat_proc_kw
+eat_proc_kw:
+  %p_fair_mode = phi i32 [ %fr_val, %chk_fair_plus ], [ 0, %no_fair_proc ]
   %hproc = call i1 @pc_eat_kw(ptr %st, ptr @.k_process, i64 7)
   br i1 %hproc, label %read_proc, label %chk_begin_kw
 
@@ -1982,7 +2045,7 @@ p_store:
   %psp_v = load ptr, ptr %psp, align 8
   %psl_v = load i64, ptr %psl, align 8
   %eq32 = zext i1 %p_is_eq to i32
-  %fr32 = zext i1 %p_is_fair to i32
+  %fr32 = add i32 %p_fair_mode, 0
   %q0 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %np64, i32 0
   %q1 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %np64, i32 1
   %q2 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %np64, i32 2
@@ -2423,6 +2486,7 @@ mwf_body:
   %do_f = icmp ne i32 %any_f, 0
   br i1 %do_f, label %mwf_emit, label %mwf_next
 mwf_emit:
+  %is_sf = icmp eq i32 %wff, 2
   %wfp5 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %wfi64, i32 0
   %wfl5 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %wfi64, i32 1
   %wsp5 = getelementptr inbounds %PcalState, ptr %st, i32 0, i32 12, i64 %wfi64, i32 2
@@ -2436,7 +2500,8 @@ mwf_emit:
   %is_weq = icmp ne i32 %wf_eq, 0
   br i1 %is_weq, label %mwf_eq, label %mwf_in
 mwf_eq:
-  call void @pc_cstr(ptr %tla, ptr @.t_mwf_eq)
+  %f_eq_hdr = select i1 %is_sf, ptr @.t_msf_eq, ptr @.t_mwf_eq
+  call void @pc_cstr(ptr %tla, ptr %f_eq_hdr)
   call void @pc_puts(ptr %tla, ptr %wf_np, i64 %wf_nl)
   call void @pc_cstr(ptr %tla, ptr @.t_lp)
   call void @pc_puts(ptr %tla, ptr %wf_sp, i64 %wf_sl)
@@ -2446,7 +2511,8 @@ mwf_eq:
 mwf_in:
   call void @pc_cstr(ptr %tla, ptr @.t_mwf1)
   call void @pc_puts(ptr %tla, ptr %wf_sp, i64 %wf_sl)
-  call void @pc_cstr(ptr %tla, ptr @.t_mwf2)
+  %f_in_hdr = select i1 %is_sf, ptr @.t_msf2, ptr @.t_mwf2
+  call void @pc_cstr(ptr %tla, ptr %f_in_hdr)
   call void @pc_puts(ptr %tla, ptr %wf_np, i64 %wf_nl)
   call void @pc_cstr(ptr %tla, ptr @.t_self_call)
   call void @pc_cstr(ptr %tla, ptr @.t_rp)

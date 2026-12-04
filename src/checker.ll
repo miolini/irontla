@@ -68,6 +68,7 @@
 @g_diskfp_path   = internal global ptr null, align 8
 
 @g_ckpt_path     = internal global ptr null, align 8
+@g_ckpt_min      = internal global i64 0, align 8
 @g_recover_path  = internal global ptr null, align 8
 @g_coverage      = internal global i64 0, align 8
 @g_dfid          = internal global i64 0, align 8
@@ -119,6 +120,7 @@ declare void @buf_free(ptr)
 
 declare i32  @fp_set_init(ptr, i64)
 declare i32  @fp_set_init_shared(ptr, i64)
+declare i32  @fp_set_grow_shared(ptr)
 declare i32  @fp_set_init_file(ptr, ptr, i64)
 declare i32  @fp_set_insert(ptr, i64)
 declare i32  @fp_set_insert_atomic(ptr, i64)
@@ -137,6 +139,7 @@ declare void @io_write_nl(i32)
 declare void @io_flush_all()
 
 declare ptr  @module_find_op(ptr, i32)
+declare i32  @ast_get_span(ptr, ptr, ptr, ptr)
 declare i32  @cfg_get_action_constraint(ptr)
 declare i32  @cfg_get_view(ptr)
 declare i32  @cfg_get_alias(ptr)
@@ -281,6 +284,9 @@ declare void @eval_clear_state_cache()
 @.str_te_end = private unnamed_addr constant [10 x i8] c"\0A>>\0A====\0A\00"
 @.str_err_unsup_prop = private unnamed_addr constant [62 x i8] c"Error: Temporal property not checked: unsupported node (line \00"
 @.str_rparen_nl = private unnamed_addr constant [3 x i8] c")\0A\00"
+@.str_span_col1 = private unnamed_addr constant [7 x i8] c", col \00"
+@.str_span_to = private unnamed_addr constant [10 x i8] c" to line \00"
+@.str_default_ckpt = private unnamed_addr constant [13 x i8] c"irontla.ckpt\00"
 @.str_sim_done       = private unnamed_addr constant [24 x i8] c"Simulation traces run: \00"
 
 ; -----------------------------------------------------------------------------
@@ -355,6 +361,9 @@ entry:
   %trace_buf = alloca %Buf, align 8
   %act_sym_p = alloca i32, align 4
   %act_ln_p  = alloca i64, align 8
+  %sp_col1_p = alloca i32, align 4
+  %sp_ln2_p  = alloca i32, align 4
+  %sp_col2_p = alloca i32, align 4
   %sa_null = icmp eq ptr %states_arr, null
   %ti_neg  = icmp slt i64 %target_idx, 0
   %bad_arg = or i1 %sa_null, %ti_neg
@@ -422,6 +431,31 @@ hdr_named_act:
   call void @checker_print_sym(i32 1, i32 %asym_v)
   call void @io_write_cstr(i32 1, ptr @.str_act_hdr2)
   call void @io_write_i64(i32 1, i64 %aln_v)
+  %aop_sp = call ptr @module_find_op(ptr %mod, i32 %asym_v)
+  %has_aop = icmp ne ptr %aop_sp, null
+  br i1 %has_aop, label %hdr_try_span, label %hdr_named_tail
+
+hdr_try_span:
+  %sp_ok = call i32 @ast_get_span(ptr %aop_sp, ptr %sp_col1_p, ptr %sp_ln2_p, ptr %sp_col2_p)
+  %has_sp = icmp ne i32 %sp_ok, 0
+  br i1 %has_sp, label %hdr_print_span, label %hdr_named_tail
+
+hdr_print_span:
+  %sc1_32 = load i32, ptr %sp_col1_p, align 4
+  %sl2_32 = load i32, ptr %sp_ln2_p, align 4
+  %sc2_32 = load i32, ptr %sp_col2_p, align 4
+  %sc1 = sext i32 %sc1_32 to i64
+  %sl2 = sext i32 %sl2_32 to i64
+  %sc2 = sext i32 %sc2_32 to i64
+  call void @io_write_cstr(i32 1, ptr @.str_span_col1)
+  call void @io_write_i64(i32 1, i64 %sc1)
+  call void @io_write_cstr(i32 1, ptr @.str_span_to)
+  call void @io_write_i64(i32 1, i64 %sl2)
+  call void @io_write_cstr(i32 1, ptr @.str_span_col1)
+  call void @io_write_i64(i32 1, i64 %sc2)
+  br label %hdr_named_tail
+
+hdr_named_tail:
   call void @io_write_cstr(i32 1, ptr @.str_act_hdr3)
   call void @checker_print_sym(i32 1, i32 %amn_v)
   call void @io_write_cstr(i32 1, ptr @.str_act_hdr4)
@@ -951,6 +985,45 @@ entry:
 ; 0=level, 1=distinct, 2=generated, 3=diameter
 define void @checker_set_checkpoint(ptr %path) {
 entry:
+  store i64 0, ptr @g_ckpt_min, align 8
+  %isnull = icmp eq ptr %path, null
+  br i1 %isnull, label %set_path, label %chk_dig
+
+chk_dig:
+  %c0 = load i8, ptr %path, align 1
+  %z0 = icmp eq i8 %c0, 0
+  br i1 %z0, label %set_path, label %dig_loop
+
+dig_loop:
+  %i = phi i64 [ 0, %chk_dig ], [ %i1, %dig_step ]
+  %acc = phi i64 [ 0, %chk_dig ], [ %acc1, %dig_step ]
+  %cp = getelementptr inbounds i8, ptr %path, i64 %i
+  %ch = load i8, ptr %cp, align 1
+  %at_end = icmp eq i8 %ch, 0
+  br i1 %at_end, label %is_num, label %dig_chk
+
+dig_chk:
+  %ge0 = icmp uge i8 %ch, 48
+  %le9 = icmp ule i8 %ch, 57
+  %isd = and i1 %ge0, %le9
+  br i1 %isd, label %dig_step, label %set_path
+
+dig_step:
+  %d64 = zext i8 %ch to i64
+  %dv = sub i64 %d64, 48
+  %acc10 = mul i64 %acc, 10
+  %acc1 = add i64 %acc10, %dv
+  %i1 = add i64 %i, 1
+  br label %dig_loop
+
+is_num:
+  %pos = icmp sgt i64 %acc, 0
+  %mins = select i1 %pos, i64 %acc, i64 1
+  store i64 %mins, ptr @g_ckpt_min, align 8
+  store ptr @.str_default_ckpt, ptr @g_ckpt_path, align 8
+  ret void
+
+set_path:
   store ptr %path, ptr @g_ckpt_path, align 8
   ret void
 }
@@ -2449,6 +2522,9 @@ alloc_work:
   %w_idx_p    = alloca i64, align 8
   %w_len_p    = alloca i64, align 8
   %prop_fs    = alloca %FairSpec, align 8
+  %dia_chain  = alloca [16 x ptr], align 8
+  %dia_clen_p = alloca i32, align 4
+  %dia_stg_p  = alloca i32, align 4
   %outer_env = alloca %Env, align 8
   %outer_sym_p = alloca i32, align 4
   %outer_val_p = alloca ptr, align 8
@@ -2793,6 +2869,36 @@ mode_ea_act:
   br label %eval_pred_masks
 
 mode_ev:
+  store i32 0, ptr %dia_clen_p, align 4
+  %dc_ok = call i1 @checker_extract_dia_chain(ptr %mod, ptr %pbody, ptr %dia_chain, ptr %dia_clen_p, i32 0)
+  %dc_len = load i32, ptr %dia_clen_p, align 4
+  %is_deep_chain = icmp sgt i32 %dc_len, 2
+  %use_deep = and i1 %dc_ok, %is_deep_chain
+  br i1 %use_deep, label %mode_dia_chain_run, label %mode_ev_2
+
+mode_dia_chain_run:
+  %dcr_rc = call i32 @checker_check_dia_chain(
+      ptr %scratch_arena, ptr %live_arena, ptr %mod, ptr %alias_body,
+      ptr %states_arr, i64 %V, ptr %adj_off, ptr %adj_to,
+      ptr %fair_arr, i32 %fair_cnt,
+      ptr %dia_chain, i32 %dc_len,
+      ptr %allow, ptr %trigger, ptr %reach, ptr %pmask, ptr %in_scc,
+      ptr %dfn, ptr %low, ptr %on_stk, ptr %t_stk, ptr %scc_buf, ptr %bfs_q, ptr %call_u, ptr %call_e,
+      i32 %psym)
+  %dcr_v = icmp eq i32 %dcr_rc, 13
+  br i1 %dcr_v, label %dcr_ret_13, label %dcr_chk_err
+
+dcr_ret_13:
+  call void @buf_free(ptr %work_buf)
+  call void @arena_destroy(ptr %live_arena)
+  store i64 %saved_u, ptr %p_su, align 8
+  ret i32 13
+
+dcr_chk_err:
+  %dcr_err = icmp ne i32 %dcr_rc, 0
+  br i1 %dcr_err, label %prop_unsupported, label %q_iter_next
+
+mode_ev_2:
   %ev_c_ok = call i1 @checker_match_p_and_dia(ptr %c0, ptr %m9_p_all, ptr %m9_q_all)
   br i1 %ev_c_ok, label %mode_ev_nested, label %mode_ev_plain
 
@@ -6409,7 +6515,7 @@ alloc_par_fp:
   store ptr %pctrl, ptr %par_ctrl_p, align 8
   %shared_fpset = getelementptr inbounds i8, ptr %pctrl, i64 128
   store ptr %shared_fpset, ptr %fpset_p, align 8
-  %fp_rc_par = call i32 @fp_set_init_shared(ptr %shared_fpset, i64 67108864)
+  %fp_rc_par = call i32 @fp_set_init_shared(ptr %shared_fpset, i64 2097152)
   %fp_err_par = icmp slt i32 %fp_rc_par, 0
   br i1 %fp_err_par, label %err_oom_early, label %alloc_par_front
 
@@ -7039,6 +7145,22 @@ par_check_err:
   br i1 %is_ok, label %par_advance, label %par_handle_err
 
 par_advance:
+  ; Grow shared FpSet at level barrier when load factor >= 70% (all workers parked!)
+  %fp_cap_p = getelementptr inbounds %FpSet, ptr %fpset, i32 0, i32 1
+  %fp_cnt_p = getelementptr inbounds %FpSet, ptr %fpset, i32 0, i32 2
+  %fp_cap = load i64, ptr %fp_cap_p, align 8
+  %fp_cnt = load i64, ptr %fp_cnt_p, align 8
+  %c10 = mul i64 %fp_cnt, 10
+  %k7  = mul i64 %fp_cap, 7
+  %need_fp_grow = icmp sge i64 %c10, %k7
+  br i1 %need_fp_grow, label %par_grow_fp, label %par_adv_done
+
+par_grow_fp:
+  %fpg_rc = call i32 @fp_set_grow_shared(ptr %fpset)
+  %fpg_err = icmp slt i32 %fpg_rc, 0
+  br i1 %fpg_err, label %exit_oom, label %par_adv_done
+
+par_adv_done:
   store i64 %cur_dist, ptr %head_p, align 8
   br label %bfs_loop
 
@@ -7319,7 +7441,7 @@ bfs_complete:
   br i1 %graph_post, label %do_graph_post, label %after_graph_post
 
 do_graph_post:
-  %gp_rc = call i32 @checker_graph_pass(ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %next_node, ptr %states_buf, i64 %fin_dist, ptr %fpidx_map, ptr %edge_u_buf, ptr %edge_v_buf)
+  %gp_rc = call i32 @checker_graph_pass_par(ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %next_node, ptr %states_buf, i64 %fin_dist, ptr %fpidx_map, ptr %edge_u_buf, ptr %edge_v_buf, i32 %workers)
   %gp_viol = icmp ne i32 %gp_rc, 0
   br i1 %gp_viol, label %gp_failed, label %after_graph_post
 
@@ -10583,4 +10705,837 @@ s_val:
   call void @io_write_i64(i32 1, i64 %secs)
   call void @io_write_cstr(i32 1, ptr @.str_fin_s)
   ret void
+}
+
+
+; =============================================================================
+; Parallel Post-BFS Transition Graph Pass (@checker_graph_pass_par)
+; Expands all N states in parallel across W forked workers into per-worker
+; MAP_SHARED edge slabs (zero lock contention!), then merges into CSR edge_u/v.
+; =============================================================================
+; par_ctx words (i64):
+;   0: fmap, 1: slab_base (i64 pairs u,v), 2: edge_cnt_ptr, 3: cur_idx,
+;   4: mod, 5: cfg, 6: scratch, 7: cur_st, 8: gctl, 9: slab_cap_edges
+define internal i32 @checker_graph_par_cb(ptr %ctx, ptr %nxt_st) {
+entry:
+  %c0 = getelementptr inbounds i64, ptr %ctx, i64 0
+  %c1 = getelementptr inbounds i64, ptr %ctx, i64 1
+  %c2 = getelementptr inbounds i64, ptr %ctx, i64 2
+  %c3 = getelementptr inbounds i64, ptr %ctx, i64 3
+  %c4 = getelementptr inbounds i64, ptr %ctx, i64 4
+  %c5 = getelementptr inbounds i64, ptr %ctx, i64 5
+  %c6 = getelementptr inbounds i64, ptr %ctx, i64 6
+  %c7 = getelementptr inbounds i64, ptr %ctx, i64 7
+  %c8 = getelementptr inbounds i64, ptr %ctx, i64 8
+  %c9 = getelementptr inbounds i64, ptr %ctx, i64 9
+  %fmap = load ptr, ptr %c0, align 8
+  %slab = load ptr, ptr %c1, align 8
+  %ecp  = load ptr, ptr %c2, align 8
+  %cur_idx = load i64, ptr %c3, align 8
+  %mod  = load ptr, ptr %c4, align 8
+  %cfg  = load ptr, ptr %c5, align 8
+  %sc   = load ptr, ptr %c6, align 8
+  %cur_st = load ptr, ptr %c7, align 8
+  %gctl = load ptr, ptr %c8, align 8
+  %cap  = load i64, ptr %c9, align 8
+  %vsym_l = alloca i32, align 4
+  store i32 0, ptr %vsym_l, align 4
+
+  %crc = call i32 @checker_check_constraints(ptr %sc, ptr %mod, ptr %cfg, ptr %nxt_st)
+  %c_ok = icmp eq i32 %crc, 1
+  br i1 %c_ok, label %chk_ap, label %ret0
+
+chk_ap:
+  %apc = call i32 @checker_check_action_props(ptr %sc, ptr %mod, ptr %cfg, ptr %cur_st, ptr %nxt_st, ptr %vsym_l)
+  %ap_v = icmp eq i32 %apc, 1
+  br i1 %ap_v, label %on_viol, label %chk_ap_e
+
+chk_ap_e:
+  %ap_e = icmp slt i32 %apc, 0
+  br i1 %ap_e, label %on_err, label %rec_edge
+
+rec_edge:
+  %nfp_p = getelementptr inbounds %State, ptr %nxt_st, i32 0, i32 3
+  %nfp = load i64, ptr %nfp_p, align 8
+  %j = call i64 @fpidx_get(ptr %fmap, i64 %nfp)
+  %found = icmp sge i64 %j, 0
+  br i1 %found, label %push, label %ret0
+
+push:
+  %ec = load i64, ptr %ecp, align 8
+  %fit = icmp slt i64 %ec, %cap
+  br i1 %fit, label %do_push, label %on_err
+
+do_push:
+  %off = shl i64 %ec, 1
+  %off1 = add i64 %off, 1
+  %up = getelementptr inbounds i64, ptr %slab, i64 %off
+  %vp = getelementptr inbounds i64, ptr %slab, i64 %off1
+  store i64 %cur_idx, ptr %up, align 8
+  store i64 %j, ptr %vp, align 8
+  %ec1 = add i64 %ec, 1
+  store i64 %ec1, ptr %ecp, align 8
+  br label %ret0
+
+on_viol:
+  %e1 = getelementptr inbounds i64, ptr %gctl, i64 1
+  %cx = cmpxchg ptr %e1, i64 0, i64 13 acq_rel monotonic
+  %won = extractvalue { i64, i1 } %cx, 1
+  br i1 %won, label %st_viol, label %ret1
+st_viol:
+  %vs32 = load i32, ptr %vsym_l, align 4
+  %vs64 = sext i32 %vs32 to i64
+  %e2 = getelementptr inbounds i64, ptr %gctl, i64 2
+  %e3 = getelementptr inbounds i64, ptr %gctl, i64 3
+  store i64 %vs64, ptr %e2, align 8
+  store i64 %cur_idx, ptr %e3, align 8
+  br label %ret1
+
+on_err:
+  %ee1 = getelementptr inbounds i64, ptr %gctl, i64 1
+  %cxe = cmpxchg ptr %ee1, i64 0, i64 75 acq_rel monotonic
+  br label %ret1
+
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define internal void @checker_graph_par_worker(
+    i64 %wid, ptr %sc, ptr %mod, ptr %cfg, ptr %next_node,
+    ptr %data, i64 %N, ptr %fmap, ptr %gctl, ptr %slab, i64 %slab_cap) {
+entry:
+  %ctx = alloca [10 x i64], align 8
+  %c0 = getelementptr inbounds i64, ptr %ctx, i64 0
+  %c1 = getelementptr inbounds i64, ptr %ctx, i64 1
+  %c2 = getelementptr inbounds i64, ptr %ctx, i64 2
+  %c3 = getelementptr inbounds i64, ptr %ctx, i64 3
+  %c4 = getelementptr inbounds i64, ptr %ctx, i64 4
+  %c5 = getelementptr inbounds i64, ptr %ctx, i64 5
+  %c6 = getelementptr inbounds i64, ptr %ctx, i64 6
+  %c7 = getelementptr inbounds i64, ptr %ctx, i64 7
+  %c8 = getelementptr inbounds i64, ptr %ctx, i64 8
+  %c9 = getelementptr inbounds i64, ptr %ctx, i64 9
+  %ec_idx = add i64 %wid, 4
+  %ecp = getelementptr inbounds i64, ptr %gctl, i64 %ec_idx
+  store i64 0, ptr %ecp, align 8
+  store ptr %fmap, ptr %c0, align 8
+  store ptr %slab, ptr %c1, align 8
+  store ptr %ecp, ptr %c2, align 8
+  store ptr %mod, ptr %c4, align 8
+  store ptr %cfg, ptr %c5, align 8
+  store ptr %sc, ptr %c6, align 8
+  store ptr %gctl, ptr %c8, align 8
+  store i64 %slab_cap, ptr %c9, align 8
+  %e1 = getelementptr inbounds i64, ptr %gctl, i64 1
+  br label %chunk_loop
+
+chunk_loop:
+  %ev = load atomic i64, ptr %e1 acquire, align 8
+  %has_err = icmp ne i64 %ev, 0
+  br i1 %has_err, label %done, label %grab
+
+grab:
+  %start = atomicrmw add ptr %gctl, i64 64 monotonic, align 8
+  %at_end = icmp sge i64 %start, %N
+  br i1 %at_end, label %done, label %prep_chunk
+
+prep_chunk:
+  %end0 = add i64 %start, 64
+  %gt_n = icmp sgt i64 %end0, %N
+  %end = select i1 %gt_n, i64 %N, i64 %end0
+  br label %st_loop
+
+st_loop:
+  %i = phi i64 [ %start, %prep_chunk ], [ %i_n, %st_cont ]
+  %sp = getelementptr inbounds ptr, ptr %data, i64 %i
+  %st = load ptr, ptr %sp, align 8
+  store i64 %i, ptr %c3, align 8
+  store ptr %st, ptr %c7, align 8
+  %nn = call i64 @eval_next_cb(ptr %sc, ptr %mod, ptr %next_node, ptr %st, ptr @checker_graph_par_cb, ptr %ctx)
+  call void @eval_clear_state_cache()
+  call void @arena_reset(ptr %sc)
+  %ev2 = load atomic i64, ptr %e1 acquire, align 8
+  %err2 = icmp ne i64 %ev2, 0
+  br i1 %err2, label %done, label %st_cont
+
+st_cont:
+  %i_n = add i64 %i, 1
+  %more = icmp slt i64 %i_n, %end
+  br i1 %more, label %st_loop, label %chunk_loop
+
+done:
+  ret void
+}
+
+define internal i32 @checker_graph_pass_par(
+    ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr %alias_body,
+    ptr %next_node, ptr %states_buf, i64 %N, ptr %fmap, ptr %eu, ptr %ev, i32 %workers) {
+entry:
+  %use_par1 = icmp sgt i32 %workers, 1
+  %use_par2 = icmp sge i64 %N, 256
+  %has_nxt  = icmp ne ptr %next_node, null
+  %up12 = and i1 %use_par1, %use_par2
+  %do_par = and i1 %up12, %has_nxt
+  br i1 %do_par, label %par_init, label %seq_fallback
+
+seq_fallback:
+  %seq_rc = call i32 @checker_graph_pass(ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %next_node, ptr %states_buf, i64 %N, ptr %fmap, ptr %eu, ptr %ev)
+  ret i32 %seq_rc
+
+par_init:
+  %w64_0 = sext i32 %workers to i64
+  %w_gt16 = icmp sgt i64 %w64_0, 16
+  %W = select i1 %w_gt16, i64 16, i64 %w64_0
+  %sb_dp = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 0
+  %data = load ptr, ptr %sb_dp, align 8
+  ; Fill fpidx_map once in parent (read-only across all forked workers!)
+  br label %fill_loop
+
+fill_loop:
+  %fi = phi i64 [ 0, %par_init ], [ %fi_n, %fill_loop ]
+  %fsp = getelementptr inbounds ptr, ptr %data, i64 %fi
+  %fst = load ptr, ptr %fsp, align 8
+  %ffp_p = getelementptr inbounds %State, ptr %fst, i32 0, i32 3
+  %ffp = load i64, ptr %ffp_p, align 8
+  call void @fpidx_put(ptr %fmap, i64 %ffp, i64 %fi)
+  %fi_n = add i64 %fi, 1
+  %fmore = icmp slt i64 %fi_n, %N
+  br i1 %fmore, label %fill_loop, label %alloc_shared
+
+alloc_shared:
+  %gctl = call ptr @sys_mmap_shared(i64 4096)
+  %gctl_null = icmp eq ptr %gctl, null
+  br i1 %gctl_null, label %seq_fallback, label %alloc_slabs
+
+alloc_slabs:
+  ; 128 MB per worker = 8,388,608 edges per worker (demand-paged MAP_SHARED)
+  %slabs = alloca [16 x ptr], align 8
+  %pids  = alloca [16 x i32], align 4
+  br label %as_loop
+
+as_loop:
+  %ai = phi i64 [ 0, %alloc_slabs ], [ %ai_n, %as_ok ]
+  %sl = call ptr @sys_mmap_shared(i64 134217728)
+  %sl_null = icmp eq ptr %sl, null
+  br i1 %sl_null, label %as_fail, label %as_ok
+
+as_ok:
+  %sl_slot = getelementptr inbounds ptr, ptr %slabs, i64 %ai
+  store ptr %sl, ptr %sl_slot, align 8
+  %ai_n = add i64 %ai, 1
+  %amore = icmp slt i64 %ai_n, %W
+  br i1 %amore, label %as_loop, label %fork_workers
+
+as_fail:
+  %af_has = icmp sgt i64 %ai, 0
+  br i1 %af_has, label %af_loop, label %af_ctl
+
+af_loop:
+  %afi = phi i64 [ 0, %as_fail ], [ %afi_n, %af_loop ]
+  %af_s = getelementptr inbounds ptr, ptr %slabs, i64 %afi
+  %af_p = load ptr, ptr %af_s, align 8
+  call i32 @sys_munmap(ptr %af_p, i64 134217728)
+  %afi_n = add i64 %afi, 1
+  %af_m = icmp slt i64 %afi_n, %ai
+  br i1 %af_m, label %af_loop, label %af_ctl
+
+af_ctl:
+  call i32 @sys_munmap(ptr %gctl, i64 4096)
+  br label %seq_fallback
+
+fork_workers:
+  call void @io_flush_all()
+  br label %fk_loop
+
+fk_loop:
+  %wi = phi i64 [ 1, %fork_workers ], [ %wi_n, %fk_parent ]
+  %pid = call i32 @sys_fork()
+  %is_ch = icmp eq i32 %pid, 0
+  br i1 %is_ch, label %fk_child, label %fk_parent
+
+fk_child:
+  %ch_sl_p = getelementptr inbounds ptr, ptr %slabs, i64 %wi
+  %ch_sl = load ptr, ptr %ch_sl_p, align 8
+  call void @checker_graph_par_worker(i64 %wi, ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %next_node, ptr %data, i64 %N, ptr %fmap, ptr %gctl, ptr %ch_sl, i64 8388608)
+  call void @sys_exit(i32 0)
+  unreachable
+
+fk_parent:
+  %pid_s = getelementptr inbounds i32, ptr %pids, i64 %wi
+  store i32 %pid, ptr %pid_s, align 4
+  %wi_n = add i64 %wi, 1
+  %wmore = icmp slt i64 %wi_n, %W
+  br i1 %wmore, label %fk_loop, label %run_parent
+
+run_parent:
+  %p0_sl = load ptr, ptr %slabs, align 8
+  call void @checker_graph_par_worker(i64 0, ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %next_node, ptr %data, i64 %N, ptr %fmap, ptr %gctl, ptr %p0_sl, i64 8388608)
+  br label %wait_loop
+
+wait_loop:
+  %rj = phi i64 [ 1, %run_parent ], [ %rj_n, %wait_cont ]
+  %rp_s = getelementptr inbounds i32, ptr %pids, i64 %rj
+  %rpid = load i32, ptr %rp_s, align 4
+  %r_ok = icmp sgt i32 %rpid, 0
+  br i1 %r_ok, label %do_wait, label %wait_cont
+
+do_wait:
+  call i32 @sys_wait4(i32 %rpid, ptr null)
+  br label %wait_cont
+
+wait_cont:
+  %rj_n = add i64 %rj, 1
+  %rmore = icmp slt i64 %rj_n, %W
+  br i1 %rmore, label %wait_loop, label %check_res
+
+check_res:
+  %e1_p = getelementptr inbounds i64, ptr %gctl, i64 1
+  %err_v = load i64, ptr %e1_p, align 8
+  %had_err = icmp ne i64 %err_v, 0
+  br i1 %had_err, label %par_err, label %merge_edges
+
+merge_edges:
+  br label %mw_loop
+
+mw_loop:
+  %mw = phi i64 [ 0, %merge_edges ], [ %mw_n, %mw_cont ]
+  %mec_idx = add i64 %mw, 4
+  %mec_p = getelementptr inbounds i64, ptr %gctl, i64 %mec_idx
+  %mec = load i64, ptr %mec_p, align 8
+  %mhas = icmp sgt i64 %mec, 0
+  br i1 %mhas, label %me_init, label %mw_cont
+
+me_init:
+  %msl_p = getelementptr inbounds ptr, ptr %slabs, i64 %mw
+  %msl = load ptr, ptr %msl_p, align 8
+  br label %me_loop
+
+me_loop:
+  %ei = phi i64 [ 0, %me_init ], [ %ei_n, %me_loop ]
+  %o0 = shl i64 %ei, 1
+  %o1 = add i64 %o0, 1
+  %u_p = getelementptr inbounds i64, ptr %msl, i64 %o0
+  %v_p = getelementptr inbounds i64, ptr %msl, i64 %o1
+  %uv = load i64, ptr %u_p, align 8
+  %vv = load i64, ptr %v_p, align 8
+  call i32 @buf_push_i64(ptr %eu, i64 %uv)
+  call i32 @buf_push_i64(ptr %ev, i64 %vv)
+  %ei_n = add i64 %ei, 1
+  %emore = icmp slt i64 %ei_n, %mec
+  br i1 %emore, label %me_loop, label %mw_cont
+
+mw_cont:
+  %mw_n = add i64 %mw, 1
+  %mwmore = icmp slt i64 %mw_n, %W
+  br i1 %mwmore, label %mw_loop, label %cleanup_ok
+
+par_err:
+  %is13 = icmp eq i64 %err_v, 13
+  br i1 %is13, label %par_report_13, label %cleanup_75
+
+par_report_13:
+  %e2_p = getelementptr inbounds i64, ptr %gctl, i64 2
+  %e3_p = getelementptr inbounds i64, ptr %gctl, i64 3
+  %vs64 = load i64, ptr %e2_p, align 8
+  %vs32 = trunc i64 %vs64 to i32
+  %vp_idx = load i64, ptr %e3_p, align 8
+  call void @checker_tool_start(i64 2110, i64 1)
+  call void @io_write_cstr(i32 1, ptr @.str_err_actprop1)
+  call void @checker_print_sym(i32 1, i32 %vs32)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv2)
+  call void @checker_tool_end(i64 2110)
+  call void @checker_tool_start(i64 2121, i64 4)
+  call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
+  call void @checker_tool_end(i64 2121)
+  call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %data, i64 %vp_idx)
+  br label %cleanup_13
+
+cleanup_ok:
+  br label %cleanup_all
+cleanup_13:
+  br label %cleanup_all
+cleanup_75:
+  br label %cleanup_all
+
+cleanup_all:
+  %rc_fin = phi i32 [ 0, %cleanup_ok ], [ 12, %cleanup_13 ], [ 75, %cleanup_75 ]
+  br label %unmap_loop
+
+unmap_loop:
+  %ui = phi i64 [ 0, %cleanup_all ], [ %ui_n, %unmap_loop ]
+  %us_p = getelementptr inbounds ptr, ptr %slabs, i64 %ui
+  %us = load ptr, ptr %us_p, align 8
+  call i32 @sys_munmap(ptr %us, i64 134217728)
+  %ui_n = add i64 %ui, 1
+  %umore = icmp slt i64 %ui_n, %W
+  br i1 %umore, label %unmap_loop, label %unmap_ctl
+
+unmap_ctl:
+  call i32 @sys_munmap(ptr %gctl, i64 4096)
+  ret i32 %rc_fin
+}
+
+; =============================================================================
+; Deeply Nested Diamond Chain: <>(P0 /\ <>(P1 /\ ... /\ <>P_{K-1}))
+; =============================================================================
+define internal i1 @checker_extract_dia_chain(ptr %mod, ptr %node, ptr %preds, ptr %cnt_p, i32 %depth) {
+entry:
+  %a_p = alloca ptr, align 8
+  %b_p = alloca ptr, align 8
+  %tood = icmp sge i32 %depth, 16
+  br i1 %tood, label %no, label %chk_dia
+chk_dia:
+  %inner = call ptr @checker_tchild(ptr %node, i32 9)
+  %is_d = icmp ne ptr %inner, null
+  br i1 %is_d, label %chk_split, label %no
+chk_split:
+  %is_conj = call i1 @checker_split_conj2(ptr %inner, ptr %a_p, ptr %b_p)
+  br i1 %is_conj, label %try_conj, label %base_leaf
+try_conj:
+  %a = load ptr, ptr %a_p, align 8
+  %b = load ptr, ptr %b_p, align 8
+  %a_ht = call i1 @checker_has_temporal(ptr %mod, ptr %a, i32 0)
+  %b_is_d = call ptr @checker_tchild(ptr %b, i32 9)
+  %b_ok = icmp ne ptr %b_is_d, null
+  %a_pure = xor i1 %a_ht, true
+  %ab_ok = and i1 %a_pure, %b_ok
+  br i1 %ab_ok, label %push_a_rec_b, label %try_rev
+push_a_rec_b:
+  %c0 = load i32, ptr %cnt_p, align 4
+  %c0_64 = sext i32 %c0 to i64
+  %s0 = getelementptr inbounds ptr, ptr %preds, i64 %c0_64
+  store ptr %a, ptr %s0, align 8
+  %c1 = add i32 %c0, 1
+  store i32 %c1, ptr %cnt_p, align 4
+  %d1 = add i32 %depth, 1
+  %r1 = call i1 @checker_extract_dia_chain(ptr %mod, ptr %b, ptr %preds, ptr %cnt_p, i32 %d1)
+  ret i1 %r1
+try_rev:
+  %b_ht = call i1 @checker_has_temporal(ptr %mod, ptr %b, i32 0)
+  %a_is_d = call ptr @checker_tchild(ptr %a, i32 9)
+  %a_ok = icmp ne ptr %a_is_d, null
+  %b_pure = xor i1 %b_ht, true
+  %ba_ok = and i1 %b_pure, %a_ok
+  br i1 %ba_ok, label %push_b_rec_a, label %base_leaf
+push_b_rec_a:
+  %rc0 = load i32, ptr %cnt_p, align 4
+  %rc0_64 = sext i32 %rc0 to i64
+  %rs0 = getelementptr inbounds ptr, ptr %preds, i64 %rc0_64
+  store ptr %b, ptr %rs0, align 8
+  %rc1 = add i32 %rc0, 1
+  store i32 %rc1, ptr %cnt_p, align 4
+  %rd1 = add i32 %depth, 1
+  %rr1 = call i1 @checker_extract_dia_chain(ptr %mod, ptr %a, ptr %preds, ptr %cnt_p, i32 %rd1)
+  ret i1 %rr1
+base_leaf:
+  %in_ht = call i1 @checker_has_temporal(ptr %mod, ptr %inner, i32 0)
+  br i1 %in_ht, label %no, label %push_last
+push_last:
+  %lc0 = load i32, ptr %cnt_p, align 4
+  %lc0_64 = sext i32 %lc0 to i64
+  %ls0 = getelementptr inbounds ptr, ptr %preds, i64 %lc0_64
+  store ptr %inner, ptr %ls0, align 8
+  %lc1 = add i32 %lc0, 1
+  store i32 %lc1, ptr %cnt_p, align 4
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; Evaluates <>(P[0] /\ <>(P[1] /\ ... /\ <>P[K-1])) via K-stage reachability + Tarjan SCC!
+define internal i32 @checker_check_dia_chain(
+    ptr %scratch_arena, ptr %live_arena, ptr %mod, ptr %alias_body,
+    ptr %states_arr, i64 %V, ptr %adj_off, ptr %adj_to,
+    ptr %fair_arr, i32 %fair_cnt,
+    ptr %preds, i32 %K,
+    ptr %allow, ptr %trigger, ptr %reach, ptr %pmask, ptr %in_scc,
+    ptr %dfn, ptr %low, ptr %on_stk, ptr %t_stk, ptr %scc_buf, ptr %bfs_q, ptr %call_u, ptr %call_e,
+    i32 %psym) {
+entry:
+  %env = alloca %Env, align 8
+  %q_head_p = alloca i64, align 8
+  %q_tail_p = alloca i64, align 8
+  %t_timer_p = alloca i64, align 8
+  %t_top_p = alloca i64, align 8
+  %c_sp_p = alloca i64, align 8
+  %p_su = getelementptr inbounds %Arena, ptr %scratch_arena, i32 0, i32 1
+  ; Seed initial states into trigger[] for stage 0
+  br label %init_seed
+
+init_seed:
+  %si = phi i64 [ 0, %entry ], [ %si_n, %init_seed ]
+  %ssp = getelementptr inbounds ptr, ptr %states_arr, i64 %si
+  %sst = load ptr, ptr %ssp, align 8
+  %spp = getelementptr inbounds %State, ptr %sst, i32 0, i32 4
+  %spar = load i64, ptr %spp, align 8
+  %is_i = icmp slt i64 %spar, 0
+  %iv = zext i1 %is_i to i8
+  %stp = getelementptr inbounds i8, ptr %trigger, i64 %si
+  store i8 %iv, ptr %stp, align 1
+  %si_n = add i64 %si, 1
+  %sm = icmp slt i64 %si_n, %V
+  br i1 %sm, label %init_seed, label %stage_loop
+
+stage_loop:
+  %stg = phi i32 [ 0, %init_seed ], [ %stg_n, %stage_next ]
+  %stg64 = sext i32 %stg to i64
+  %pp_slot = getelementptr inbounds ptr, ptr %preds, i64 %stg64
+  %pred = load ptr, ptr %pp_slot, align 8
+  ; 1. Evaluate pred on all states: pmask[u] = P[stg](u), allow[u] = !P[stg](u)
+  br label %eval_loop
+
+eval_loop:
+  %ei = phi i64 [ 0, %stage_loop ], [ %ei_n, %eval_ok ]
+  %esp = getelementptr inbounds ptr, ptr %states_arr, i64 %ei
+  %est = load ptr, ptr %esp, align 8
+  %su = load i64, ptr %p_su, align 8
+  call void @checker_init_env(ptr %env, ptr %mod, ptr %est)
+  %rc = call i32 @eval_bool(ptr %scratch_arena, ptr %env, ptr %pred)
+  call void @eval_clear_state_cache()
+  store i64 %su, ptr %p_su, align 8
+  %r_err = icmp slt i32 %rc, 0
+  br i1 %r_err, label %ret_err, label %eval_ok
+
+eval_ok:
+  %pt = icmp eq i32 %rc, 1
+  %pf = xor i1 %pt, true
+  %pmv = zext i1 %pt to i8
+  %alv = zext i1 %pf to i8
+  %pmp = getelementptr inbounds i8, ptr %pmask, i64 %ei
+  %alp = getelementptr inbounds i8, ptr %allow, i64 %ei
+  %rp  = getelementptr inbounds i8, ptr %reach, i64 %ei
+  %dfp = getelementptr inbounds i64, ptr %dfn, i64 %ei
+  %osp = getelementptr inbounds i8, ptr %on_stk, i64 %ei
+  store i8 %pmv, ptr %pmp, align 1
+  store i8 %alv, ptr %alp, align 1
+  store i8 0, ptr %rp, align 1
+  store i64 0, ptr %dfp, align 8
+  store i8 0, ptr %osp, align 1
+  %ei_n = add i64 %ei, 1
+  %em = icmp slt i64 %ei_n, %V
+  br i1 %em, label %eval_loop, label %bfs_init
+
+bfs_init:
+  ; 2. BFS from trigger[] through allow[] (!P[stg]), marking BOTH reached !P[stg] AND boundary P[stg] in reach[]!
+  store i64 0, ptr %q_head_p, align 8
+  store i64 0, ptr %q_tail_p, align 8
+  br label %seed_q
+
+seed_q:
+  %sqi = phi i64 [ 0, %bfs_init ], [ %sqi_n, %seed_q_c ]
+  %sqt_p = getelementptr inbounds i8, ptr %trigger, i64 %sqi
+  %sqt = load i8, ptr %sqt_p, align 1
+  %sq_ok = icmp ne i8 %sqt, 0
+  br i1 %sq_ok, label %seed_q_mark, label %seed_q_c
+
+seed_q_mark:
+  %sqr_p = getelementptr inbounds i8, ptr %reach, i64 %sqi
+  store i8 1, ptr %sqr_p, align 1
+  %sqa_p = getelementptr inbounds i8, ptr %allow, i64 %sqi
+  %sqa = load i8, ptr %sqa_p, align 1
+  %sq_exp = icmp ne i8 %sqa, 0
+  br i1 %sq_exp, label %seed_q_push, label %seed_q_c
+
+seed_q_push:
+  %qt0 = load i64, ptr %q_tail_p, align 8
+  %qs0 = getelementptr inbounds i64, ptr %bfs_q, i64 %qt0
+  store i64 %sqi, ptr %qs0, align 8
+  %qt1 = add i64 %qt0, 1
+  store i64 %qt1, ptr %q_tail_p, align 8
+  br label %seed_q_c
+
+seed_q_c:
+  %sqi_n = add i64 %sqi, 1
+  %sqm = icmp slt i64 %sqi_n, %V
+  br i1 %sqm, label %seed_q, label %bfs_loop
+
+bfs_loop:
+  %qh = load i64, ptr %q_head_p, align 8
+  %qt = load i64, ptr %q_tail_p, align 8
+  %bm = icmp slt i64 %qh, %qt
+  br i1 %bm, label %bfs_pop, label %tarjan_init
+
+bfs_pop:
+  %qu_p = getelementptr inbounds i64, ptr %bfs_q, i64 %qh
+  %qu = load i64, ptr %qu_p, align 8
+  %qh1 = add i64 %qh, 1
+  store i64 %qh1, ptr %q_head_p, align 8
+  %ao0 = getelementptr inbounds i64, ptr %adj_off, i64 %qu
+  %qu1 = add i64 %qu, 1
+  %ao1 = getelementptr inbounds i64, ptr %adj_off, i64 %qu1
+  %es = load i64, ptr %ao0, align 8
+  %ee = load i64, ptr %ao1, align 8
+  %he = icmp slt i64 %es, %ee
+  br i1 %he, label %be_loop, label %bfs_loop
+
+be_loop:
+  %bei = phi i64 [ %es, %bfs_pop ], [ %bei_n, %be_c ]
+  %bwp = getelementptr inbounds i64, ptr %adj_to, i64 %bei
+  %bw = load i64, ptr %bwp, align 8
+  %bwr = getelementptr inbounds i8, ptr %reach, i64 %bw
+  %bwrv = load i8, ptr %bwr, align 1
+  %bw_new = icmp eq i8 %bwrv, 0
+  br i1 %bw_new, label %be_mark, label %be_c
+
+be_mark:
+  store i8 1, ptr %bwr, align 1
+  %bwa_p = getelementptr inbounds i8, ptr %allow, i64 %bw
+  %bwa = load i8, ptr %bwa_p, align 1
+  %bw_al = icmp ne i8 %bwa, 0
+  br i1 %bw_al, label %be_push, label %be_c
+
+be_push:
+  %bqt = load i64, ptr %q_tail_p, align 8
+  %bqs = getelementptr inbounds i64, ptr %bfs_q, i64 %bqt
+  store i64 %bw, ptr %bqs, align 8
+  %bqt1 = add i64 %bqt, 1
+  store i64 %bqt1, ptr %q_tail_p, align 8
+  br label %be_c
+
+be_c:
+  %bei_n = add i64 %bei, 1
+  %bem = icmp slt i64 %bei_n, %ee
+  br i1 %bem, label %be_loop, label %bfs_loop
+
+tarjan_init:
+  ; 3. Iterative Tarjan SCC in allow[] (!P[stg]): any fair SCC intersecting reach[] violates!
+  store i64 0, ptr %t_timer_p, align 8
+  store i64 0, ptr %t_top_p, align 8
+  br label %tr_loop
+
+tr_loop:
+  %ru = phi i64 [ 0, %tarjan_init ], [ %ru_n, %tr_cont ]
+  %ra_p = getelementptr inbounds i8, ptr %allow, i64 %ru
+  %ra = load i8, ptr %ra_p, align 1
+  %rr_p = getelementptr inbounds i8, ptr %reach, i64 %ru
+  %rr = load i8, ptr %rr_p, align 1
+  %rd_p = getelementptr inbounds i64, ptr %dfn, i64 %ru
+  %rd = load i64, ptr %rd_p, align 8
+  %ok1 = icmp ne i8 %ra, 0
+  %ok2 = icmp ne i8 %rr, 0
+  %ok3 = icmp eq i64 %rd, 0
+  %ok12 = and i1 %ok1, %ok2
+  %go = and i1 %ok12, %ok3
+  br i1 %go, label %td_init, label %tr_cont
+
+td_init:
+  %tm0 = load i64, ptr %t_timer_p, align 8
+  %tm1 = add i64 %tm0, 1
+  store i64 %tm1, ptr %t_timer_p, align 8
+  store i64 %tm1, ptr %rd_p, align 8
+  %rl_p = getelementptr inbounds i64, ptr %low, i64 %ru
+  store i64 %tm1, ptr %rl_p, align 8
+  %ros_p = getelementptr inbounds i8, ptr %on_stk, i64 %ru
+  store i8 1, ptr %ros_p, align 1
+  %tt0 = load i64, ptr %t_top_p, align 8
+  %ts0 = getelementptr inbounds i64, ptr %t_stk, i64 %tt0
+  store i64 %ru, ptr %ts0, align 8
+  %tt1 = add i64 %tt0, 1
+  store i64 %tt1, ptr %t_top_p, align 8
+  %rao0 = getelementptr inbounds i64, ptr %adj_off, i64 %ru
+  %re0 = load i64, ptr %rao0, align 8
+  store i64 %ru, ptr %call_u, align 8
+  store i64 %re0, ptr %call_e, align 8
+  store i64 1, ptr %c_sp_p, align 8
+  br label %td_loop
+
+td_loop:
+  %csp = load i64, ptr %c_sp_p, align 8
+  %hf = icmp sgt i64 %csp, 0
+  br i1 %hf, label %td_top, label %tr_cont
+
+td_top:
+  %ctop = sub i64 %csp, 1
+  %cup = getelementptr inbounds i64, ptr %call_u, i64 %ctop
+  %cep = getelementptr inbounds i64, ptr %call_e, i64 %ctop
+  %cu = load i64, ptr %cup, align 8
+  %ce = load i64, ptr %cep, align 8
+  %cu1 = add i64 %cu, 1
+  %ce_ep = getelementptr inbounds i64, ptr %adj_off, i64 %cu1
+  %ce_e = load i64, ptr %ce_ep, align 8
+  %el = icmp slt i64 %ce, %ce_e
+  br i1 %el, label %td_edge, label %td_fin
+
+td_edge:
+  %ce1 = add i64 %ce, 1
+  store i64 %ce1, ptr %cep, align 8
+  %cwp = getelementptr inbounds i64, ptr %adj_to, i64 %ce
+  %cw = load i64, ptr %cwp, align 8
+  %cwa_p = getelementptr inbounds i8, ptr %allow, i64 %cw
+  %cwa = load i8, ptr %cwa_p, align 1
+  %cwal = icmp ne i8 %cwa, 0
+  br i1 %cwal, label %td_chkw, label %td_loop
+
+td_chkw:
+  %cwd_p = getelementptr inbounds i64, ptr %dfn, i64 %cw
+  %cwd = load i64, ptr %cwd_p, align 8
+  %unv = icmp eq i64 %cwd, 0
+  br i1 %unv, label %td_pushw, label %td_be
+
+td_pushw:
+  %tma = load i64, ptr %t_timer_p, align 8
+  %tmb = add i64 %tma, 1
+  store i64 %tmb, ptr %t_timer_p, align 8
+  store i64 %tmb, ptr %cwd_p, align 8
+  %cwlp = getelementptr inbounds i64, ptr %low, i64 %cw
+  store i64 %tmb, ptr %cwlp, align 8
+  %cwosp = getelementptr inbounds i8, ptr %on_stk, i64 %cw
+  store i8 1, ptr %cwosp, align 1
+  %tta = load i64, ptr %t_top_p, align 8
+  %tsa = getelementptr inbounds i64, ptr %t_stk, i64 %tta
+  store i64 %cw, ptr %tsa, align 8
+  %ttb = add i64 %tta, 1
+  store i64 %ttb, ptr %t_top_p, align 8
+  %wao = getelementptr inbounds i64, ptr %adj_off, i64 %cw
+  %we0 = load i64, ptr %wao, align 8
+  %ncup = getelementptr inbounds i64, ptr %call_u, i64 %csp
+  %ncep = getelementptr inbounds i64, ptr %call_e, i64 %csp
+  store i64 %cw, ptr %ncup, align 8
+  store i64 %we0, ptr %ncep, align 8
+  %csp1 = add i64 %csp, 1
+  store i64 %csp1, ptr %c_sp_p, align 8
+  br label %td_loop
+
+td_be:
+  %bosp = getelementptr inbounds i8, ptr %on_stk, i64 %cw
+  %bos = load i8, ptr %bosp, align 1
+  %ison = icmp ne i8 %bos, 0
+  br i1 %ison, label %td_updbe, label %td_loop
+
+td_updbe:
+  %culp = getelementptr inbounds i64, ptr %low, i64 %cu
+  %cul = load i64, ptr %culp, align 8
+  %ltb = icmp slt i64 %cwd, %cul
+  %nlb = select i1 %ltb, i64 %cwd, i64 %cul
+  store i64 %nlb, ptr %culp, align 8
+  br label %td_loop
+
+td_fin:
+  store i64 %ctop, ptr %c_sp_p, align 8
+  %fulp = getelementptr inbounds i64, ptr %low, i64 %cu
+  %fudp = getelementptr inbounds i64, ptr %dfn, i64 %cu
+  %ful = load i64, ptr %fulp, align 8
+  %fud = load i64, ptr %fudp, align 8
+  %hp = icmp sgt i64 %ctop, 0
+  br i1 %hp, label %td_updp, label %td_root
+
+td_updp:
+  %pi = sub i64 %ctop, 1
+  %pup = getelementptr inbounds i64, ptr %call_u, i64 %pi
+  %pu = load i64, ptr %pup, align 8
+  %plp = getelementptr inbounds i64, ptr %low, i64 %pu
+  %pl = load i64, ptr %plp, align 8
+  %ltp = icmp slt i64 %ful, %pl
+  %nlp = select i1 %ltp, i64 %ful, i64 %pl
+  store i64 %nlp, ptr %plp, align 8
+  br label %td_root
+
+td_root:
+  %isr = icmp eq i64 %ful, %fud
+  br i1 %isr, label %td_pop, label %td_loop
+
+td_pop:
+  br label %pop_loop
+
+pop_loop:
+  %ssz = phi i64 [ 0, %td_pop ], [ %ssz1, %pop_loop ]
+  %ttc = load i64, ptr %t_top_p, align 8
+  %ttm = sub i64 %ttc, 1
+  store i64 %ttm, ptr %t_top_p, align 8
+  %xp = getelementptr inbounds i64, ptr %t_stk, i64 %ttm
+  %x = load i64, ptr %xp, align 8
+  %xosp = getelementptr inbounds i8, ptr %on_stk, i64 %x
+  store i8 0, ptr %xosp, align 1
+  %xinp = getelementptr inbounds i8, ptr %in_scc, i64 %x
+  store i8 1, ptr %xinp, align 1
+  %sbs = getelementptr inbounds i64, ptr %scc_buf, i64 %ssz
+  store i64 %x, ptr %sbs, align 8
+  %ssz1 = add i64 %ssz, 1
+  %dp = icmp eq i64 %x, %cu
+  br i1 %dp, label %scc_chk, label %pop_loop
+
+scc_chk:
+  %gt1 = icmp sgt i64 %ssz1, 1
+  br i1 %gt1, label %scc_fair, label %scc_sng
+
+scc_sng:
+  %s0p = getelementptr inbounds i64, ptr %adj_off, i64 %cu
+  %s1p = getelementptr inbounds i64, ptr %adj_off, i64 %cu1
+  %ses = load i64, ptr %s0p, align 8
+  %see = load i64, ptr %s1p, align 8
+  %term = icmp eq i64 %ses, %see
+  br i1 %term, label %scc_fair, label %scc_sl
+
+scc_sl:
+  %sli = phi i64 [ %ses, %scc_sng ], [ %sli_n, %scc_sl_c ]
+  %slwp = getelementptr inbounds i64, ptr %adj_to, i64 %sli
+  %slw = load i64, ptr %slwp, align 8
+  %issl = icmp eq i64 %slw, %cu
+  br i1 %issl, label %scc_fair, label %scc_sl_c
+
+scc_sl_c:
+  %sli_n = add i64 %sli, 1
+  %slm = icmp slt i64 %sli_n, %see
+  br i1 %slm, label %scc_sl, label %scc_clr
+
+scc_fair:
+  %fok = call i32 @checker_scc_is_fair(ptr %scratch_arena, ptr %mod, ptr %states_arr, ptr %adj_off, ptr %adj_to, ptr %scc_buf, i64 %ssz1, ptr %in_scc, ptr %fair_arr, i32 %fair_cnt)
+  %isf = icmp ne i32 %fok, 0
+  br i1 %isf, label %violated, label %scc_clr
+
+violated:
+  call void @checker_tool_start(i64 2116, i64 1)
+  call void @io_write_cstr(i32 1, ptr @.str_err_prop1)
+  call void @checker_print_sym(i32 1, i32 %psym)
+  call void @io_write_cstr(i32 1, ptr @.str_err_prop2)
+  call void @checker_tool_end(i64 2116)
+  call void @checker_tool_start(i64 2121, i64 4)
+  call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
+  call void @checker_tool_end(i64 2121)
+  call void @checker_print_lasso(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %states_arr, i64 %cu, ptr %adj_off, ptr %adj_to, ptr %in_scc, i64 %V)
+  ret i32 13
+
+scc_clr:
+  %cli = phi i64 [ 0, %scc_fair ], [ 0, %scc_sl_c ], [ %cli_n, %scc_clr ]
+  %clxp = getelementptr inbounds i64, ptr %scc_buf, i64 %cli
+  %clx = load i64, ptr %clxp, align 8
+  %clin = getelementptr inbounds i8, ptr %in_scc, i64 %clx
+  store i8 0, ptr %clin, align 1
+  %cli_n = add i64 %cli, 1
+  %clm = icmp slt i64 %cli_n, %ssz1
+  br i1 %clm, label %scc_clr, label %td_loop
+
+tr_cont:
+  %ru_n = add i64 %ru, 1
+  %rum = icmp slt i64 %ru_n, %V
+  br i1 %rum, label %tr_loop, label %prep_next_stage
+
+prep_next_stage:
+  ; Next stage seeds: trigger[u] = reach[u] & pmask[u] (first-P[stg] boundary!)
+  br label %pns_loop
+
+pns_loop:
+  %ni = phi i64 [ 0, %prep_next_stage ], [ %ni_n, %pns_loop ]
+  %nrp = getelementptr inbounds i8, ptr %reach, i64 %ni
+  %npmp = getelementptr inbounds i8, ptr %pmask, i64 %ni
+  %ntp = getelementptr inbounds i8, ptr %trigger, i64 %ni
+  %nrv = load i8, ptr %nrp, align 1
+  %npmv = load i8, ptr %npmp, align 1
+  %ntv = and i8 %nrv, %npmv
+  store i8 %ntv, ptr %ntp, align 1
+  %ni_n = add i64 %ni, 1
+  %nm = icmp slt i64 %ni_n, %V
+  br i1 %nm, label %pns_loop, label %stage_next
+
+stage_next:
+  %stg_n = add i32 %stg, 1
+  %smore = icmp slt i32 %stg_n, %K
+  br i1 %smore, label %stage_loop, label %ret_ok
+
+ret_ok:
+  ret i32 0
+ret_err:
+  ret i32 75
 }

@@ -151,3 +151,28 @@ Completed an end-to-end reliability and edge-case hardening pass across runtime,
 - `make clean && make all-targets && make test-runtime`: all 6 `no_std` targets built cleanly (`0` undefined libc/CRT symbols); runtime self-tests passed.
 - `./tests/test_stability.sh`: **19/19 PASS** on both `arm64-darwin` and `x86_64-darwin` (Rosetta 2) — covering CRLF files, unclosed comments/strings, missing files/bad CLI flags, `\div 0` / `% 0` / `Head(<<>>)` / `Tail(<<>>)` / `CHOOSE {}`, >1,100 interned symbols (`sym_id >= 1024`), and `-workers 2` / `-workers 4` error traces & liveness.
 - All existing suites **100% PASS**: `verify.sh` (**12/12**), `test_dropin.sh` (**25/25**), `test_all_gaps.sh` (**22/22**), `test_wave3.sh` (**25/25**), `test_liveness_oom.sh` (**2/2**), `test_issue1.sh` (**PASS**), and `test_upstream_fixes.sh` (**PASS**).
+
+## Final gaps & max-performance pass
+
+Closed the remaining drop-in gaps and optimized multi-core parallel BFS + liveness graph construction:
+
+1. **Runtime, Dynamic Shared `%FpSet`, `@sys_getenv`, & Multi-Platform CI (`runtime/hash.ll`, `runtime/mem.ll`, `runtime/sys_*.ll`, `.github/workflows/ci.yml`)**:
+   - Exported `@fp_set_grow_shared(ptr %set) -> i32` (barrier-grown 2x `MAP_SHARED` rehash) so parallel BFS starts at `2M` slots (`16 MB`) instead of `64M` (`512 MB`) and scales dynamically at level barriers.
+   - Saved `envp = argv + argc + 1` at `_start`/`@irontla_entry` on all 4 Unix backends and implemented `@sys_getenv(ptr %name)` in `runtime/mem.ll` (`0` libc symbols).
+   - Added `.github/workflows/ci.yml` covering `macos-14` (all 6 targets + suites), `ubuntu-24.04` (native `x86_64-linux` + `riscv64-linux-gc` under `qemu-riscv64`), and `windows-latest` (`lld-link` native `.exe` with `kernel32.lib`, 0 CRT).
+2. **Parallel Transition-Graph Pass, Deeply Nested LTL, Trace Spans, `-TLA-Library`, & Periodic Checkpointing (`src/checker.ll`, `src/main.ll`, `src/parser.ll`)**:
+   - Implemented `@checker_graph_pass_par` (parallel worker edge expansion into per-worker `MAP_SHARED` slabs merged into CSR) so `-workers N` accelerates both BFS and `PROPERTY` liveness graph construction.
+   - Added general `K`-stage nested `<>` chains (`<>(P0 /\ <>(P1 /\ ... /\ <>P_{K-1}))`, `K = 3..16`) while retaining fail-loud `EC=75` on unsupported temporal operators.
+   - Added `-TLA-Library <dir1:dir2:...>` CLI flag + `TLA_LIBRARY` env var module search, numeric `-checkpoint <minutes>` support, and `%AstSpan` side-table (`@ast_get_span`) emitting full TLC trace spans (`line L1, col C1 to line L2, col C2 of module Mod`).
+3. **Remaining `CommunityModules`, PlusCal Corner Cases, & Hot-Path Eval (`src/eval.ll`, `src/pcal.ll`)**:
+   - Implemented `SVG`, `Statistics` (`Mean`/`Variance`), `VectorClocks` (`IsHappensBefore`/`ClockUpdate`), and `DyadicRationals` (`Zero`/`One`/`Add`/`Half`/`IsDyadicRational`), plus direct `VAL_SEQ` fast-path `Tail`.
+   - Added PlusCal `fair+ process` (`SF_` strong fairness), nested `either`/`with`/`await` inside `while`, and C-syntax `goto` support.
+
+### Validation
+
+- `make clean && make all-targets && make test-runtime`: 6/6 `no_std` targets built cleanly (`0` undefined libc/CRT symbols); `make test-runtime` passed on both `arm64-darwin` and `x86_64-darwin`.
+- **118/118 PASS (0 failed)** across all 9 suites: `test_final_gaps.sh` (**13/13**), `verify.sh` (**12/12**), `test_dropin.sh` (**25/25**), `test_all_gaps.sh` (**22/22**), `test_wave3.sh` (**25/25**), `test_stability.sh` (**19/19**), `test_liveness_oom.sh` (**2/2**), `test_issue1.sh` (**PASS**), and `test_upstream_fixes.sh` (**PASS**), plus `test_examples_full.sh` (0 mismatches, 0 crashes).
+- **`3.1 Chandy-Lamport` parallel scaling (`3,500,791` gen, `604,236` distinct, depth `28`, `PROPERTY SnapshotTerminates`)**:
+  - `-workers 1`: `6.28s`, `453.8 MB` RSS
+  - `-workers 2`: `5.65s`, `462.7 MB` RSS *(~496 MB RSS reduction from `959.3 MB`)*
+  - `-workers 4`: **`3.49s`** (**1.80×** speedup), `465.1 MB` RSS *(down from `962.4 MB`)*

@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-476_KB_LTO-22c55e?style=for-the-badge" alt="476 KB binary" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-90%2F90_(100%25)-22c55e?style=for-the-badge" alt="90/90 100% tlaplus Examples" />
-  <img src="https://img.shields.io/badge/tests-105%2F105_PASS-8b5cf6?style=for-the-badge" alt="105/105 tests pass" />
+  <img src="https://img.shields.io/badge/tests-118%2F118_PASS-8b5cf6?style=for-the-badge" alt="118/118 tests pass" />
   <img src="https://img.shields.io/badge/speedup-up_to_113×-f59e0b?style=for-the-badge" alt="up to 113x speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64" />
@@ -17,7 +17,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>)</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls &bull; 47,158 lines of hand-written modern LLVM IR across 19 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls &bull; 50,538 lines of hand-written modern LLVM IR across 19 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL)
 </p>
 
 <p>
@@ -215,9 +215,9 @@ make test-runtime TARGET=x86_64-darwin
 
 ---
 
-## Differential & Drop-In Verification (90/90 `tlaplus/Examples` + 105/105 Regression PASS)
+## Differential & Drop-In Verification (90/90 `tlaplus/Examples` + 118/118 Regression PASS)
 
-Reproduce the **90/90 (100.0%)** full `tlaplus/Examples` differential sweep (`tests/test_examples_full.sh`), the **12/12** golden suite (`tests/verify.sh`), the **25/25** drop-in suite (`tests/test_dropin.sh`), the **22/22** 10-gap suite (`tests/test_all_gaps.sh`), the **25/25** Wave-3 suite (`tests/test_wave3.sh`), the **19/19** stability/edge-case suite (`tests/test_stability.sh`: CRLF, unclosed comments/strings, math/seq/set domain errors, `>1,100` interned symbols, `-workers 2`/`4` error traces), the **2/2** liveness OOM suite (`tests/test_liveness_oom.sh`), and the head-to-head 3-way benchmark suite (`tests/bench.sh`):
+Reproduce the **90/90 (100.0%)** full `tlaplus/Examples` differential sweep (`tests/test_examples_full.sh`), the **12/12** golden suite (`tests/verify.sh`), the **25/25** drop-in suite (`tests/test_dropin.sh`), the **22/22** 10-gap suite (`tests/test_all_gaps.sh`), the **25/25** Wave-3 suite (`tests/test_wave3.sh`), the **19/19** stability suite (`tests/test_stability.sh`), the **13/13** final-gaps & parallel-scaling suite (`tests/test_final_gaps.sh`), the **2/2** liveness OOM suite (`tests/test_liveness_oom.sh`), and the head-to-head 3-way benchmark suite (`tests/bench.sh`):
 
 ```sh
 mkdir -p vendor
@@ -231,6 +231,7 @@ git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
 ./tests/test_all_gaps.sh
 ./tests/test_wave3.sh
 ./tests/test_stability.sh
+./tests/test_final_gaps.sh
 ./tests/test_liveness_oom.sh
 ./tests/bench.sh
 ```

@@ -21,8 +21,20 @@ module asm "  andq $-16, %rsp"
 module asm "  call irontla_entry"
 module asm ".size _start, .-_start"
 
+@g_envp = internal global ptr null, align 8
+
+define ptr @sys_get_envp() {
+entry:
+  %e = load ptr, ptr @g_envp, align 8
+  ret ptr %e
+}
+
 define void @irontla_entry(i32 %argc, ptr %argv) noreturn {
 entry:
+  %ac64 = sext i32 %argc to i64
+  %eoff = add i64 %ac64, 1
+  %envp = getelementptr inbounds ptr, ptr %argv, i64 %eoff
+  store ptr %envp, ptr @g_envp, align 8
   %rc = call i32 @irontla_main(i32 %argc, ptr %argv)
   call void @io_flush_all()
   call void @sys_exit(i32 %rc)

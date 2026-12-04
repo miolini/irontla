@@ -242,6 +242,50 @@ declare void @val_print(ptr)
 @.s_json_esc_t        = private unnamed_addr constant [2 x i8]  c"\5Ct"
 @.s_bag_plus          = private unnamed_addr constant [3 x i8]  c"(+)"
 @.s_bag_minus         = private unnamed_addr constant [3 x i8]  c"(-)"
+; Final-wave CommunityModules symbol strings
+@.s_SVG               = private unnamed_addr constant [3 x i8]  c"SVG"
+@.s_Statistics        = private unnamed_addr constant [10 x i8] c"Statistics"
+@.s_VectorClocks      = private unnamed_addr constant [12 x i8] c"VectorClocks"
+@.s_DyadicRationals   = private unnamed_addr constant [15 x i8] c"DyadicRationals"
+@.s_SVGElem           = private unnamed_addr constant [7 x i8]  c"SVGElem"
+@.s_SVGElemToString   = private unnamed_addr constant [15 x i8] c"SVGElemToString"
+@.s_Rect              = private unnamed_addr constant [4 x i8]  c"Rect"
+@.s_Circle            = private unnamed_addr constant [6 x i8]  c"Circle"
+@.s_Line              = private unnamed_addr constant [4 x i8]  c"Line"
+@.s_Text              = private unnamed_addr constant [4 x i8]  c"Text"
+@.s_Group             = private unnamed_addr constant [5 x i8]  c"Group"
+@.s_Mean              = private unnamed_addr constant [4 x i8]  c"Mean"
+@.s_Variance          = private unnamed_addr constant [8 x i8]  c"Variance"
+@.s_IsHappensBefore   = private unnamed_addr constant [15 x i8] c"IsHappensBefore"
+@.s_ClockUpdate       = private unnamed_addr constant [11 x i8] c"ClockUpdate"
+@.s_Zero              = private unnamed_addr constant [4 x i8]  c"Zero"
+@.s_One               = private unnamed_addr constant [3 x i8]  c"One"
+@.s_Add               = private unnamed_addr constant [3 x i8]  c"Add"
+@.s_Half              = private unnamed_addr constant [4 x i8]  c"Half"
+@.s_IsDyadicRational  = private unnamed_addr constant [16 x i8] c"IsDyadicRational"
+@.s_f_name            = private unnamed_addr constant [4 x i8]  c"name"
+@.s_f_attrs           = private unnamed_addr constant [5 x i8]  c"attrs"
+@.s_f_children        = private unnamed_addr constant [8 x i8]  c"children"
+@.s_f_innerText       = private unnamed_addr constant [9 x i8]  c"innerText"
+@.s_f_rect            = private unnamed_addr constant [4 x i8]  c"rect"
+@.s_f_circle          = private unnamed_addr constant [6 x i8]  c"circle"
+@.s_f_line            = private unnamed_addr constant [4 x i8]  c"line"
+@.s_f_text            = private unnamed_addr constant [4 x i8]  c"text"
+@.s_f_g               = private unnamed_addr constant [1 x i8]  c"g"
+@.s_f_x               = private unnamed_addr constant [1 x i8]  c"x"
+@.s_f_y               = private unnamed_addr constant [1 x i8]  c"y"
+@.s_f_width           = private unnamed_addr constant [5 x i8]  c"width"
+@.s_f_height          = private unnamed_addr constant [6 x i8]  c"height"
+@.s_f_cx              = private unnamed_addr constant [2 x i8]  c"cx"
+@.s_f_cy              = private unnamed_addr constant [2 x i8]  c"cy"
+@.s_f_r               = private unnamed_addr constant [1 x i8]  c"r"
+@.s_f_x1              = private unnamed_addr constant [2 x i8]  c"x1"
+@.s_f_y1              = private unnamed_addr constant [2 x i8]  c"y1"
+@.s_f_x2              = private unnamed_addr constant [2 x i8]  c"x2"
+@.s_f_y2              = private unnamed_addr constant [2 x i8]  c"y2"
+@.s_f_num             = private unnamed_addr constant [3 x i8]  c"num"
+@.s_f_den             = private unnamed_addr constant [3 x i8]  c"den"
+@.s_empty_str         = private unnamed_addr constant [1 x i8]  c"\00"
 
 ; Cached interned symbol IDs
 @g_syms_inited     = internal global i32 0
@@ -347,6 +391,49 @@ declare void @val_print(ptr)
 @g_sym_json_null         = internal global i32 0
 @g_sym_bag_plus          = internal global i32 0
 @g_sym_bag_minus         = internal global i32 0
+@g_sym_SVG               = internal global i32 0
+@g_sym_Statistics        = internal global i32 0
+@g_sym_VectorClocks      = internal global i32 0
+@g_sym_DyadicRationals   = internal global i32 0
+@g_sym_SVGElem           = internal global i32 0
+@g_sym_SVGElemToString   = internal global i32 0
+@g_sym_Rect              = internal global i32 0
+@g_sym_Circle            = internal global i32 0
+@g_sym_Line              = internal global i32 0
+@g_sym_Text              = internal global i32 0
+@g_sym_Group             = internal global i32 0
+@g_sym_Mean              = internal global i32 0
+@g_sym_Variance          = internal global i32 0
+@g_sym_IsHappensBefore   = internal global i32 0
+@g_sym_ClockUpdate       = internal global i32 0
+@g_sym_Zero              = internal global i32 0
+@g_sym_One               = internal global i32 0
+@g_sym_Add               = internal global i32 0
+@g_sym_Half              = internal global i32 0
+@g_sym_IsDyadicRational  = internal global i32 0
+@g_sym_f_name            = internal global i32 0
+@g_sym_f_attrs           = internal global i32 0
+@g_sym_f_children        = internal global i32 0
+@g_sym_f_innerText       = internal global i32 0
+@g_sym_f_rect            = internal global i32 0
+@g_sym_f_circle          = internal global i32 0
+@g_sym_f_line            = internal global i32 0
+@g_sym_f_text            = internal global i32 0
+@g_sym_f_g               = internal global i32 0
+@g_sym_f_x               = internal global i32 0
+@g_sym_f_y               = internal global i32 0
+@g_sym_f_width           = internal global i32 0
+@g_sym_f_height          = internal global i32 0
+@g_sym_f_cx              = internal global i32 0
+@g_sym_f_cy              = internal global i32 0
+@g_sym_f_r               = internal global i32 0
+@g_sym_f_x1              = internal global i32 0
+@g_sym_f_y1              = internal global i32 0
+@g_sym_f_x2              = internal global i32 0
+@g_sym_f_y2              = internal global i32 0
+@g_sym_f_num             = internal global i32 0
+@g_sym_f_den             = internal global i32 0
+@g_sym_empty_str         = internal global i32 0
 @g_suppress_err          = internal global i32 0
 
 ; PRNG state (xorshift64*) and recursion depth guard
@@ -710,6 +797,92 @@ do_init:
   store i32 %s101, ptr @g_sym_bag_plus, align 4
   %s102 = call i32 @intern_str(ptr @.s_bag_minus, i64 3)
   store i32 %s102, ptr @g_sym_bag_minus, align 4
+  %s103 = call i32 @intern_str(ptr @.s_SVG, i64 3)
+  store i32 %s103, ptr @g_sym_SVG, align 4
+  %s104 = call i32 @intern_str(ptr @.s_Statistics, i64 10)
+  store i32 %s104, ptr @g_sym_Statistics, align 4
+  %s105 = call i32 @intern_str(ptr @.s_VectorClocks, i64 12)
+  store i32 %s105, ptr @g_sym_VectorClocks, align 4
+  %s106 = call i32 @intern_str(ptr @.s_DyadicRationals, i64 15)
+  store i32 %s106, ptr @g_sym_DyadicRationals, align 4
+  %s107 = call i32 @intern_str(ptr @.s_SVGElem, i64 7)
+  store i32 %s107, ptr @g_sym_SVGElem, align 4
+  %s108 = call i32 @intern_str(ptr @.s_SVGElemToString, i64 15)
+  store i32 %s108, ptr @g_sym_SVGElemToString, align 4
+  %s109 = call i32 @intern_str(ptr @.s_Rect, i64 4)
+  store i32 %s109, ptr @g_sym_Rect, align 4
+  %s110 = call i32 @intern_str(ptr @.s_Circle, i64 6)
+  store i32 %s110, ptr @g_sym_Circle, align 4
+  %s111 = call i32 @intern_str(ptr @.s_Line, i64 4)
+  store i32 %s111, ptr @g_sym_Line, align 4
+  %s112 = call i32 @intern_str(ptr @.s_Text, i64 4)
+  store i32 %s112, ptr @g_sym_Text, align 4
+  %s113 = call i32 @intern_str(ptr @.s_Group, i64 5)
+  store i32 %s113, ptr @g_sym_Group, align 4
+  %s114 = call i32 @intern_str(ptr @.s_Mean, i64 4)
+  store i32 %s114, ptr @g_sym_Mean, align 4
+  %s115 = call i32 @intern_str(ptr @.s_Variance, i64 8)
+  store i32 %s115, ptr @g_sym_Variance, align 4
+  %s116 = call i32 @intern_str(ptr @.s_IsHappensBefore, i64 15)
+  store i32 %s116, ptr @g_sym_IsHappensBefore, align 4
+  %s117 = call i32 @intern_str(ptr @.s_ClockUpdate, i64 11)
+  store i32 %s117, ptr @g_sym_ClockUpdate, align 4
+  %s118 = call i32 @intern_str(ptr @.s_Zero, i64 4)
+  store i32 %s118, ptr @g_sym_Zero, align 4
+  %s119 = call i32 @intern_str(ptr @.s_One, i64 3)
+  store i32 %s119, ptr @g_sym_One, align 4
+  %s120 = call i32 @intern_str(ptr @.s_Add, i64 3)
+  store i32 %s120, ptr @g_sym_Add, align 4
+  %s121 = call i32 @intern_str(ptr @.s_Half, i64 4)
+  store i32 %s121, ptr @g_sym_Half, align 4
+  %s122 = call i32 @intern_str(ptr @.s_IsDyadicRational, i64 16)
+  store i32 %s122, ptr @g_sym_IsDyadicRational, align 4
+  %s123 = call i32 @intern_str(ptr @.s_f_name, i64 4)
+  store i32 %s123, ptr @g_sym_f_name, align 4
+  %s124 = call i32 @intern_str(ptr @.s_f_attrs, i64 5)
+  store i32 %s124, ptr @g_sym_f_attrs, align 4
+  %s125 = call i32 @intern_str(ptr @.s_f_children, i64 8)
+  store i32 %s125, ptr @g_sym_f_children, align 4
+  %s126 = call i32 @intern_str(ptr @.s_f_innerText, i64 9)
+  store i32 %s126, ptr @g_sym_f_innerText, align 4
+  %s127 = call i32 @intern_str(ptr @.s_f_rect, i64 4)
+  store i32 %s127, ptr @g_sym_f_rect, align 4
+  %s128 = call i32 @intern_str(ptr @.s_f_circle, i64 6)
+  store i32 %s128, ptr @g_sym_f_circle, align 4
+  %s129 = call i32 @intern_str(ptr @.s_f_line, i64 4)
+  store i32 %s129, ptr @g_sym_f_line, align 4
+  %s130 = call i32 @intern_str(ptr @.s_f_text, i64 4)
+  store i32 %s130, ptr @g_sym_f_text, align 4
+  %s131 = call i32 @intern_str(ptr @.s_f_g, i64 1)
+  store i32 %s131, ptr @g_sym_f_g, align 4
+  %s132 = call i32 @intern_str(ptr @.s_f_x, i64 1)
+  store i32 %s132, ptr @g_sym_f_x, align 4
+  %s133 = call i32 @intern_str(ptr @.s_f_y, i64 1)
+  store i32 %s133, ptr @g_sym_f_y, align 4
+  %s134 = call i32 @intern_str(ptr @.s_f_width, i64 5)
+  store i32 %s134, ptr @g_sym_f_width, align 4
+  %s135 = call i32 @intern_str(ptr @.s_f_height, i64 6)
+  store i32 %s135, ptr @g_sym_f_height, align 4
+  %s136 = call i32 @intern_str(ptr @.s_f_cx, i64 2)
+  store i32 %s136, ptr @g_sym_f_cx, align 4
+  %s137 = call i32 @intern_str(ptr @.s_f_cy, i64 2)
+  store i32 %s137, ptr @g_sym_f_cy, align 4
+  %s138 = call i32 @intern_str(ptr @.s_f_r, i64 1)
+  store i32 %s138, ptr @g_sym_f_r, align 4
+  %s139 = call i32 @intern_str(ptr @.s_f_x1, i64 2)
+  store i32 %s139, ptr @g_sym_f_x1, align 4
+  %s140 = call i32 @intern_str(ptr @.s_f_y1, i64 2)
+  store i32 %s140, ptr @g_sym_f_y1, align 4
+  %s141 = call i32 @intern_str(ptr @.s_f_x2, i64 2)
+  store i32 %s141, ptr @g_sym_f_x2, align 4
+  %s142 = call i32 @intern_str(ptr @.s_f_y2, i64 2)
+  store i32 %s142, ptr @g_sym_f_y2, align 4
+  %s143 = call i32 @intern_str(ptr @.s_f_num, i64 3)
+  store i32 %s143, ptr @g_sym_f_num, align 4
+  %s144 = call i32 @intern_str(ptr @.s_f_den, i64 3)
+  store i32 %s144, ptr @g_sym_f_den, align 4
+  %s145 = call i32 @intern_str(ptr @.s_empty_str, i64 0)
+  store i32 %s145, ptr @g_sym_empty_str, align 4
   br label %ret_blk
 
 ret_blk:
@@ -3620,8 +3793,64 @@ t64: %s64 = load i32, ptr @g_sym_bag_plus, align 4
 r64: ret i32 64
 t65: %s65 = load i32, ptr @g_sym_bag_minus, align 4
   %c65 = icmp eq i32 %sym_id, %s65
-  br i1 %c65, label %r65, label %r0
+  br i1 %c65, label %r65, label %t66
 r65: ret i32 65
+t66: %s66 = load i32, ptr @g_sym_SVGElem, align 4
+  %c66 = icmp eq i32 %sym_id, %s66
+  br i1 %c66, label %r66, label %t67
+r66: ret i32 66
+t67: %s67 = load i32, ptr @g_sym_SVGElemToString, align 4
+  %c67 = icmp eq i32 %sym_id, %s67
+  br i1 %c67, label %r67, label %t68
+r67: ret i32 67
+t68: %s68 = load i32, ptr @g_sym_Rect, align 4
+  %c68 = icmp eq i32 %sym_id, %s68
+  br i1 %c68, label %r68, label %t69
+r68: ret i32 68
+t69: %s69 = load i32, ptr @g_sym_Circle, align 4
+  %c69 = icmp eq i32 %sym_id, %s69
+  br i1 %c69, label %r69, label %t70
+r69: ret i32 69
+t70: %s70 = load i32, ptr @g_sym_Line, align 4
+  %c70 = icmp eq i32 %sym_id, %s70
+  br i1 %c70, label %r70, label %t71
+r70: ret i32 70
+t71: %s71 = load i32, ptr @g_sym_Text, align 4
+  %c71 = icmp eq i32 %sym_id, %s71
+  br i1 %c71, label %r71, label %t72
+r71: ret i32 71
+t72: %s72 = load i32, ptr @g_sym_Group, align 4
+  %c72 = icmp eq i32 %sym_id, %s72
+  br i1 %c72, label %r72, label %t73
+r72: ret i32 72
+t73: %s73 = load i32, ptr @g_sym_Mean, align 4
+  %c73 = icmp eq i32 %sym_id, %s73
+  br i1 %c73, label %r73, label %t74
+r73: ret i32 73
+t74: %s74 = load i32, ptr @g_sym_Variance, align 4
+  %c74 = icmp eq i32 %sym_id, %s74
+  br i1 %c74, label %r74, label %t75
+r74: ret i32 74
+t75: %s75 = load i32, ptr @g_sym_IsHappensBefore, align 4
+  %c75 = icmp eq i32 %sym_id, %s75
+  br i1 %c75, label %r75, label %t76
+r75: ret i32 75
+t76: %s76 = load i32, ptr @g_sym_ClockUpdate, align 4
+  %c76 = icmp eq i32 %sym_id, %s76
+  br i1 %c76, label %r76, label %t77
+r76: ret i32 76
+t77: %s77 = load i32, ptr @g_sym_Add, align 4
+  %c77 = icmp eq i32 %sym_id, %s77
+  br i1 %c77, label %r77, label %t78
+r77: ret i32 77
+t78: %s78 = load i32, ptr @g_sym_Half, align 4
+  %c78 = icmp eq i32 %sym_id, %s78
+  br i1 %c78, label %r78, label %t79
+r78: ret i32 78
+t79: %s79 = load i32, ptr @g_sym_IsDyadicRational, align 4
+  %c79 = icmp eq i32 %sym_id, %s79
+  br i1 %c79, label %r79, label %r0
+r79: ret i32 79
 r0:  ret i32 0
 }
 
@@ -4790,6 +5019,229 @@ finish:
   ret ptr %rv
 }
 
+; -----------------------------------------------------------------------------
+; Final-Wave CommunityModules Helpers (SVG & DyadicRationals)
+; -----------------------------------------------------------------------------
+define internal ptr @eval_svg_make_elem(ptr %arena, ptr %name_v, ptr %attrs_v, ptr %children_v, ptr %text_v) {
+entry:
+  %kvs = alloca [4 x %KVEntry], align 8
+  %s0 = load i32, ptr @g_sym_f_name, align 4
+  %s1 = load i32, ptr @g_sym_f_attrs, align 4
+  %s2 = load i32, ptr @g_sym_f_children, align 4
+  %s3 = load i32, ptr @g_sym_f_innerText, align 4
+  %k0 = call ptr @val_make_str(ptr %arena, i32 %s0)
+  %k1 = call ptr @val_make_str(ptr %arena, i32 %s1)
+  %k2 = call ptr @val_make_str(ptr %arena, i32 %s2)
+  %k3 = call ptr @val_make_str(ptr %arena, i32 %s3)
+  %e0 = getelementptr inbounds [4 x %KVEntry], ptr %kvs, i64 0, i64 0
+  store ptr %k0, ptr %e0, align 8
+  %e0v = getelementptr inbounds %KVEntry, ptr %e0, i32 0, i32 1
+  store ptr %name_v, ptr %e0v, align 8
+  %e1 = getelementptr inbounds [4 x %KVEntry], ptr %kvs, i64 0, i64 1
+  store ptr %k1, ptr %e1, align 8
+  %e1v = getelementptr inbounds %KVEntry, ptr %e1, i32 0, i32 1
+  store ptr %attrs_v, ptr %e1v, align 8
+  %e2 = getelementptr inbounds [4 x %KVEntry], ptr %kvs, i64 0, i64 2
+  store ptr %k2, ptr %e2, align 8
+  %e2v = getelementptr inbounds %KVEntry, ptr %e2, i32 0, i32 1
+  store ptr %children_v, ptr %e2v, align 8
+  %e3 = getelementptr inbounds [4 x %KVEntry], ptr %kvs, i64 0, i64 3
+  store ptr %k3, ptr %e3, align 8
+  %e3v = getelementptr inbounds %KVEntry, ptr %e3, i32 0, i32 1
+  store ptr %text_v, ptr %e3v, align 8
+  %rv = call ptr @val_make_record(ptr %arena, ptr %kvs, i64 4)
+  ret ptr %rv
+}
+
+define internal void @svg_write_val_text(ptr %buf, ptr %val) {
+entry:
+  %is_n = icmp eq ptr %val, null
+  br i1 %is_n, label %ret_blk, label %sw
+sw:
+  %tag = load i32, ptr %val, align 4
+  switch i32 %tag, label %ret_blk [
+    i32 0, label %w_bool
+    i32 1, label %w_int
+    i32 2, label %w_str
+    i32 3, label %w_str
+  ]
+w_bool:
+  %p_ba = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ba = load i64, ptr %p_ba, align 8
+  %bt = icmp ne i64 %ba, 0
+  br i1 %bt, label %w_t, label %w_f
+w_t:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_true, i64 4)
+  ret void
+w_f:
+  call i32 @buf_push_bytes(ptr %buf, ptr @.s_json_false, i64 5)
+  ret void
+w_int:
+  %p_ia = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %ia = load i64, ptr %p_ia, align 8
+  call void @json_buf_push_i64(ptr %buf, i64 %ia)
+  ret void
+w_str:
+  %p_sa = getelementptr inbounds %Val, ptr %val, i32 0, i32 3
+  %sa = load i64, ptr %p_sa, align 8
+  %sym = trunc i64 %sa to i32
+  %slp = alloca i64, align 8
+  %sp = call ptr @intern_get_str(i32 %sym, ptr %slp)
+  %sl = load i64, ptr %slp, align 8
+  call i32 @buf_push_bytes(ptr %buf, ptr %sp, i64 %sl)
+  ret void
+ret_blk:
+  ret void
+}
+
+define internal void @svg_write_elem(ptr %buf, ptr %elem) {
+entry:
+  %is_n = icmp eq ptr %elem, null
+  br i1 %is_n, label %ret_blk, label %go
+go:
+  %s_name = load i32, ptr @g_sym_f_name, align 4
+  %s_attrs = load i32, ptr @g_sym_f_attrs, align 4
+  %s_ch = load i32, ptr @g_sym_f_children, align 4
+  %s_txt = load i32, ptr @g_sym_f_innerText, align 4
+  %v_name = call ptr @val_record_get_sym(ptr %elem, i32 %s_name)
+  %v_attrs = call ptr @val_record_get_sym(ptr %elem, i32 %s_attrs)
+  %v_ch = call ptr @val_record_get_sym(ptr %elem, i32 %s_ch)
+  %v_txt = call ptr @val_record_get_sym(ptr %elem, i32 %s_txt)
+  call void @json_buf_push_ch(ptr %buf, i8 60) ; '<'
+  call void @svg_write_val_text(ptr %buf, ptr %v_name)
+  %has_a = icmp ne ptr %v_attrs, null
+  br i1 %has_a, label %chk_attrs, label %close_open
+
+chk_attrs:
+  %atag = load i32, ptr %v_attrs, align 4
+  %a_rec = icmp eq i32 %atag, 6
+  %a_fn = icmp eq i32 %atag, 7
+  %a_ok = or i1 %a_rec, %a_fn
+  br i1 %a_ok, label %attrs_init, label %close_open
+
+attrs_init:
+  %p_al = getelementptr inbounds %Val, ptr %v_attrs, i32 0, i32 3
+  %al = load i64, ptr %p_al, align 8
+  %p_ad = getelementptr inbounds %Val, ptr %v_attrs, i32 0, i32 5
+  %ad = load ptr, ptr %p_ad, align 8
+  br label %attrs_loop
+
+attrs_loop:
+  %ai = phi i64 [ 0, %attrs_init ], [ %ani, %attrs_body ]
+  %adone = icmp sge i64 %ai, %al
+  br i1 %adone, label %close_open, label %attrs_body
+
+attrs_body:
+  %akv = getelementptr inbounds %KVEntry, ptr %ad, i64 %ai
+  %ak = load ptr, ptr %akv, align 8
+  %avp = getelementptr inbounds %KVEntry, ptr %akv, i32 0, i32 1
+  %av = load ptr, ptr %avp, align 8
+  call void @json_buf_push_ch(ptr %buf, i8 32) ; ' '
+  call void @svg_write_val_text(ptr %buf, ptr %ak)
+  call void @json_buf_push_ch(ptr %buf, i8 61) ; '='
+  call void @json_buf_push_ch(ptr %buf, i8 34) ; '"'
+  call void @svg_write_val_text(ptr %buf, ptr %av)
+  call void @json_buf_push_ch(ptr %buf, i8 34) ; '"'
+  %ani = add i64 %ai, 1
+  br label %attrs_loop
+
+close_open:
+  call void @json_buf_push_ch(ptr %buf, i8 62) ; '>'
+  call void @svg_write_val_text(ptr %buf, ptr %v_txt)
+  %has_c = icmp ne ptr %v_ch, null
+  br i1 %has_c, label %chk_ch, label %close_tag
+
+chk_ch:
+  %ctag = load i32, ptr %v_ch, align 4
+  %c_seq = icmp eq i32 %ctag, 5
+  br i1 %c_seq, label %ch_init, label %close_tag
+
+ch_init:
+  %p_cl = getelementptr inbounds %Val, ptr %v_ch, i32 0, i32 3
+  %cl = load i64, ptr %p_cl, align 8
+  %p_cd = getelementptr inbounds %Val, ptr %v_ch, i32 0, i32 5
+  %cd = load ptr, ptr %p_cd, align 8
+  br label %ch_loop
+
+ch_loop:
+  %ci = phi i64 [ 0, %ch_init ], [ %cni, %ch_body ]
+  %cdone = icmp sge i64 %ci, %cl
+  br i1 %cdone, label %close_tag, label %ch_body
+
+ch_body:
+  %cslot = getelementptr inbounds ptr, ptr %cd, i64 %ci
+  %cel = load ptr, ptr %cslot, align 8
+  call void @svg_write_elem(ptr %buf, ptr %cel)
+  %cni = add i64 %ci, 1
+  br label %ch_loop
+
+close_tag:
+  call void @json_buf_push_ch(ptr %buf, i8 60) ; '<'
+  call void @json_buf_push_ch(ptr %buf, i8 47) ; '/'
+  call void @svg_write_val_text(ptr %buf, ptr %v_name)
+  call void @json_buf_push_ch(ptr %buf, i8 62) ; '>'
+  br label %ret_blk
+
+ret_blk:
+  ret void
+}
+
+define internal ptr @eval_svg_to_string(ptr %arena, ptr %elem) {
+entry:
+  %buf = alloca %Buf, align 8
+  call i32 @buf_init(ptr %buf, i64 128)
+  call void @svg_write_elem(ptr %buf, ptr %elem)
+  %p_d = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 0
+  %p_l = getelementptr inbounds %Buf, ptr %buf, i32 0, i32 1
+  %d = load ptr, ptr %p_d, align 8
+  %l = load i64, ptr %p_l, align 8
+  %sym = call i32 @intern_str(ptr %d, i64 %l)
+  call void @buf_free(ptr %buf)
+  %rv = call ptr @val_make_str(ptr %arena, i32 %sym)
+  ret ptr %rv
+}
+
+define internal ptr @eval_dyadic_reduce(ptr %arena, i64 %num0, i64 %den0) {
+entry:
+  %is_z = icmp eq i64 %num0, 0
+  br i1 %is_z, label %make_rec, label %red_loop
+
+red_loop:
+  %n = phi i64 [ %num0, %entry ], [ %nn, %red_step ]
+  %d = phi i64 [ %den0, %entry ], [ %nd, %red_step ]
+  %even = and i64 %n, 1
+  %is_ev = icmp eq i64 %even, 0
+  %d_gt1 = icmp sgt i64 %d, 1
+  %cont = and i1 %is_ev, %d_gt1
+  br i1 %cont, label %red_step, label %make_rec
+
+red_step:
+  %nn = ashr i64 %n, 1
+  %nd = ashr i64 %d, 1
+  br label %red_loop
+
+make_rec:
+  %fn = phi i64 [ 0, %entry ], [ %n, %red_loop ]
+  %fd = phi i64 [ 1, %entry ], [ %d, %red_loop ]
+  %kvs = alloca [2 x %KVEntry], align 8
+  %sn = load i32, ptr @g_sym_f_num, align 4
+  %sd = load i32, ptr @g_sym_f_den, align 4
+  %kn = call ptr @val_make_str(ptr %arena, i32 %sn)
+  %kd = call ptr @val_make_str(ptr %arena, i32 %sd)
+  %vn = call ptr @val_make_int(ptr %arena, i64 %fn)
+  %vd = call ptr @val_make_int(ptr %arena, i64 %fd)
+  %e0 = getelementptr inbounds [2 x %KVEntry], ptr %kvs, i64 0, i64 0
+  store ptr %kn, ptr %e0, align 8
+  %e0v = getelementptr inbounds %KVEntry, ptr %e0, i32 0, i32 1
+  store ptr %vn, ptr %e0v, align 8
+  %e1 = getelementptr inbounds [2 x %KVEntry], ptr %kvs, i64 0, i64 1
+  store ptr %kd, ptr %e1, align 8
+  %e1v = getelementptr inbounds %KVEntry, ptr %e1, i32 0, i32 1
+  store ptr %vd, ptr %e1v, align 8
+  %rv = call ptr @val_make_record(ptr %arena, ptr %kvs, i64 2)
+  ret ptr %rv
+}
+
 define internal ptr @eval_builtin_call(ptr %arena, ptr %env, i32 %sym_id, ptr %args, i64 %argc, i32 %line, ptr %out_handled, i32 %hint_id) {
 entry:
   store i32 0, ptr %out_handled, align 4
@@ -4868,6 +5320,20 @@ fast_sw:
     i32 63, label %bi_picksucc
     i32 64, label %bi_bag_plus
     i32 65, label %bi_bag_minus
+    i32 66, label %bi_svg_elem
+    i32 67, label %bi_svg_tostr
+    i32 68, label %bi_svg_rect
+    i32 69, label %bi_svg_circle
+    i32 70, label %bi_svg_line
+    i32 71, label %bi_svg_text
+    i32 72, label %bi_svg_group
+    i32 73, label %bi_mean
+    i32 74, label %bi_variance
+    i32 75, label %bi_vc_hb
+    i32 76, label %bi_vc_upd
+    i32 77, label %bi_dy_add
+    i32 78, label %bi_dy_half
+    i32 79, label %bi_dy_is
   ]
 
   ; --- Sequences: Len(s) ---
@@ -4934,6 +5400,19 @@ bi_tail_chk:
   br i1 %t_empty, label %err_emptyseq, label %bi_tail_ok
 
 bi_tail_ok:
+  %t_tag = load i32, ptr %v0_t, align 4
+  %t_is_seq = icmp eq i32 %t_tag, 5
+  br i1 %t_is_seq, label %bi_tail_fast, label %bi_tail_norm_slow
+
+bi_tail_fast:
+  %p_tfd = getelementptr inbounds %Val, ptr %v0_t, i32 0, i32 5
+  %tfd = load ptr, ptr %p_tfd, align 8
+  %tf_next = getelementptr inbounds ptr, ptr %tfd, i64 1
+  %tf_nl = sub i64 %tl, 1
+  %r_tf = call ptr @val_make_seq(ptr %arena, ptr %tf_next, i64 %tf_nl)
+  ret ptr %r_tf
+
+bi_tail_norm_slow:
   %tail_empty = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
   %tail_seq = call ptr @eval_seq_concat(ptr %arena, ptr %tail_empty, ptr %v0_t, i32 %line)
   %tail_invalid = icmp eq ptr %tail_seq, null
@@ -4978,6 +5457,10 @@ bi_app_do:
   %n_apl = add i64 %apl, 1
   %ap_bytes = shl i64 %n_apl, 3
   %ap_arr = call ptr @arena_alloc(ptr %arena, i64 %ap_bytes)
+  %ap_oom = icmp eq ptr %ap_arr, null
+  br i1 %ap_oom, label %ret_null, label %bi_app_has_chk
+
+bi_app_has_chk:
   %ap_has = icmp sgt i64 %apl, 0
   br i1 %ap_has, label %bi_app_cp, label %bi_app_end
 
@@ -7264,6 +7747,642 @@ bi_bm_done:
   %rv_bm = call ptr @val_make_func(ptr %arena, ptr %bm_items, i64 %bm_len)
   ret ptr %rv_bm
 
+  ; --- SVG: SVGElem(name, attrs, children, innerText) ---
+bi_svg_elem:
+  store i32 1, ptr %out_handled, align 4
+  %se_a0 = load ptr, ptr %args, align 8
+  %se_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %se_a1 = load ptr, ptr %se_p1, align 8
+  %se_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %se_a2 = load ptr, ptr %se_p2, align 8
+  %se_p3 = getelementptr inbounds ptr, ptr %args, i64 3
+  %se_a3 = load ptr, ptr %se_p3, align 8
+  %se_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %se_a0)
+  %se_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %se_a1)
+  %se_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %se_a2)
+  %se_v3 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %se_a3)
+  %se_ok0 = icmp ne ptr %se_v0, null
+  %se_ok1 = icmp ne ptr %se_v1, null
+  %se_ok2 = icmp ne ptr %se_v2, null
+  %se_ok3 = icmp ne ptr %se_v3, null
+  %se_ok01 = and i1 %se_ok0, %se_ok1
+  %se_ok23 = and i1 %se_ok2, %se_ok3
+  %se_ok = and i1 %se_ok01, %se_ok23
+  br i1 %se_ok, label %bi_se_do, label %ret_null
+bi_se_do:
+  %rv_se = call ptr @eval_svg_make_elem(ptr %arena, ptr %se_v0, ptr %se_v1, ptr %se_v2, ptr %se_v3)
+  ret ptr %rv_se
+
+  ; --- SVG: SVGElemToString(elem) ---
+bi_svg_tostr:
+  store i32 1, ptr %out_handled, align 4
+  %sts_a0 = load ptr, ptr %args, align 8
+  %sts_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sts_a0)
+  %sts_n = icmp eq ptr %sts_v0, null
+  br i1 %sts_n, label %ret_null, label %bi_sts_do
+bi_sts_do:
+  %rv_sts = call ptr @eval_svg_to_string(ptr %arena, ptr %sts_v0)
+  ret ptr %rv_sts
+
+  ; --- SVG: Rect(x, y, w, h, attrs) ---
+bi_svg_rect:
+  store i32 1, ptr %out_handled, align 4
+  %sr_a0 = load ptr, ptr %args, align 8
+  %sr_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %sr_a1 = load ptr, ptr %sr_p1, align 8
+  %sr_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %sr_a2 = load ptr, ptr %sr_p2, align 8
+  %sr_p3 = getelementptr inbounds ptr, ptr %args, i64 3
+  %sr_a3 = load ptr, ptr %sr_p3, align 8
+  %sr_p4 = getelementptr inbounds ptr, ptr %args, i64 4
+  %sr_a4 = load ptr, ptr %sr_p4, align 8
+  %sr_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sr_a0)
+  %sr_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sr_a1)
+  %sr_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sr_a2)
+  %sr_v3 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sr_a3)
+  %sr_v4 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sr_a4)
+  %sr_ok0 = icmp ne ptr %sr_v0, null
+  %sr_ok1 = icmp ne ptr %sr_v1, null
+  %sr_ok2 = icmp ne ptr %sr_v2, null
+  %sr_ok3 = icmp ne ptr %sr_v3, null
+  %sr_ok4 = icmp ne ptr %sr_v4, null
+  %sr_a = and i1 %sr_ok0, %sr_ok1
+  %sr_b = and i1 %sr_ok2, %sr_ok3
+  %sr_ab = and i1 %sr_a, %sr_b
+  %sr_ok = and i1 %sr_ab, %sr_ok4
+  br i1 %sr_ok, label %bi_sr_do, label %ret_null
+bi_sr_do:
+  %sr_kvs = alloca [4 x %KVEntry], align 8
+  %sr_sx = load i32, ptr @g_sym_f_x, align 4
+  %sr_sy = load i32, ptr @g_sym_f_y, align 4
+  %sr_sw = load i32, ptr @g_sym_f_width, align 4
+  %sr_sh = load i32, ptr @g_sym_f_height, align 4
+  %sr_kx = call ptr @val_make_str(ptr %arena, i32 %sr_sx)
+  %sr_ky = call ptr @val_make_str(ptr %arena, i32 %sr_sy)
+  %sr_kw = call ptr @val_make_str(ptr %arena, i32 %sr_sw)
+  %sr_kh = call ptr @val_make_str(ptr %arena, i32 %sr_sh)
+  %sr_e0 = getelementptr inbounds [4 x %KVEntry], ptr %sr_kvs, i64 0, i64 0
+  store ptr %sr_kx, ptr %sr_e0, align 8
+  %sr_e0v = getelementptr inbounds %KVEntry, ptr %sr_e0, i32 0, i32 1
+  store ptr %sr_v0, ptr %sr_e0v, align 8
+  %sr_e1 = getelementptr inbounds [4 x %KVEntry], ptr %sr_kvs, i64 0, i64 1
+  store ptr %sr_ky, ptr %sr_e1, align 8
+  %sr_e1v = getelementptr inbounds %KVEntry, ptr %sr_e1, i32 0, i32 1
+  store ptr %sr_v1, ptr %sr_e1v, align 8
+  %sr_e2 = getelementptr inbounds [4 x %KVEntry], ptr %sr_kvs, i64 0, i64 2
+  store ptr %sr_kw, ptr %sr_e2, align 8
+  %sr_e2v = getelementptr inbounds %KVEntry, ptr %sr_e2, i32 0, i32 1
+  store ptr %sr_v2, ptr %sr_e2v, align 8
+  %sr_e3 = getelementptr inbounds [4 x %KVEntry], ptr %sr_kvs, i64 0, i64 3
+  store ptr %sr_kh, ptr %sr_e3, align 8
+  %sr_e3v = getelementptr inbounds %KVEntry, ptr %sr_e3, i32 0, i32 1
+  store ptr %sr_v3, ptr %sr_e3v, align 8
+  %sr_base = call ptr @val_make_record(ptr %arena, ptr %sr_kvs, i64 4)
+  %sr_attrs = call ptr @eval_func_merge(ptr %arena, ptr %sr_base, ptr %sr_v4)
+  %sr_ns = load i32, ptr @g_sym_f_rect, align 4
+  %sr_nv = call ptr @val_make_str(ptr %arena, i32 %sr_ns)
+  %sr_ch = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  %sr_es = load i32, ptr @g_sym_empty_str, align 4
+  %sr_tv = call ptr @val_make_str(ptr %arena, i32 %sr_es)
+  %rv_srect = call ptr @eval_svg_make_elem(ptr %arena, ptr %sr_nv, ptr %sr_attrs, ptr %sr_ch, ptr %sr_tv)
+  ret ptr %rv_srect
+
+  ; --- SVG: Circle(cx, cy, r, attrs) ---
+bi_svg_circle:
+  store i32 1, ptr %out_handled, align 4
+  %scir_a0 = load ptr, ptr %args, align 8
+  %scir_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %scir_a1 = load ptr, ptr %scir_p1, align 8
+  %scir_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %scir_a2 = load ptr, ptr %scir_p2, align 8
+  %scir_p3 = getelementptr inbounds ptr, ptr %args, i64 3
+  %scir_a3 = load ptr, ptr %scir_p3, align 8
+  %scir_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %scir_a0)
+  %scir_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %scir_a1)
+  %scir_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %scir_a2)
+  %scir_v3 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %scir_a3)
+  %scir_ok0 = icmp ne ptr %scir_v0, null
+  %scir_ok1 = icmp ne ptr %scir_v1, null
+  %scir_ok2 = icmp ne ptr %scir_v2, null
+  %scir_ok3 = icmp ne ptr %scir_v3, null
+  %scir_a = and i1 %scir_ok0, %scir_ok1
+  %scir_b = and i1 %scir_ok2, %scir_ok3
+  %scir_ok = and i1 %scir_a, %scir_b
+  br i1 %scir_ok, label %bi_scir_do, label %ret_null
+bi_scir_do:
+  %scir_kvs = alloca [3 x %KVEntry], align 8
+  %scir_s0 = load i32, ptr @g_sym_f_cx, align 4
+  %scir_s1 = load i32, ptr @g_sym_f_cy, align 4
+  %scir_s2 = load i32, ptr @g_sym_f_r, align 4
+  %scir_k0 = call ptr @val_make_str(ptr %arena, i32 %scir_s0)
+  %scir_k1 = call ptr @val_make_str(ptr %arena, i32 %scir_s1)
+  %scir_k2 = call ptr @val_make_str(ptr %arena, i32 %scir_s2)
+  %scir_e0 = getelementptr inbounds [3 x %KVEntry], ptr %scir_kvs, i64 0, i64 0
+  store ptr %scir_k0, ptr %scir_e0, align 8
+  %scir_e0v = getelementptr inbounds %KVEntry, ptr %scir_e0, i32 0, i32 1
+  store ptr %scir_v0, ptr %scir_e0v, align 8
+  %scir_e1 = getelementptr inbounds [3 x %KVEntry], ptr %scir_kvs, i64 0, i64 1
+  store ptr %scir_k1, ptr %scir_e1, align 8
+  %scir_e1v = getelementptr inbounds %KVEntry, ptr %scir_e1, i32 0, i32 1
+  store ptr %scir_v1, ptr %scir_e1v, align 8
+  %scir_e2 = getelementptr inbounds [3 x %KVEntry], ptr %scir_kvs, i64 0, i64 2
+  store ptr %scir_k2, ptr %scir_e2, align 8
+  %scir_e2v = getelementptr inbounds %KVEntry, ptr %scir_e2, i32 0, i32 1
+  store ptr %scir_v2, ptr %scir_e2v, align 8
+  %scir_base = call ptr @val_make_record(ptr %arena, ptr %scir_kvs, i64 3)
+  %scir_attrs = call ptr @eval_func_merge(ptr %arena, ptr %scir_base, ptr %scir_v3)
+  %scir_ns = load i32, ptr @g_sym_f_circle, align 4
+  %scir_nv = call ptr @val_make_str(ptr %arena, i32 %scir_ns)
+  %scir_ch = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  %scir_es = load i32, ptr @g_sym_empty_str, align 4
+  %scir_tv = call ptr @val_make_str(ptr %arena, i32 %scir_es)
+  %rv_scirc = call ptr @eval_svg_make_elem(ptr %arena, ptr %scir_nv, ptr %scir_attrs, ptr %scir_ch, ptr %scir_tv)
+  ret ptr %rv_scirc
+
+  ; --- SVG: Line(x1, y1, x2, y2, attrs) ---
+bi_svg_line:
+  store i32 1, ptr %out_handled, align 4
+  %sli_a0 = load ptr, ptr %args, align 8
+  %sli_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %sli_a1 = load ptr, ptr %sli_p1, align 8
+  %sli_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %sli_a2 = load ptr, ptr %sli_p2, align 8
+  %sli_p3 = getelementptr inbounds ptr, ptr %args, i64 3
+  %sli_a3 = load ptr, ptr %sli_p3, align 8
+  %sli_p4 = getelementptr inbounds ptr, ptr %args, i64 4
+  %sli_a4 = load ptr, ptr %sli_p4, align 8
+  %sli_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sli_a0)
+  %sli_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sli_a1)
+  %sli_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sli_a2)
+  %sli_v3 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sli_a3)
+  %sli_v4 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sli_a4)
+  %sli_ok0 = icmp ne ptr %sli_v0, null
+  %sli_ok1 = icmp ne ptr %sli_v1, null
+  %sli_ok2 = icmp ne ptr %sli_v2, null
+  %sli_ok3 = icmp ne ptr %sli_v3, null
+  %sli_ok4 = icmp ne ptr %sli_v4, null
+  %sli_a = and i1 %sli_ok0, %sli_ok1
+  %sli_b = and i1 %sli_ok2, %sli_ok3
+  %sli_ab = and i1 %sli_a, %sli_b
+  %sli_ok = and i1 %sli_ab, %sli_ok4
+  br i1 %sli_ok, label %bi_sli_do, label %ret_null
+bi_sli_do:
+  %sli_kvs = alloca [4 x %KVEntry], align 8
+  %sli_s0 = load i32, ptr @g_sym_f_x1, align 4
+  %sli_s1 = load i32, ptr @g_sym_f_y1, align 4
+  %sli_s2 = load i32, ptr @g_sym_f_x2, align 4
+  %sli_s3 = load i32, ptr @g_sym_f_y2, align 4
+  %sli_k0 = call ptr @val_make_str(ptr %arena, i32 %sli_s0)
+  %sli_k1 = call ptr @val_make_str(ptr %arena, i32 %sli_s1)
+  %sli_k2 = call ptr @val_make_str(ptr %arena, i32 %sli_s2)
+  %sli_k3 = call ptr @val_make_str(ptr %arena, i32 %sli_s3)
+  %sli_e0 = getelementptr inbounds [4 x %KVEntry], ptr %sli_kvs, i64 0, i64 0
+  store ptr %sli_k0, ptr %sli_e0, align 8
+  %sli_e0v = getelementptr inbounds %KVEntry, ptr %sli_e0, i32 0, i32 1
+  store ptr %sli_v0, ptr %sli_e0v, align 8
+  %sli_e1 = getelementptr inbounds [4 x %KVEntry], ptr %sli_kvs, i64 0, i64 1
+  store ptr %sli_k1, ptr %sli_e1, align 8
+  %sli_e1v = getelementptr inbounds %KVEntry, ptr %sli_e1, i32 0, i32 1
+  store ptr %sli_v1, ptr %sli_e1v, align 8
+  %sli_e2 = getelementptr inbounds [4 x %KVEntry], ptr %sli_kvs, i64 0, i64 2
+  store ptr %sli_k2, ptr %sli_e2, align 8
+  %sli_e2v = getelementptr inbounds %KVEntry, ptr %sli_e2, i32 0, i32 1
+  store ptr %sli_v2, ptr %sli_e2v, align 8
+  %sli_e3 = getelementptr inbounds [4 x %KVEntry], ptr %sli_kvs, i64 0, i64 3
+  store ptr %sli_k3, ptr %sli_e3, align 8
+  %sli_e3v = getelementptr inbounds %KVEntry, ptr %sli_e3, i32 0, i32 1
+  store ptr %sli_v3, ptr %sli_e3v, align 8
+  %sli_base = call ptr @val_make_record(ptr %arena, ptr %sli_kvs, i64 4)
+  %sli_attrs = call ptr @eval_func_merge(ptr %arena, ptr %sli_base, ptr %sli_v4)
+  %sli_ns = load i32, ptr @g_sym_f_line, align 4
+  %sli_nv = call ptr @val_make_str(ptr %arena, i32 %sli_ns)
+  %sli_ch = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  %sli_es = load i32, ptr @g_sym_empty_str, align 4
+  %sli_tv = call ptr @val_make_str(ptr %arena, i32 %sli_es)
+  %rv_sline = call ptr @eval_svg_make_elem(ptr %arena, ptr %sli_nv, ptr %sli_attrs, ptr %sli_ch, ptr %sli_tv)
+  ret ptr %rv_sline
+
+  ; --- SVG: Text(x, y, text, attrs) ---
+bi_svg_text:
+  store i32 1, ptr %out_handled, align 4
+  %stx_a0 = load ptr, ptr %args, align 8
+  %stx_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %stx_a1 = load ptr, ptr %stx_p1, align 8
+  %stx_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %stx_a2 = load ptr, ptr %stx_p2, align 8
+  %stx_p3 = getelementptr inbounds ptr, ptr %args, i64 3
+  %stx_a3 = load ptr, ptr %stx_p3, align 8
+  %stx_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %stx_a0)
+  %stx_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %stx_a1)
+  %stx_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %stx_a2)
+  %stx_v3 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %stx_a3)
+  %stx_ok0 = icmp ne ptr %stx_v0, null
+  %stx_ok1 = icmp ne ptr %stx_v1, null
+  %stx_ok2 = icmp ne ptr %stx_v2, null
+  %stx_ok3 = icmp ne ptr %stx_v3, null
+  %stx_a = and i1 %stx_ok0, %stx_ok1
+  %stx_b = and i1 %stx_ok2, %stx_ok3
+  %stx_ok = and i1 %stx_a, %stx_b
+  br i1 %stx_ok, label %bi_stx_do, label %ret_null
+bi_stx_do:
+  %stx_kvs = alloca [2 x %KVEntry], align 8
+  %stx_s0 = load i32, ptr @g_sym_f_x, align 4
+  %stx_s1 = load i32, ptr @g_sym_f_y, align 4
+  %stx_k0 = call ptr @val_make_str(ptr %arena, i32 %stx_s0)
+  %stx_k1 = call ptr @val_make_str(ptr %arena, i32 %stx_s1)
+  %stx_e0 = getelementptr inbounds [2 x %KVEntry], ptr %stx_kvs, i64 0, i64 0
+  store ptr %stx_k0, ptr %stx_e0, align 8
+  %stx_e0v = getelementptr inbounds %KVEntry, ptr %stx_e0, i32 0, i32 1
+  store ptr %stx_v0, ptr %stx_e0v, align 8
+  %stx_e1 = getelementptr inbounds [2 x %KVEntry], ptr %stx_kvs, i64 0, i64 1
+  store ptr %stx_k1, ptr %stx_e1, align 8
+  %stx_e1v = getelementptr inbounds %KVEntry, ptr %stx_e1, i32 0, i32 1
+  store ptr %stx_v1, ptr %stx_e1v, align 8
+  %stx_base = call ptr @val_make_record(ptr %arena, ptr %stx_kvs, i64 2)
+  %stx_attrs = call ptr @eval_func_merge(ptr %arena, ptr %stx_base, ptr %stx_v3)
+  %stx_ns = load i32, ptr @g_sym_f_text, align 4
+  %stx_nv = call ptr @val_make_str(ptr %arena, i32 %stx_ns)
+  %stx_ch = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  %rv_stext = call ptr @eval_svg_make_elem(ptr %arena, ptr %stx_nv, ptr %stx_attrs, ptr %stx_ch, ptr %stx_v2)
+  ret ptr %rv_stext
+
+  ; --- SVG: Group(children, attrs) ---
+bi_svg_group:
+  store i32 1, ptr %out_handled, align 4
+  %sg_a0 = load ptr, ptr %args, align 8
+  %sg_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %sg_a1 = load ptr, ptr %sg_p1, align 8
+  %sg_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sg_a0)
+  %sg_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sg_a1)
+  %sg_ok0 = icmp ne ptr %sg_v0, null
+  %sg_ok1 = icmp ne ptr %sg_v1, null
+  %sg_ok = and i1 %sg_ok0, %sg_ok1
+  br i1 %sg_ok, label %bi_sg_do, label %ret_null
+bi_sg_do:
+  %sg_ns = load i32, ptr @g_sym_f_g, align 4
+  %sg_nv = call ptr @val_make_str(ptr %arena, i32 %sg_ns)
+  %sg_es = load i32, ptr @g_sym_empty_str, align 4
+  %sg_tv = call ptr @val_make_str(ptr %arena, i32 %sg_es)
+  %rv_sgrp = call ptr @eval_svg_make_elem(ptr %arena, ptr %sg_nv, ptr %sg_v1, ptr %sg_v0, ptr %sg_tv)
+  ret ptr %rv_sgrp
+
+  ; --- Statistics: Mean(s) ---
+bi_mean:
+  store i32 1, ptr %out_handled, align 4
+  %mean_a0 = load ptr, ptr %args, align 8
+  %mean_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %mean_a0)
+  %mean_n = icmp eq ptr %mean_v0, null
+  br i1 %mean_n, label %ret_null, label %bi_mean_prep
+bi_mean_prep:
+  %mean_tag = load i32, ptr %mean_v0, align 4
+  %mean_is_seq = icmp eq i32 %mean_tag, 5
+  br i1 %mean_is_seq, label %bi_mean_seq, label %bi_mean_set
+bi_mean_seq:
+  %p_mnsl = getelementptr inbounds %Val, ptr %mean_v0, i32 0, i32 3
+  %mnsl = load i64, ptr %p_mnsl, align 8
+  %p_mnsd = getelementptr inbounds %Val, ptr %mean_v0, i32 0, i32 5
+  %mnsd = load ptr, ptr %p_mnsd, align 8
+  br label %bi_mean_go
+bi_mean_set:
+  %mean_slp = alloca i64, align 8
+  %mean_sarr = call ptr @val_set_to_array(ptr %arena, ptr %mean_v0, ptr %mean_slp)
+  %mean_slen = load i64, ptr %mean_slp, align 8
+  br label %bi_mean_go
+bi_mean_go:
+  %mean_arr = phi ptr [ %mnsd, %bi_mean_seq ], [ %mean_sarr, %bi_mean_set ]
+  %mean_cnt = phi i64 [ %mnsl, %bi_mean_seq ], [ %mean_slen, %bi_mean_set ]
+  %mean_emp = icmp sle i64 %mean_cnt, 0
+  br i1 %mean_emp, label %bi_mean_zero, label %bi_mean_loop
+bi_mean_zero:
+  %rv_mnz = call ptr @val_make_int(ptr %arena, i64 0)
+  ret ptr %rv_mnz
+bi_mean_loop:
+  %mni = phi i64 [ 0, %bi_mean_go ], [ %mnni, %bi_mean_step ]
+  %mnsum = phi i64 [ 0, %bi_mean_go ], [ %mnsum2, %bi_mean_step ]
+  %mndone = icmp sge i64 %mni, %mean_cnt
+  br i1 %mndone, label %bi_mean_ret, label %bi_mean_step
+bi_mean_step:
+  %mnslot = getelementptr inbounds ptr, ptr %mean_arr, i64 %mni
+  %mnel = load ptr, ptr %mnslot, align 8
+  %p_mna = getelementptr inbounds %Val, ptr %mnel, i32 0, i32 3
+  %mna = load i64, ptr %p_mna, align 8
+  %mnsum2 = add i64 %mnsum, %mna
+  %mnni = add i64 %mni, 1
+  br label %bi_mean_loop
+bi_mean_ret:
+  %mean_q = call i64 @tla_div(i64 %mnsum, i64 %mean_cnt)
+  %rv_mean = call ptr @val_make_int(ptr %arena, i64 %mean_q)
+  ret ptr %rv_mean
+
+  ; --- Statistics: Variance(s) ---
+bi_variance:
+  store i32 1, ptr %out_handled, align 4
+  %vr_a0 = load ptr, ptr %args, align 8
+  %vr_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %vr_a0)
+  %vr_n = icmp eq ptr %vr_v0, null
+  br i1 %vr_n, label %ret_null, label %bi_vr_prep
+bi_vr_prep:
+  %vr_tag = load i32, ptr %vr_v0, align 4
+  %vr_is_seq = icmp eq i32 %vr_tag, 5
+  br i1 %vr_is_seq, label %bi_vr_seq, label %bi_vr_set
+bi_vr_seq:
+  %p_vrsl = getelementptr inbounds %Val, ptr %vr_v0, i32 0, i32 3
+  %vrsl = load i64, ptr %p_vrsl, align 8
+  %p_vrsd = getelementptr inbounds %Val, ptr %vr_v0, i32 0, i32 5
+  %vrsd = load ptr, ptr %p_vrsd, align 8
+  br label %bi_vr_go
+bi_vr_set:
+  %vr_slp = alloca i64, align 8
+  %vr_sarr = call ptr @val_set_to_array(ptr %arena, ptr %vr_v0, ptr %vr_slp)
+  %vr_slen = load i64, ptr %vr_slp, align 8
+  br label %bi_vr_go
+bi_vr_go:
+  %vr_arr = phi ptr [ %vrsd, %bi_vr_seq ], [ %vr_sarr, %bi_vr_set ]
+  %vr_cnt = phi i64 [ %vrsl, %bi_vr_seq ], [ %vr_slen, %bi_vr_set ]
+  %vr_emp = icmp sle i64 %vr_cnt, 0
+  br i1 %vr_emp, label %bi_mean_zero, label %bi_vr_l1
+bi_vr_l1:
+  %vri = phi i64 [ 0, %bi_vr_go ], [ %vrni, %bi_vr_s1 ]
+  %vrsum = phi i64 [ 0, %bi_vr_go ], [ %vrsum2, %bi_vr_s1 ]
+  %vrd1 = icmp sge i64 %vri, %vr_cnt
+  br i1 %vrd1, label %bi_vr_mean, label %bi_vr_s1
+bi_vr_s1:
+  %vrsl1 = getelementptr inbounds ptr, ptr %vr_arr, i64 %vri
+  %vrel1 = load ptr, ptr %vrsl1, align 8
+  %p_vra1 = getelementptr inbounds %Val, ptr %vrel1, i32 0, i32 3
+  %vra1 = load i64, ptr %p_vra1, align 8
+  %vrsum2 = add i64 %vrsum, %vra1
+  %vrni = add i64 %vri, 1
+  br label %bi_vr_l1
+bi_vr_mean:
+  %vr_mu = call i64 @tla_div(i64 %vrsum, i64 %vr_cnt)
+  br label %bi_vr_l2
+bi_vr_l2:
+  %vrj = phi i64 [ 0, %bi_vr_mean ], [ %vrnj, %bi_vr_s2 ]
+  %vrsq = phi i64 [ 0, %bi_vr_mean ], [ %vrsq2, %bi_vr_s2 ]
+  %vrd2 = icmp sge i64 %vrj, %vr_cnt
+  br i1 %vrd2, label %bi_vr_ret, label %bi_vr_s2
+bi_vr_s2:
+  %vrsl2 = getelementptr inbounds ptr, ptr %vr_arr, i64 %vrj
+  %vrel2 = load ptr, ptr %vrsl2, align 8
+  %p_vra2 = getelementptr inbounds %Val, ptr %vrel2, i32 0, i32 3
+  %vra2 = load i64, ptr %p_vra2, align 8
+  %vrdiff = sub i64 %vra2, %vr_mu
+  %vrdd = mul i64 %vrdiff, %vrdiff
+  %vrsq2 = add i64 %vrsq, %vrdd
+  %vrnj = add i64 %vrj, 1
+  br label %bi_vr_l2
+bi_vr_ret:
+  %vr_q = call i64 @tla_div(i64 %vrsq, i64 %vr_cnt)
+  %rv_var = call ptr @val_make_int(ptr %arena, i64 %vr_q)
+  ret ptr %rv_var
+
+  ; --- VectorClocks: IsHappensBefore(vc1, vc2) ---
+bi_vc_hb:
+  store i32 1, ptr %out_handled, align 4
+  %hb_a0 = load ptr, ptr %args, align 8
+  %hb_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %hb_a1 = load ptr, ptr %hb_p1, align 8
+  %hb_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %hb_a0)
+  %hb_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %hb_a1)
+  %hb_ok0 = icmp ne ptr %hb_v0, null
+  %hb_ok1 = icmp ne ptr %hb_v1, null
+  %hb_ok = and i1 %hb_ok0, %hb_ok1
+  br i1 %hb_ok, label %bi_hb_do, label %ret_null
+bi_hb_do:
+  %p_hbl = getelementptr inbounds %Val, ptr %hb_v0, i32 0, i32 3
+  %hbl = load i64, ptr %p_hbl, align 8
+  %p_hbd = getelementptr inbounds %Val, ptr %hb_v0, i32 0, i32 5
+  %hbd = load ptr, ptr %p_hbd, align 8
+  br label %bi_hb_loop
+bi_hb_loop:
+  %hbi = phi i64 [ 0, %bi_hb_do ], [ %hbni, %bi_hb_next ]
+  %hb_str = phi i1 [ false, %bi_hb_do ], [ %hb_str2, %bi_hb_next ]
+  %hbdone = icmp sge i64 %hbi, %hbl
+  br i1 %hbdone, label %bi_hb_ret, label %bi_hb_body
+bi_hb_body:
+  %hbkv = getelementptr inbounds %KVEntry, ptr %hbd, i64 %hbi
+  %hbk = load ptr, ptr %hbkv, align 8
+  %hbvp1 = getelementptr inbounds %KVEntry, ptr %hbkv, i32 0, i32 1
+  %hbval1 = load ptr, ptr %hbvp1, align 8
+  %hbval2 = call ptr @val_func_apply(ptr %hb_v1, ptr %hbk)
+  %hb2_n = icmp eq ptr %hbval2, null
+  br i1 %hb2_n, label %bi_sb_false, label %bi_hb_cmp
+bi_hb_cmp:
+  %p_hba1 = getelementptr inbounds %Val, ptr %hbval1, i32 0, i32 3
+  %hba1 = load i64, ptr %p_hba1, align 8
+  %p_hba2 = getelementptr inbounds %Val, ptr %hbval2, i32 0, i32 3
+  %hba2 = load i64, ptr %p_hba2, align 8
+  %hb_gt = icmp sgt i64 %hba1, %hba2
+  br i1 %hb_gt, label %bi_sb_false, label %bi_hb_next
+bi_hb_next:
+  %hb_lt = icmp slt i64 %hba1, %hba2
+  %hb_str2 = or i1 %hb_str, %hb_lt
+  %hbni = add i64 %hbi, 1
+  br label %bi_hb_loop
+bi_hb_ret:
+  %hb_b = zext i1 %hb_str to i64
+  %rv_hb = call ptr @val_make_bool(ptr %arena, i64 %hb_b)
+  ret ptr %rv_hb
+
+  ; --- VectorClocks: ClockUpdate(vc1, vc2, node) or ClockUpdate(vc, node) ---
+bi_vc_upd:
+  store i32 1, ptr %out_handled, align 4
+  %cu_a0 = load ptr, ptr %args, align 8
+  %cu_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %cu_a1 = load ptr, ptr %cu_p1, align 8
+  %cu_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %cu_a0)
+  %cu_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %cu_a1)
+  %cu_ok0 = icmp ne ptr %cu_v0, null
+  %cu_ok1 = icmp ne ptr %cu_v1, null
+  %cu_ok = and i1 %cu_ok0, %cu_ok1
+  br i1 %cu_ok, label %bi_cu_arity, label %ret_null
+bi_cu_arity:
+  %cu_is2 = icmp eq i64 %argc, 2
+  br i1 %cu_is2, label %bi_cu_2arg, label %bi_cu_3arg
+bi_cu_2arg:
+  %cu_cur = call ptr @val_func_apply(ptr %cu_v0, ptr %cu_v1)
+  %cu_cn = icmp eq ptr %cu_cur, null
+  br i1 %cu_cn, label %bi_cu_2ret0, label %bi_cu_2inc
+bi_cu_2ret0:
+  ret ptr %cu_v0
+bi_cu_2inc:
+  %p_cua = getelementptr inbounds %Val, ptr %cu_cur, i32 0, i32 3
+  %cua = load i64, ptr %p_cua, align 8
+  %cua1 = add i64 %cua, 1
+  %cu_nv = call ptr @val_make_int(ptr %arena, i64 %cua1)
+  %rv_cu2 = call ptr @val_func_except(ptr %arena, ptr %cu_v0, ptr %cu_v1, ptr %cu_nv)
+  ret ptr %rv_cu2
+bi_cu_3arg:
+  %cu_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %cu_a2 = load ptr, ptr %cu_p2, align 8
+  %cu_v2 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %cu_a2)
+  %cu_n2 = icmp eq ptr %cu_v2, null
+  br i1 %cu_n2, label %ret_null, label %bi_cu_3do
+bi_cu_3do:
+  %cu_kv = alloca %KVVec, align 8
+  store ptr null, ptr %cu_kv, align 8
+  %cu_kvl = getelementptr inbounds %KVVec, ptr %cu_kv, i32 0, i32 1
+  store i64 0, ptr %cu_kvl, align 8
+  %cu_kvc = getelementptr inbounds %KVVec, ptr %cu_kv, i32 0, i32 2
+  store i64 0, ptr %cu_kvc, align 8
+  %p_cul = getelementptr inbounds %Val, ptr %cu_v0, i32 0, i32 3
+  %cul = load i64, ptr %p_cul, align 8
+  %p_cud = getelementptr inbounds %Val, ptr %cu_v0, i32 0, i32 5
+  %cud = load ptr, ptr %p_cud, align 8
+  %cu_tag = load i32, ptr %cu_v0, align 4
+  br label %bi_cu_loop
+bi_cu_loop:
+  %cui = phi i64 [ 0, %bi_cu_3do ], [ %cuni, %bi_cu_next ]
+  %cudone = icmp sge i64 %cui, %cul
+  br i1 %cudone, label %bi_cu_done, label %bi_cu_body
+bi_cu_body:
+  %cukv = getelementptr inbounds %KVEntry, ptr %cud, i64 %cui
+  %cuk = load ptr, ptr %cukv, align 8
+  %cuvp1 = getelementptr inbounds %KVEntry, ptr %cukv, i32 0, i32 1
+  %cuval1 = load ptr, ptr %cuvp1, align 8
+  %p_cua1 = getelementptr inbounds %Val, ptr %cuval1, i32 0, i32 3
+  %cua_1 = load i64, ptr %p_cua1, align 8
+  %cuval2 = call ptr @val_func_apply(ptr %cu_v1, ptr %cuk)
+  %cu2_ok = icmp ne ptr %cuval2, null
+  br i1 %cu2_ok, label %bi_cu_max, label %bi_cu_chk_node
+bi_cu_max:
+  %p_cua2 = getelementptr inbounds %Val, ptr %cuval2, i32 0, i32 3
+  %cua_2 = load i64, ptr %p_cua2, align 8
+  %cu_gt = icmp sgt i64 %cua_2, %cua_1
+  %cu_mx = select i1 %cu_gt, i64 %cua_2, i64 %cua_1
+  br label %bi_cu_chk_node
+bi_cu_chk_node:
+  %cu_m = phi i64 [ %cua_1, %bi_cu_body ], [ %cu_mx, %bi_cu_max ]
+  %cu_eq = call i32 @val_eq(ptr %cuk, ptr %cu_v2)
+  %cu_is_nd = icmp ne i32 %cu_eq, 0
+  %cu_inc = add i64 %cu_m, 1
+  %cu_fin = select i1 %cu_is_nd, i64 %cu_inc, i64 %cu_m
+  %cu_fv = call ptr @val_make_int(ptr %arena, i64 %cu_fin)
+  call void @kvvec_push(ptr %arena, ptr %cu_kv, ptr %cuk, ptr %cu_fv)
+  br label %bi_cu_next
+bi_cu_next:
+  %cuni = add i64 %cui, 1
+  br label %bi_cu_loop
+bi_cu_done:
+  %cu_items = load ptr, ptr %cu_kv, align 8
+  %cu_len = load i64, ptr %cu_kvl, align 8
+  %cu_is_rec = icmp eq i32 %cu_tag, 6
+  br i1 %cu_is_rec, label %bi_cu_mk_rec, label %bi_cu_mk_fn
+bi_cu_mk_rec:
+  %rv_cur = call ptr @val_make_record(ptr %arena, ptr %cu_items, i64 %cu_len)
+  ret ptr %rv_cur
+bi_cu_mk_fn:
+  %rv_cuf = call ptr @val_make_func(ptr %arena, ptr %cu_items, i64 %cu_len)
+  ret ptr %rv_cuf
+
+  ; --- DyadicRationals: Add(p, q) ---
+bi_dy_add:
+  store i32 1, ptr %out_handled, align 4
+  %da_a0 = load ptr, ptr %args, align 8
+  %da_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %da_a1 = load ptr, ptr %da_p1, align 8
+  %da_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %da_a0)
+  %da_v1 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %da_a1)
+  %da_ok0 = icmp ne ptr %da_v0, null
+  %da_ok1 = icmp ne ptr %da_v1, null
+  %da_ok = and i1 %da_ok0, %da_ok1
+  br i1 %da_ok, label %bi_da_do, label %ret_null
+bi_da_do:
+  %da_sn = load i32, ptr @g_sym_f_num, align 4
+  %da_sd = load i32, ptr @g_sym_f_den, align 4
+  %da_pn = call ptr @val_record_get_sym(ptr %da_v0, i32 %da_sn)
+  %da_pd = call ptr @val_record_get_sym(ptr %da_v0, i32 %da_sd)
+  %da_qn = call ptr @val_record_get_sym(ptr %da_v1, i32 %da_sn)
+  %da_qd = call ptr @val_record_get_sym(ptr %da_v1, i32 %da_sd)
+  %da_vok1 = icmp ne ptr %da_pn, null
+  %da_vok2 = icmp ne ptr %da_pd, null
+  %da_vok3 = icmp ne ptr %da_qn, null
+  %da_vok4 = icmp ne ptr %da_qd, null
+  %da_va = and i1 %da_vok1, %da_vok2
+  %da_vb = and i1 %da_vok3, %da_vok4
+  %da_vok = and i1 %da_va, %da_vb
+  br i1 %da_vok, label %bi_da_calc, label %ret_null
+bi_da_calc:
+  %p_dpn = getelementptr inbounds %Val, ptr %da_pn, i32 0, i32 3
+  %dpn = load i64, ptr %p_dpn, align 8
+  %p_dpd = getelementptr inbounds %Val, ptr %da_pd, i32 0, i32 3
+  %dpd = load i64, ptr %p_dpd, align 8
+  %p_dqn = getelementptr inbounds %Val, ptr %da_qn, i32 0, i32 3
+  %dqn = load i64, ptr %p_dqn, align 8
+  %p_dqd = getelementptr inbounds %Val, ptr %da_qd, i32 0, i32 3
+  %dqd = load i64, ptr %p_dqd, align 8
+  %da_t1 = mul i64 %dpn, %dqd
+  %da_t2 = mul i64 %dqn, %dpd
+  %da_num = add i64 %da_t1, %da_t2
+  %da_den = mul i64 %dpd, %dqd
+  %rv_da = call ptr @eval_dyadic_reduce(ptr %arena, i64 %da_num, i64 %da_den)
+  ret ptr %rv_da
+
+  ; --- DyadicRationals: Half(p) ---
+bi_dy_half:
+  store i32 1, ptr %out_handled, align 4
+  %dh_a0 = load ptr, ptr %args, align 8
+  %dh_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %dh_a0)
+  %dh_n = icmp eq ptr %dh_v0, null
+  br i1 %dh_n, label %ret_null, label %bi_dh_do
+bi_dh_do:
+  %dh_sn = load i32, ptr @g_sym_f_num, align 4
+  %dh_sd = load i32, ptr @g_sym_f_den, align 4
+  %dh_pn = call ptr @val_record_get_sym(ptr %dh_v0, i32 %dh_sn)
+  %dh_pd = call ptr @val_record_get_sym(ptr %dh_v0, i32 %dh_sd)
+  %dh_ok1 = icmp ne ptr %dh_pn, null
+  %dh_ok2 = icmp ne ptr %dh_pd, null
+  %dh_ok = and i1 %dh_ok1, %dh_ok2
+  br i1 %dh_ok, label %bi_dh_calc, label %ret_null
+bi_dh_calc:
+  %p_dhn = getelementptr inbounds %Val, ptr %dh_pn, i32 0, i32 3
+  %dhn = load i64, ptr %p_dhn, align 8
+  %p_dhd = getelementptr inbounds %Val, ptr %dh_pd, i32 0, i32 3
+  %dhd = load i64, ptr %p_dhd, align 8
+  %dhd2 = shl i64 %dhd, 1
+  %rv_dh = call ptr @eval_dyadic_reduce(ptr %arena, i64 %dhn, i64 %dhd2)
+  ret ptr %rv_dh
+
+  ; --- DyadicRationals: IsDyadicRational(p) ---
+bi_dy_is:
+  store i32 1, ptr %out_handled, align 4
+  %di_a0 = load ptr, ptr %args, align 8
+  %di_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %di_a0)
+  %di_n = icmp eq ptr %di_v0, null
+  br i1 %di_n, label %ret_null, label %bi_di_do
+bi_di_do:
+  %di_tag = load i32, ptr %di_v0, align 4
+  %di_rec = icmp eq i32 %di_tag, 6
+  br i1 %di_rec, label %bi_di_flds, label %bi_sb_false
+bi_di_flds:
+  %di_sn = load i32, ptr @g_sym_f_num, align 4
+  %di_sd = load i32, ptr @g_sym_f_den, align 4
+  %di_pn = call ptr @val_record_get_sym(ptr %di_v0, i32 %di_sn)
+  %di_pd = call ptr @val_record_get_sym(ptr %di_v0, i32 %di_sd)
+  %di_ok1 = icmp ne ptr %di_pn, null
+  %di_ok2 = icmp ne ptr %di_pd, null
+  %di_ok = and i1 %di_ok1, %di_ok2
+  br i1 %di_ok, label %bi_di_chk, label %bi_sb_false
+bi_di_chk:
+  %di_nt = load i32, ptr %di_pn, align 4
+  %di_dt = load i32, ptr %di_pd, align 4
+  %di_ni = icmp eq i32 %di_nt, 1
+  %di_di = icmp eq i32 %di_dt, 1
+  %di_bi = and i1 %di_ni, %di_di
+  br i1 %di_bi, label %bi_di_pow2, label %bi_sb_false
+bi_di_pow2:
+  %p_did = getelementptr inbounds %Val, ptr %di_pd, i32 0, i32 3
+  %did = load i64, ptr %p_did, align 8
+  %di_pos = icmp sgt i64 %did, 0
+  %did_m1 = sub i64 %did, 1
+  %di_and = and i64 %did, %did_m1
+  %di_p2 = icmp eq i64 %di_and, 0
+  %di_res = and i1 %di_pos, %di_p2
+  %di_b = zext i1 %di_res to i64
+  %rv_di = call ptr @val_make_bool(ptr %arena, i64 %di_b)
+  ret ptr %rv_di
+
 not_builtin:
   ret ptr null
 
@@ -7798,18 +8917,30 @@ entry:
   %c11 = icmp eq i32 %sym, %s11
   %s12 = load i32, ptr @g_sym_Reals, align 4
   %c12 = icmp eq i32 %sym, %s12
+  %s13 = load i32, ptr @g_sym_SVG, align 4
+  %c13 = icmp eq i32 %sym, %s13
+  %s14 = load i32, ptr @g_sym_Statistics, align 4
+  %c14 = icmp eq i32 %sym, %s14
+  %s15 = load i32, ptr @g_sym_VectorClocks, align 4
+  %c15 = icmp eq i32 %sym, %s15
+  %s16 = load i32, ptr @g_sym_DyadicRationals, align 4
+  %c16 = icmp eq i32 %sym, %s16
   %a1 = or i1 %c1, %c2
   %a2 = or i1 %c3, %c4
   %a3 = or i1 %c5, %c6
   %a4 = or i1 %c7, %c8
   %a5 = or i1 %c9, %c10
   %a6 = or i1 %c11, %c12
+  %a7 = or i1 %c13, %c14
+  %a8 = or i1 %c15, %c16
   %b1 = or i1 %a1, %a2
   %b2 = or i1 %a3, %a4
   %b3 = or i1 %a5, %a6
+  %b4 = or i1 %a7, %a8
   %b12 = or i1 %b1, %b2
-  %b123 = or i1 %b12, %b3
-  %res = zext i1 %b123 to i32
+  %b34 = or i1 %b3, %b4
+  %b1234 = or i1 %b12, %b34
+  %res = zext i1 %b1234 to i32
   ret i32 %res
 }
 
@@ -8922,6 +10053,25 @@ uinst_next:
   br label %uinst_loop
 
 id_err_undef:
+  ; DyadicRationals 0-arg built-in identifiers Zero / One (only if not defined by user spec)
+  %s_zero_d = load i32, ptr @g_sym_Zero, align 4
+  %is_zero_d = icmp eq i32 %isym, %s_zero_d
+  br i1 %is_zero_d, label %id_ret_dy_zero, label %id_chk_dy_one
+
+id_ret_dy_zero:
+  %rv_dyz = call ptr @eval_dyadic_reduce(ptr %arena, i64 0, i64 1)
+  ret ptr %rv_dyz
+
+id_chk_dy_one:
+  %s_one_d = load i32, ptr @g_sym_One, align 4
+  %is_one_d = icmp eq i32 %isym, %s_one_d
+  br i1 %is_one_d, label %id_ret_dy_one, label %id_real_undef
+
+id_ret_dy_one:
+  %rv_dyo = call ptr @eval_dyadic_reduce(ptr %arena, i64 1, i64 1)
+  ret ptr %rv_dyo
+
+id_real_undef:
   %eu = call ptr @eval_err(ptr @.str_err_undef, i32 %line)
   ret ptr %eu
 

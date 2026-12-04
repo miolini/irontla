@@ -5,6 +5,7 @@
 
 declare ptr @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
 declare i32 @sys_munmap(ptr %addr, i64 %len)
+declare ptr @sys_get_envp()
 
 ; ---------------------------------------------------------------------------
 ; no_std Memory & String Routines (marked nobuiltin so -O2 never emits libc)
@@ -547,6 +548,62 @@ clear:
   store i64 0, ptr %p_len, align 8
   store i64 0, ptr %p_cap, align 8
   ret void
+}
+
+; Look up environment variable by NUL-terminated name; returns pointer to value after '=', or null.
+define ptr @sys_getenv(ptr %name) #0 {
+entry:
+  %n_null = icmp eq ptr %name, null
+  br i1 %n_null, label %ret_null, label %get_ep
+
+get_ep:
+  %envp = call ptr @sys_get_envp()
+  %e_null = icmp eq ptr %envp, null
+  br i1 %e_null, label %ret_null, label %calc_nlen
+
+calc_nlen:
+  %nlen = call i64 @rt_strlen(ptr %name)
+  %n_empty = icmp sle i64 %nlen, 0
+  br i1 %n_empty, label %ret_null, label %env_loop
+
+env_loop:
+  %i = phi i64 [ 0, %calc_nlen ], [ %i_next, %env_next ]
+  %p_ent = getelementptr inbounds ptr, ptr %envp, i64 %i
+  %ent = load ptr, ptr %p_ent, align 8
+  %is_end = icmp eq ptr %ent, null
+  br i1 %is_end, label %ret_null, label %cmp_prefix
+
+cmp_prefix:
+  %j = phi i64 [ 0, %env_loop ], [ %j_next, %cmp_step ]
+  %p_nc = getelementptr inbounds i8, ptr %name, i64 %j
+  %nc = load i8, ptr %p_nc, align 1
+  %p_ec = getelementptr inbounds i8, ptr %ent, i64 %j
+  %ec = load i8, ptr %p_ec, align 1
+  %eq = icmp eq i8 %nc, %ec
+  br i1 %eq, label %cmp_step, label %env_next
+
+cmp_step:
+  %j_next = add nuw nsw i64 %j, 1
+  %done_pre = icmp eq i64 %j_next, %nlen
+  br i1 %done_pre, label %check_eq_sign, label %cmp_prefix
+
+check_eq_sign:
+  %p_eq = getelementptr inbounds i8, ptr %ent, i64 %nlen
+  %eqc = load i8, ptr %p_eq, align 1
+  %is_eq = icmp eq i8 %eqc, 61
+  br i1 %is_eq, label %found, label %env_next
+
+found:
+  %v_off = add nuw nsw i64 %nlen, 1
+  %val = getelementptr inbounds i8, ptr %ent, i64 %v_off
+  ret ptr %val
+
+env_next:
+  %i_next = add nuw nsw i64 %i, 1
+  br label %env_loop
+
+ret_null:
+  ret ptr null
 }
 
 attributes #0 = { "no-builtins" }
