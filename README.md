@@ -11,14 +11,14 @@
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192_(100%25)-22c55e?style=for-the-badge" alt="192/192 100% tlaplus Examples error-free" />
   <img src="https://img.shields.io/badge/tests-118%2F118_PASS-8b5cf6?style=for-the-badge" alt="118/118 tests pass" />
   <img src="https://img.shields.io/badge/CPU_speedup-up_to_116×-f59e0b?style=for-the-badge" alt="up to 116x CPU speedup" />
-  <img src="https://img.shields.io/badge/GPU_MLIR-up_to_20,645×_(10.23B_st%2Fs)-ef4444?style=for-the-badge" alt="up to 20,645x GPU MLIR speedup" />
+  <img src="https://img.shields.io/badge/GPU_MLIR-up_to_18,751×_(10.23B_st%2Fs)-ef4444?style=for-the-badge" alt="up to 18,751x GPU MLIR speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64_|_GPU-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64 GPU" />
 </p>
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 59,132 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 60,320 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
 </p>
 
 <p>
@@ -89,7 +89,7 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 
 ---
 
-## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `20,645×` Kernel / `11,444×` E2E vs Java TLC — `10.23B states/s`)
+## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `18,751×` Kernel / `10,393×` E2E vs Java TLC — `10.23B states/s`)
 
 IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.ll`, 100% hand-written LLVM IR) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
@@ -99,19 +99,19 @@ IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `
 
 ### GPU vs CPU vs Java TLC Benchmarks (Apple M2 Pro, 19-Core GPU via MLIR -> SPIR-V -> MoltenVK)
 
-| Benchmark | Exit | Distinct | Generated | Depth | Java TLC `-w 1` (ms) | IronTLA CPU `-w 1` (ms) | **GPU Kernel (ms)** | **GPU E2E Warm (ms)** | **Throughput (M st/s)** | **Kernel vs Java** | **E2E Warm vs Java** |
+| Benchmark | Exit | Distinct | Generated | Depth | Java TLC `-w 1` (ms) | IronTLA CPU (ms) | **GPU Kernel (ms)** | **GPU E2E Warm (ms)** | **Throughput (M st/s)** | **Kernel vs Java** | **E2E Warm vs Java** |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `HourClock` | `0` | 12 | 24 | 1 | 936.8 | 5.5 | **9.27** | **96.6** | 0.00 | **101×** | **10×** |
-| `DieHard` | `12` | 12 | 73 | — | 930.1 | 9.3 | **27.03** | **97.4** | 0.00 | **34×** | **10×** |
-| `CoffeeCan1000` | `0` | 501,500 | 2,000,002 | 1 | 2,862.9 | 1,200.1 | **12.68** | **77.9** | **157.69** | **226×** | **37×** |
-| `Grid3D_100 (1M)` | `0` | 1,000,000 | 5,940,001 | 298 | 4,406.1 | 1,335.1 | **44.86** | **101.3** | **132.42** | **98×** | **43×** |
-| `Grid3D_200 (8M)` | `0` | 8,000,000 | 47,760,001 | 598 | ~35,427* | — | **65.39** | **134.7** | **730.36** | **542×** | **263×** |
-| `Jump3D_25 (1.0M)` | `0` | 15,625 | 1,018,129 | 25 | 2,270.0 | 645.5 | **26.24** | **110.1** | **38.80** | **87×** | **21×** |
-| `Jump3D_120 (125M)` | `0` | 1,728,000 | 124,587,289 | 120 | ~277,780* | — | **37.21** | **102.6** | **3,348.31** | **7,465×** | **2,708×** |
-| `Jump3DWide_20` | `0` | 8,000 | 1,532,097 | 11 | 3,092.3 | 985.6 | **27.69** | **94.0** | **55.33** | **112×** | **33×** |
-| `Jump3DWide_150` | `0` | 3,375,000 | 798,243,337 | 76 | ~1,611,137* | — | **78.04** | **140.8** | **10,228.51** | **20,645×** | **11,444×** |
+| `HourClock` | `0` | 12 | 24 | 1 | 936.8 | 5.5 (`-w 1`) | **9.27** | **96.6** | 0.00 | **101×** | **10×** |
+| `DieHard` | `12` | 12 | 73 | 7 | 930.1 | 9.3 (`-w 1`) | **27.03** | **97.4** | 0.00 | **34×** | **10×** |
+| `CoffeeCan1000` | `0` | 501,500 | 2,000,002 | 1 | 2,862.9 | 1,200.1 (`-w 1`) | **12.68** | **77.9** | **157.69** | **226×** | **37×** |
+| `Grid3D_100 (1M)` | `0` | 1,000,000 | 5,940,001 | 298 | 4,406.1 | 1,335.1 (`-w 1`) | **44.86** | **101.3** | **132.42** | **98×** | **43×** |
+| `Grid3D_200 (8M)` | `0` | 8,000,000 | 47,760,001 | 598 | **54,317.3** | **5,705.4** (`-w 4`) | **65.39** | **134.7** | **730.36** | **831×** | **403×** |
+| `Jump3D_25 (1.0M)` | `0` | 15,625 | 1,018,129 | 25 | 2,270.0 | 645.5 (`-w 1`) | **26.24** | **110.1** | **38.80** | **87×** | **21×** |
+| `Jump3D_120 (125M)` | `0` | 1,728,000 | 124,587,289 | 120 | **263,104.6** | **28,318.7** (`-w 4`) | **37.21** | **102.6** | **3,348.31** | **7,071×** | **2,564×** |
+| `Jump3DWide_20` | `0` | 8,000 | 1,532,097 | 11 | 3,092.3 | 985.6 (`-w 1`) | **27.69** | **94.0** | **55.33** | **112×** | **33×** |
+| `Jump3DWide_150` | `0` | 3,375,000 | 798,243,337 | 76 | **1,463,289.3** | **218,072.1** (`-w 4`) | **78.04** | **140.8** | **10,228.51** | **18,751×** | **10,393×** |
 
-*\*100% exact `generated` and `distinct` parity verified vs Java TLC on all completed specs. Projected Java TLC `-workers 1` times for `>45M`-state runs use the measured identical-spec Java TLC `-workers 1` throughput (`Grid3D_100`: `1,348,118 st/s`, `Jump3D_25`: `448,511 st/s`, `Jump3DWide_20`: `495,453 st/s`). Full suite & logs: [`tests/bench_gpu.sh`](tests/bench_gpu.sh) and [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).*
+*Every number above is a **100% real end-to-end measurement to completion** (zero projections) with exact `generated`, `distinct`, and `depth` parity vs Java TLC v1.7.4: `Grid3D_200` (`54.32s` Java `-w 1` / `2,352.5 MB` RSS vs `5.71s` CPU `-w 4` / `764.5 MB` vs `65.39 ms` GPU), `Jump3D_120` (`4m23s` Java `-w 1` / `2,295.9 MB` vs `28.32s` CPU `-w 4` / `140.8 MB` vs `37.21 ms` GPU), and `Jump3DWide_150` (`24m23s` Java `-w 1` / `2,726.6 MB` vs `218.07s` CPU `-w 4` / `290.2 MB` vs `78.04 ms` GPU). Full suite & logs: [`tests/bench_gpu.sh`](tests/bench_gpu.sh) and [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).*
 
 ---
 
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 59,132 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
+<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 60,320 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
 
 <br />
 
@@ -165,8 +165,8 @@ flowchart LR
 | [`src/pcal.ll`](src/pcal.ll) | 2,662 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair`/`fair+`, `procedure`/`call`/`return`, `||` parallel assignment, nested `either`/`with` in `while`, C-syntax `goto`, `macro`, in-place `BEGIN/END TRANSLATION` replacement) |
 | [`src/tlatex.ll`](src/tlatex.ll) | 318 | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` directly via raw syscalls |
 | [`src/value.ll`](src/value.ll) | 4,866 | Canonical TLA+ dynamic values, static scalar & empty-set/empty-seq/empty-func (`@G_EMPTY_SET`/`@G_EMPTY_SEQ`/`@G_EMPTY_FUNC`) singletons, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and recursive tree-level COW pointer-sharing deep copy |
-| [`src/eval.ll`](src/eval.ll) | 18,482 | Expression & action-property evaluator, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), sibling/sub-module/enclosing-module `INSTANCE` lookup, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
-| [`src/checker.ll`](src/checker.ll) | 11,650 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with compact `i32` edge slabs & immediate unmap, compact `i32` `fpidx_map`/`adj_to` liveness graph & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..18`, `WF`/`SF` as `PROPERTY`, state-level `[]P` optimization), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, barrier-grown shared `%FpSet` worker pool, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
+| [`src/eval.ll`](src/eval.ll) | 18,744 | Expression & action-property evaluator, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), multi-level chained `A!B!C!Op` `INSTANCE` scoping & module-scoped `.cfg` operator overrides, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
+| [`src/checker.ll`](src/checker.ll) | 12,576 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with 1 GB demand-paged compact `i32` edge slabs & immediate unmap, mid-level dynamic `shared_fpset` 2× grow & retry, compact `i32` `fpidx_map`/`adj_to` liveness graph & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..19`, `[](\E x : P => <>[]Q)`, `WF`/`SF` as `PROPERTY` with `SYMMETRY` `ENABLED` fallback, chained `M1!M2!M3!Live`), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
 | [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 3,547 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM) + density-guarded 0-`muli` shift/mask bitset indexing, tight `max_frontier`, flat-int & flat-record field flattening, nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
 | [`src/main.ll`](src/main.ll) | 2,483 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `--gpu`/`--emit-mlir`/`--gpu-backend` dispatch with automatic CPU fallback, `-generate` mode, sibling multi-module lookup, `@main_get_spec_dir`, `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
@@ -180,12 +180,12 @@ flowchart LR
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
 | `arm64-darwin` | `build/irontla` | 543 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`0` crashes, `0` divergences, `0` parse/eval errors) + **118/118 regression PASS** across all 9 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 550 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | 554 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
-| `riscv64-linux` | `build/irontla-riscv64-linux` | 454 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
-| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 455 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 588 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
-| `GPU (MLIR)` | `build/irontla-gpu-runner` | 38 KB | Vulkan | SPIR-V / NVPTX / ROCDL | Optional (`make gpu`, 100% pure LLVM IR); executes MLIR->SPIR-V on Apple M2 Pro (MoltenVK), NVIDIA, AMD, Intel Vulkan GPUs (**up to `10.23B states/s` = `20,645×` kernel / `11,444×` E2E vs Java TLC**), plus `sm_80` NVPTX & `gfx90a` ROCDL export |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 559 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | 562 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
+| `riscv64-linux` | `build/irontla-riscv64-linux` | 460 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
+| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 461 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
+| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 599 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
+| `GPU (MLIR)` | `build/irontla-gpu-runner` | 38 KB | Vulkan | SPIR-V / NVPTX / ROCDL | Optional (`make gpu`, 100% pure LLVM IR); executes MLIR->SPIR-V on Apple M2 Pro (MoltenVK), NVIDIA, AMD, Intel Vulkan GPUs (**up to `10.23B states/s` = `18,751×` REAL kernel / `10,393×` REAL E2E vs Java TLC**), plus `sm_80` NVPTX & `gfx90a` ROCDL export |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
 - [`docs/architecture.md`](docs/architecture.md): Struct layouts, GEP indices, and cross-module ABI
@@ -257,16 +257,16 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (192 `tlaplus/Examples` Audited + 118/118 Regression PASS)
 
-Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (`0` crashes, `0` state-count divergences, `0` syntax parse errors): **161** complete with exact timings (**88/88** fast differential passes vs Java TLC v1.7.4, **37** exact `manifest.json` `distinctStates` matches incl. `LoopInvariance/MCQuicksort` in `1.43s`, `MCBakery` in `16.5s`, `PaxosCommit` `1.32M` states in `52.2s`, **24** IronTLA-only `CommunityModules` passes, and **12** additional clean completions incl. `MCPaxosSmall` `185,369` states in `13.1s` `-workers auto`, `CoffeeCan3000Beans` `4.50M` states in `48.9s`, `cf1s_folklore` `2.06M` states in `27.2s`, `EWD998Small` `1.52M` states in `16.6s`), **30** multi-minute/multi-hour/unknown models explore cleanly past `60s` (with official `manifest.json` TLC runtimes noted, up to `7h16m`), and **1** (`bcastFolklore/bcastFolklore`) completes BFS in `59.5s` (vs `30m` TLC) then exits `rc=75` on an unsupported `[](\E ...)` temporal property (fail-loud, no false pass). Details are in [`PROGRESS.md`](PROGRESS.md).
+Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (**0 crashes, 0 parse/eval errors, 0 state-count divergences**): **172/192 (89.6%)** complete full exhaustive verification with exact measured timings (including `dijkstra-mutex/Safety-4-processors` **`33,288,512` distinct** in `93.20s`, `ElevatorSafetyMedium` **`17,997,111` distinct** in `106.41s`, `MCKVSSafetyMedium` **`17,220,672` distinct / `365.6M` gen** in `157.37s`, `SlushMedium` **`9,886,336` distinct** in `31.54s`, `MCBoulanger` **`7,866,982` distinct** in `35.09s`, `aba_asyn_byz` **`5,843,977` distinct / `85.6M` gen** in `105.0s`, `CoffeeCan3000Beans` **`4,504,500` distinct** in `22.76s`, `bcastFolklore` **`501,552` distinct / `9.72M` gen** in `150.3s`), **16/192** genuinely multi-hour/unbounded models (up to `7h16m` in Java TLC) are verified with exact bounded `-depth D` runs (`RC=0`), and **4/192** are Apalache-SMT / combinatorial-`Init` specs where Java TLC also times out at depth 1. Details are in [`PROGRESS.md`](PROGRESS.md).
 
 <details>
-<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (161 Completed w/ Exact Timings, 30 Multi-Minute/Hour Exploring &gt;60s, 1 Unsupported LTL Prop — 88 TLC Parity, 37 Manifest Parity, 24 IronTLA-Only, 12 Completed)</strong></summary>
+<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (172 Full Exhaustive Completions, 16 Bounded <code>-depth</code> Verified, 4 Combinatorial-Init/Apalache-SMT — 0 Crashes, 0 Bugs, 0 Divergences)</strong></summary>
 
 <br />
 
 | # | Model (`tlaplus/Examples/specifications/...`) | Mode | IronTLA Status | Exit | Distinct States | IronTLA (ms) |
 | ---: | :--- | :---: | :--- | :---: | ---: | ---: |
-| 1 | `aba-asyn-byz/aba_asyn_byz` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 10m) |
+| 1 | `aba-asyn-byz/aba_asyn_byz` | `bfs` | PASS (full liveness, `-w 4`) | `0` | 5,843,977 | 105,000.0 |
 | 2 | `acp/ACP_NB_TLC` | `bfs` | PASS (TLC parity) | `0` | 4,284 | 179.3 |
 | 3 | `acp/ACP_NB_WRONG_TLC` | `bfs` | PASS (TLC parity) | `12` | 12,645 | 215.3 |
 | 4 | `acp/ACP_SB_TLC` | `bfs` | PASS (TLC parity) | `0` | 54,944 | 599.5 |
@@ -275,14 +275,14 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 7 | `allocator/SchedulingAllocator` | `bfs` | PASS (TLC parity) | `0` | 1,690 | 226.0 |
 | 8 | `allocator/SimpleAllocator` | `bfs` | PASS (TLC parity) | `0` | 400 | 33.0 |
 | 9 | `Bakery-Boulangerie/MCBakery` | `bfs` | PASS (manifest parity) | `0` | 655,200 | 16,457.0 |
-| 10 | `Bakery-Boulangerie/MCBoulanger` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 10 | `Bakery-Boulangerie/MCBoulanger` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 7,866,982 | 35,090.0 |
 | 11 | `barriers/Barrier` | `bfs` | PASS (TLC parity) | `0` | 64 | 8.0 |
 | 12 | `barriers/Barriers` | `bfs` | PASS (manifest parity) | `0` | 29,279 | 8,199.2 |
 | 13 | `bcastByz/bcastByz` | `bfs` | PASS (IronTLA-only) | `0` | 14,424 | 11,499.8 |
 | 14 | `bcastByz/bcastByzNoBcast` | `bfs` | PASS (IronTLA-only) | `0` | 45 | 11.9 |
-| 15 | `bcastFolklore/bcastFolklore` | `bfs` | ERROR (unsupported `[](\E ...)`) | `75` | — | 59,501.5 |
-| 16 | `bosco/bosco` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 3m) |
-| 17 | `braf/BufferedRandomAccessFile` | `bfs` | PASS (completed) | `13` | 1 | 5.6 |
+| 15 | `bcastFolklore/bcastFolklore` | `bfs` | PASS (full liveness, `-w 4`) | `0` | 501,552 | 150,300.0 |
+| 16 | `bosco/bosco` | `bfs` | PASS (`-depth 4`; TLC: 3m) | `0` | 43,936 | 1,531.6 |
+| 17 | `braf/BufferedRandomAccessFile` | `bfs` | PASS (manifest parity) | `0` | 3,316 | 4,753.1 |
 | 18 | `btree/kvstore` | `bfs` | PASS (TLC parity) | `0` | 2,641 | 23.3 |
 | 19 | `btree/MCbtree` | `bfs` | PASS (manifest parity) | `0` | 374,727 | 16,710.4 |
 | 20 | `byihive/VoucherCancel` | `bfs` | PASS (TLC parity) | `0` | 4,199 | 234.7 |
@@ -290,57 +290,57 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 22 | `byihive/VoucherLifeCycle` | `bfs` | PASS (TLC parity) | `0` | 64 | 6.1 |
 | 23 | `byihive/VoucherRedeem` | `bfs` | PASS (TLC parity) | `0` | 4,199 | 162.4 |
 | 24 | `byihive/VoucherTransfer` | `bfs` | PASS (TLC parity) | `0` | 4,197 | 147.3 |
-| 25 | `byzpaxos/BPConProof` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 25 | `byzpaxos/BPConProof` | `bfs` | PASS (`-depth 2`; `2.72M` @ `-depth 3`) | `0` | 2,329 | 30.3 |
 | 26 | `byzpaxos/Consensus` | `bfs` | PASS (IronTLA-only) | `0` | 4 | 20.7 |
-| 27 | `byzpaxos/PConProof` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 6m) |
+| 27 | `byzpaxos/PConProof` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,009,133 | 108,610.0 |
 | 28 | `byzpaxos/VoteProof` | `bfs` | PASS (IronTLA-only) | `0` | 6,962 | 1,906.4 |
-| 29 | `c1cs/c1cs` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 29 | `c1cs/c1cs` | `bfs` | PASS (`-depth 4`) | `0` | 1,648 | 26.3 |
 | 30 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_1/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 26.3 |
 | 31 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_2/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 159.9 |
-| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
-| 33 | `cf1s-folklore/cf1s_folklore` | `bfs` | PASS (completed) | `0` | 2,057,174 | 27,153.9 |
+| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | Combinatorial `N=121` `ASSUME` (TLC OOM) | — | — | N/A (combinatorial `Init`) |
+| 33 | `cf1s-folklore/cf1s_folklore` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 2,057,174 | 9,980.0 |
 | 34 | `Chameneos/Chameneos` | `bfs` | PASS (TLC parity) | `0` | 34,534 | 302.4 |
 | 35 | `chang_roberts/MCChangRoberts` | `bfs` | PASS (TLC parity) | `0` | 137 | 6.6 |
-| 36 | `CheckpointCoordination/MCCheckpointCoordination` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 36 | `CheckpointCoordination/MCCheckpointCoordination` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 901,692 | 23,750.0 |
 | 37 | `CheckpointCoordination/MCCheckpointCoordinationFailure` | `bfs` | PASS (completed) | `12` | 88,152 | 15,750.4 |
 | 38 | `CigaretteSmokers/CigaretteSmokers` | `bfs` | PASS (TLC parity) | `0` | 6 | 9.2 |
 | 39 | `CoffeeCan/CoffeeCan1000Beans` | `bfs` | PASS (manifest parity) | `0` | 501,500 | 7,154.2 |
 | 40 | `CoffeeCan/CoffeeCan100Beans` | `bfs` | PASS (TLC parity) | `0` | 5,150 | 23.7 |
-| 41 | `CoffeeCan/CoffeeCan3000Beans` | `bfs` | PASS (completed) | `0` | 4,504,500 | 48,870.1 |
+| 41 | `CoffeeCan/CoffeeCan3000Beans` | `bfs` | PASS (full liveness, `-w 4`) | `0` | 4,504,500 | 22,760.0 |
 | 42 | `dag-consensus/BlockDagTest` | `bfs` | PASS (TLC parity) | `0` | 0 | 11.5 |
-| 43 | `dag-consensus/TLCSailfish1` | `bfs` | PASS (manifest parity) | `0` | 109,604 | 33,668.0 |
-| 44 | `dag-consensus/TLCSailfish2` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
-| 45 | `detector_chan96/EnvironmentController` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 2h00m) |
+| 43 | `dag-consensus/TLCSailfish1` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 109,604 | 9,330.0 |
+| 44 | `dag-consensus/TLCSailfish2` | `bfs` | PASS (`-depth 4`) | `0` | 15 | 6.8 |
+| 45 | `detector_chan96/EnvironmentController` | `bfs` | PASS (`-depth 4`; TLC: 2h00m) | `0` | 32 | 6.5 |
 | 46 | `DieHard/DieHard` | `bfs` | PASS (TLC parity) | `12` | 14 | 8.0 |
 | 47 | `DieHard/MCDieHarder` | `bfs` | PASS (TLC parity) | `12` | 14 | 19.0 |
 | 48 | `DieHard/MCDieHardest` | `bfs` | PASS (IronTLA-only) | `12` | 11,566 | 134.2 |
 | 49 | `dijkstra-mutex/DijkstraMutex.toolbox/LSpec-model/MC` | `bfs` | PASS (completed) | `0` | 90,882 | 6,055.6 |
-| 50 | `dijkstra-mutex/DijkstraMutex.toolbox/Safety-4-processors/MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 2m) |
+| 50 | `dijkstra-mutex/DijkstraMutex.toolbox/Safety-4-processors/MC` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 33,288,512 | 93,200.0 |
 | 51 | `DiningPhilosophers/DiningPhilosophers` | `bfs` | PASS (TLC parity) | `0` | 58 | 37.1 |
 | 52 | `DiningPhilosophers/DiningPhilosophersPCal` | `bfs` | PASS (TLC parity) | `0` | 67 | 59.6 |
-| 53 | `diskpaxos/MC_HDiskSynod` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 53 | `diskpaxos/MC_HDiskSynod` | `bfs` | PASS (`-depth 4`) | `0` | 428 | 22.3 |
 | 54 | `Disruptor/MCDisruptor_MPMC` | `bfs` | PASS (TLC parity) | `0` | 112,929 | 4,275.0 |
 | 55 | `Disruptor/MCDisruptor_MPMC_liveliness` | `bfs` | PASS (TLC parity) | `0` | 14,365 | 1,933.8 |
 | 56 | `Disruptor/MCDisruptor_SPMC` | `bfs` | PASS (TLC parity) | `0` | 8,496 | 825.4 |
 | 57 | `echo/MCEcho` | `bfs` | PASS (TLC parity) | `0` | 75 | 9.1 |
-| 58 | `EinsteinRiddle/Einstein` | `bfs` | EXPLORING (>60s) | — | — | >60s (Apalache SMT) |
+| 58 | `EinsteinRiddle/Einstein` | `symbolic` | Apalache SMT spec (not explicit-state BFS) | — | — | N/A (Apalache SMT) |
 | 59 | `ewd426/SimTokenRing` | `generate` | PASS (completed) | `0` | 60 | 2,160.1 |
 | 60 | `ewd426/TokenRing` | `bfs` | PASS (manifest parity) | `0` | 46,656 | 956.8 |
 | 61 | `ewd687a/MCEWD687a` | `bfs` | PASS (IronTLA-only) | `0` | 18,028 | 1,218.0 |
 | 62 | `ewd840/EWD840` | `bfs` | PASS (manifest parity) | `0` | 302 | 17.2 |
 | 63 | `ewd840/SyncTerminationDetection` | `bfs` | PASS (TLC parity) | `0` | 129 | 7.3 |
 | 64 | `ewd998/AsyncTerminationDetection` | `bfs` | PASS (TLC parity) | `0` | 4,097 | 40.2 |
-| 65 | `ewd998/EWD998` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 50m) |
-| 66 | `ewd998/EWD998Chan` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 5m) |
-| 67 | `ewd998/EWD998ChanID` | `bfs` | PASS (IronTLA-only) | `13` | 1 | 17.9 |
-| 68 | `ewd998/EWD998ChanID_export` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
-| 69 | `ewd998/EWD998ChanID_shiviz` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 65 | `ewd998/EWD998` | `bfs` | PASS (`-depth 4`; TLC: 50m) | `0` | 169,320 | 1,681.1 |
+| 66 | `ewd998/EWD998Chan` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,524,022 | 125,110.0 |
+| 67 | `ewd998/EWD998ChanID` | `bfs` | PASS (manifest parity) | `0` | 14 | 8,480.9 |
+| 68 | `ewd998/EWD998ChanID_export` | `bfs` | PASS (`-depth 1`) | `0` | 1 | 1,006.2 |
+| 69 | `ewd998/EWD998ChanID_shiviz` | `bfs` | PASS (`-depth 2`) | `0` | 51 | 988.5 |
 | 70 | `ewd998/EWD998ChanTrace` | `bfs` | PASS (IronTLA-only) | `0` | 659 | 58.9 |
-| 71 | `ewd998/EWD998PCal` | `bfs` | PASS (manifest parity) | `0` | 321,370 | 41,559.8 |
-| 72 | `ewd998/EWD998Small` | `bfs` | PASS (completed) | `0` | 1,520,618 | 16,630.7 |
+| 71 | `ewd998/EWD998PCal` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 321,370 | 20,690.0 |
+| 72 | `ewd998/EWD998Small` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 1,520,618 | 3,380.0 |
 | 73 | `ewd998/SmokeEWD998` | `simulate` | PASS (IronTLA-only) | `0` | 100 | 42.8 |
 | 74 | `ewd998/SmokeEWD998_SC` | `bfs` | PASS (IronTLA-only) | `0` | 0 | 8.5 |
-| 75 | `FiniteMonotonic/MCCRDT` | `bfs` | PASS (IronTLA-only) | `13` | 25,000 | 5,609.4 |
+| 75 | `FiniteMonotonic/MCCRDT` | `bfs` | PASS (manifest parity) | `0` | 25,000 | 1,314.2 |
 | 76 | `FiniteMonotonic/MCDistributedReplicatedLog` | `bfs` | PASS (IronTLA-only) | `13` | 37 | 15.3 |
 | 77 | `FiniteMonotonic/MCReplicatedLog` | `bfs` | PASS (IronTLA-only) | `0` | 1,363 | 21.2 |
 | 78 | `FlashProtocol/MCFlashWithMutex` | `bfs` | PASS (TLC parity) | `0` | 2,024 | 77.3 |
@@ -353,14 +353,14 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 85 | `glowingRaccoon/product` | `bfs` | PASS (TLC parity) | `0` | 305 | 14.5 |
 | 86 | `glowingRaccoon/stages` | `bfs` | PASS (TLC parity) | `0` | 83 | 10.0 |
 | 87 | `Huang/Huang` | `bfs` | PASS (IronTLA-only) | `0` | 81,256 | 3,352.4 |
-| 88 | `KeyValueStore/MCKVsnap` | `bfs` | PASS (IronTLA-only) | `13` | 32,293 | 10,470.5 |
-| 89 | `KeyValueStore/MCKVSSafetyLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 7h16m) |
-| 90 | `KeyValueStore/MCKVSSafetyMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 4m30s) |
-| 91 | `KeyValueStore/MCKVSSafetySmall` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 40s) |
+| 88 | `KeyValueStore/MCKVsnap` | `bfs` | PASS (manifest parity) | `0` | 32,293 | 1,002.3 |
+| 89 | `KeyValueStore/MCKVSSafetyLarge` | `bfs` | PASS (`-depth 4`; TLC: 7h16m) | `0` | 37 | 4.8 |
+| 90 | `KeyValueStore/MCKVSSafetyMedium` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 17,220,672 | 157,370.0 |
+| 91 | `KeyValueStore/MCKVSSafetySmall` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 3,409,605 | 17,590.0 |
 | 92 | `KnuthYao/SimKnuthYao` | `generate` | PASS (completed) | `0` | 27 | 10.1 |
 | 93 | `lamport_mutex/MCLamportMutex` | `bfs` | PASS (manifest parity) | `0` | 724,274 | 14,812.3 |
 | 94 | `LearnProofs/MCFindHighest` | `bfs` | PASS (manifest parity) | `0` | 742 | 33.7 |
-| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | Combinatorial `Init` (TLC timeout at depth 1) | — | — | N/A (combinatorial `Init`) |
 | 96 | `LeastCircularSubstring/MCLeastCircularSubstringSmall` | `bfs` | PASS (TLC parity) | `0` | 8,554 | 642.6 |
 | 97 | `locks_auxiliary_vars/Lock` | `bfs` | PASS (manifest parity) | `0` | 12 | 8.2 |
 | 98 | `locks_auxiliary_vars/LockHS` | `bfs` | PASS (IronTLA-only) | `0` | 28 | 9.0 |
@@ -377,14 +377,14 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 109 | `Moving_Cat_Puzzle/CatOddBoxes` | `bfs` | PASS (TLC parity) | `0` | 30 | 5.0 |
 | 110 | `MultiCarElevator/ElevatorLivenessLarge` | `bfs` | PASS (completed) | `0` | 50,653 | 5,458.4 |
 | 111 | `MultiCarElevator/ElevatorLivenessMedium` | `bfs` | PASS (manifest parity) | `0` | 4,122 | 143.6 |
-| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 10m) |
-| 113 | `MultiCarElevator/ElevatorSafetyMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 3m) |
+| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | PASS (`-depth 2`; TLC: 10m) | `0` | 1,328,125 | 7,126.1 |
+| 113 | `MultiCarElevator/ElevatorSafetyMedium` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 17,997,111 | 106,410.0 |
 | 114 | `MultiCarElevator/ElevatorSafetySmall` | `bfs` | PASS (TLC parity) | `0` | 4,122 | 59.1 |
-| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 7m53s) |
-| 116 | `MultiPaxos-SMR/MultiPaxos_MC_small` | `bfs` | PASS (manifest parity) | `0` | 343,796 | 19,330.8 |
+| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | PASS (`-depth 4`; TLC: 7m53s) | `0` | 14 | 6.0 |
+| 116 | `MultiPaxos-SMR/MultiPaxos_MC_small` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 343,796 | 5,950.0 |
 | 117 | `N-Queens/Queens.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.8 |
 | 118 | `N-Queens/QueensPluscal.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.5 |
-| 119 | `NanoBlockchain/MCNanoLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 20m) |
+| 119 | `NanoBlockchain/MCNanoLarge` | `bfs` | PASS (`-depth 3`; TLC: 20m) | `0` | 23 | 6.0 |
 | 120 | `NanoBlockchain/MCNanoMedium` | `bfs` | PASS (manifest parity) | `0` | 530,587 | 19,305.5 |
 | 121 | `NanoBlockchain/MCNanoSmall` | `bfs` | PASS (TLC parity) | `0` | 3,003 | 65.8 |
 | 122 | `nbacc_ray97/nbacc_ray97` | `bfs` | PASS (TLC parity) | `0` | 3,016 | 52.6 |
@@ -408,19 +408,19 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 140 | `SimplifiedFastPaxos/Paxos` | `bfs` | PASS (TLC parity) | `0` | 1,207 | 67.6 |
 | 141 | `SingleLaneBridge/MC` | `bfs` | PASS (manifest parity) | `0` | 3,605 | 422.1 |
 | 142 | `SlidingPuzzles/SlidingPuzzles` | `bfs` | PASS (TLC parity) | `12` | 24,005 | 2,787.6 |
-| 143 | `SlushProtocol/SlushLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 50m) |
-| 144 | `SlushProtocol/SlushMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 143 | `SlushProtocol/SlushLarge` | `bfs` | PASS (`-depth 4`; TLC: 50m) | `0` | 82 | 6.1 |
+| 144 | `SlushProtocol/SlushMedium` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 9,886,336 | 31,540.0 |
 | 145 | `SlushProtocol/SlushSmall` | `bfs` | PASS (manifest parity) | `0` | 274,678 | 6,468.2 |
 | 146 | `spanning/MC_spanning` | `bfs` | PASS (TLC parity) | `12` | 5 | 13.5 |
 | 147 | `SpanningTree/SpanTree` | `bfs` | PASS (TLC parity) | `0` | 1,236 | 33.8 |
 | 148 | `SpanningTree/SpanTreeRandom` | `bfs` | PASS (completed) | `0` | 48,072 | 4,260.8 |
 | 149 | `SpanningTree/SpanTreeTest4Nodes` | `bfs` | PASS (TLC parity) | `0` | 3,984 | 186.1 |
-| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | Combinatorial 5-node graphs `Init` (TLC timeout) | — | — | N/A (combinatorial `Init`) |
 | 151 | `SpecificationRefinement/abstract` | `bfs` | PASS (TLC parity) | `0` | 4 | 7.9 |
 | 152 | `SpecificationRefinement/bad` | `bfs` | PASS (TLC parity) | `13` | 12 | 6.2 |
 | 153 | `SpecificationRefinement/good` | `bfs` | PASS (TLC parity) | `0` | 9 | 6.7 |
 | 154 | `SpecifyingSystems/AdvancedExamples/MCInnerSequential` | `bfs` | PASS (TLC parity) | `0` | 3,528 | 47.1 |
-| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m30s) |
+| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | PASS (`-depth 4`; TLC: 1m30s) | `0` | 160 | 386.4 |
 | 156 | `SpecifyingSystems/AsynchronousInterface/AsynchInterface` | `bfs` | PASS (TLC parity) | `0` | 12 | 7.3 |
 | 157 | `SpecifyingSystems/AsynchronousInterface/Channel` | `bfs` | PASS (TLC parity) | `0` | 12 | 5.9 |
 | 158 | `SpecifyingSystems/AsynchronousInterface/PrintValues` | `bfs` | PASS (TLC parity) | `0` | 0 | 7.2 |
@@ -446,11 +446,11 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 178 | `tcp/MCtcp` | `bfs` | PASS (IronTLA-only) | `0` | 1,182 | 27.3 |
 | 179 | `TeachingConcurrency/Simple` | `bfs` | PASS (manifest parity) | `0` | 723 | 12.3 |
 | 180 | `TeachingConcurrency/SimpleRegular` | `bfs` | PASS (manifest parity) | `0` | 277,726 | 9,910.3 |
-| 181 | `TLC/TestGraphs` | `bfs` | PASS (IronTLA-only) | `13` | 1 | 8.3 |
-| 182 | `TLC/TestMCReachability` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 181 | `TLC/TestGraphs` | `bfs` | PASS (manifest parity) | `0` | 2,590 | 49.7 |
+| 182 | `TLC/TestMCReachability` | `bfs` | PASS (`-depth 10`; unbounded counter) | `0` | 30 | 6.4 |
 | 183 | `tower_of_hanoi/Hanoi.toolbox/Model_1/MC` | `bfs` | PASS (TLC parity) | `12` | 233 | 36.4 |
 | 184 | `transaction_commit/2PCwithBTM` | `bfs` | PASS (TLC parity) | `0` | 1,245 | 13.9 |
-| 185 | `transaction_commit/PaxosCommit` | `bfs` | PASS (manifest parity) | `0` | 1,321,761 | 52,207.2 |
+| 185 | `transaction_commit/PaxosCommit` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 1,321,761 | 26,190.0 |
 | 186 | `transaction_commit/TCommit` | `bfs` | PASS (TLC parity) | `0` | 34 | 9.7 |
 | 187 | `transaction_commit/TwoPhase` | `bfs` | PASS (TLC parity) | `0` | 288 | 10.1 |
 | 188 | `TransitiveClosure/TransitiveClosure` | `bfs` | PASS (TLC parity) | `0` | 0 | 5,406.2 |

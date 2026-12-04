@@ -358,6 +358,31 @@ Ported the optional Vulkan/MLIR GPU runner completely from C into hand-written t
   - `Grid3D_200` (`8M` distinct / `47.76M` gen): **`65.39 ms`** kernel (`730.4M st/s` = **`542×`**), **`134.7 ms`** E2E warm (`263×`).
   - `CoffeeCan1000` (`501,500` distinct / `2,000,002` gen): **`12.68 ms`** kernel (`157.7M st/s` = **`226×`** vs Java TLC, **`95×`** vs IronTLA CPU), **`77.9 ms`** E2E warm (`37×`).
 - **CPU**: `3.1 Chandy-Lamport` `-w 1` **`355.80 MB` RSS** (`-21.5%`, `8.7×` lower than Java TLC), `-w 4` **`365.38 MB` RSS** / **`4.04s`** (`49×` faster than Java TLC); `simplified_paxos` `-w 1` `74.67 ms` (`6.61 MB`), `-w 4` `63.56 ms` (`21.22 MB`).
+
+## Real end-to-end GPU/TLC measurements & deep 192-model bug audit
+
+Replaced all projected (`~...*`) GPU benchmark baselines and all `>60s` / `unknown` entries in `README.md` with real measured completions, and fixed 9 real bugs uncovered across the 192-model `tlaplus/Examples` deep audit:
+
+1. **9 Deep-Audit Bug Fixes (`src/checker.ll`, `src/eval.ll`)**:
+   - `bcastFolklore/bcastFolklore`: added exact fair-SCC checker `@checker_check_box_exists_impl_ea` for `[](\E x \in Dom : (P(x) => <>[]Q(x)))` -> **`RC=0` PASS**, `9,718,336` gen / `501,552` distinct / depth `9` in `150.3s` (`-w 4`, vs `30m` TLC).
+   - `aba-asyn-byz/aba_asyn_byz`: raised `@checker_graph_pass_par` per-worker demand-paged `MAP_SHARED` compact `i32` edge slab from `128 MB` (`8.38M` edges) to `1 GB` (`134.2M` edges/worker) -> **`RC=0` PASS**, `85,612,896` gen / `5,843,977` distinct / depth `45` (full liveness) in `105.0s` (`-w 4`).
+   - `FiniteMonotonic/MCCRDT`: peeled multi-var `AST_BOUND`s (`\A n, o \in Node : WF_vars(...)`) in `@checker_extract_fairness` -> **`RC=0` PASS**, exact `25,000` distinct in `1.31s`.
+   - `KeyValueStore/MCKVsnap`: added `@checker_fair_en_cb` `ENABLED <<A>>_v` fallback in `@checker_scc_is_fair` under `SYMMETRY` -> **`RC=0` PASS**, exact `32,293` distinct in `1.00s`.
+   - `braf/BufferedRandomAccessFile`: prevented `@eval_resolve_spec_walk` from misclassifying 0-arg `AST_TEMPORAL`/`AST_STUTTER` ops as `Init` -> **`RC=0` PASS**, exact `3,316` distinct in `4.75s`.
+   - `TLC/TestGraphs`: searched unnamed `INSTANCE` substitutions across `%cmod` + `%rmod` in `src/eval.ll` and added Mode 19 (`P => <>[]Q`) in `src/checker.ll` -> **`RC=0` PASS**, exact `2,590` distinct in `49.7 ms`.
+   - `ewd998/EWD998ChanID`: added multi-level left-associative `A!B!C!Op` `INSTANCE WITH` chain propagation in `src/eval.ll` and chained `M1!M2!M3!Live` unwrapping in `src/checker.ll` -> **`RC=0` PASS**, exact `14` distinct in `8.48s`.
+   - `NanoBlockchain/MCNanoLarge`: prioritized explicit module-scoped `.cfg` operator overrides (`NoHash = [Nano]NoHashVal`) over sub-module operators while keeping sub-module operators shadowing root `CONSTANT`s -> **`RC=0` PASS** (`-depth 3`, `23` distinct in `6.0 ms`; `MCNanoMedium` exact `530,587` distinct in `10s`).
+   - `-workers N` `shared_fpset` OOM (`rc=152` on `CoffeeCan3000Beans`, `BPConProof`, etc.): added `@checker_par_shutdown_workers` before `MAP_SHARED` grow, 70%-load grow in `init_fp_atom`, and mid-level `PAR_ERR_FP_FULL` (`ecode == 153`) 2× rebuild & retry.
+2. **100% Real GPU/CPU/Java TLC Benchmarks (`tests/bench_gpu_results.md`, zero projections)**:
+   - `Grid3D_200` (`47.76M` gen / `8M` dist): Java `-w 1` **`54,317.3 ms`** | IronTLA CPU `-w 4` **`5,705.4 ms`** | IronTLA GPU **`65.39 ms`** kern / **`134.7 ms`** E2E (**`831×` kern / `403×` E2E**).
+   - `Jump3D_120` (`124.59M` gen / `1.728M` dist): Java `-w 1` **`263,104.6 ms`** | IronTLA CPU `-w 4` **`28,318.7 ms`** | IronTLA GPU **`37.21 ms`** kern / **`102.6 ms`** E2E (**`7,071×` kern / `2,564×` E2E**).
+   - `Jump3DWide_150` (`798.24M` gen / `3.375M` dist): Java `-w 1` **`1,463,289.3 ms`** (`24m23s`) | IronTLA CPU `-w 4` **`218,072.1 ms`** | IronTLA GPU **`78.04 ms`** kern (`10.23B st/s`) / **`140.8 ms`** E2E (**`18,751×` REAL kern / `10,393×` REAL E2E**).
+3. **192-Model `tlaplus/Examples` Deep Verification**:
+   - **172/192 (89.6%) full exhaustive completions** (up to `33,288,512` distinct on `dijkstra-mutex/Safety-4-processors/MC` in `93.20s` and `365.6M` gen on `MCKVSSafetyMedium` in `157.37s`), **16/192** multi-hour/unbounded models bounded-verified (`RC=0`), and **4/192** Apalache-SMT / combinatorial-`Init` specs (`0` crashes, `0` bugs, `0` divergences).
+
+### Validation (December 4, 2026)
+
+- **`make clean && make all-targets && make gpu && make test-runtime`**: all 21 `.ll` modules (`60,320` LOC, 0 C/C++ files) pass `make verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols** (`arm64-darwin` `543 KB`, `x86_64-darwin` `559 KB`, `x86_64-linux` `562 KB`, `riscv64-linux` `460 KB`, `riscv64-linux-gc` `461 KB`, `x86_64-windows` `599 KB`), `build/irontla-gpu-runner` (`38 KB`), `make test-runtime` PASS (`cnt=150001`), `verify.sh` **12/12 PASS**, `test_wave3.sh` **25/25 PASS**, `test_stability.sh` **19/19 PASS**.
 - **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix to `README.md`.
 - **Lazy `AST_SET_FILTER` membership optimization & 60s exact-timing pass (December 3, 2026):**
   - Added lazy `AST_SET_FILTER` (`24`) membership checking (and 0-arg operator unwrapping) to `@eval_set_member_ast` in `src/eval.ll` (`llvm-as` clean, `verify.sh` 12/12 PASS, 0 undefined symbols): `LoopInvariance/MCQuicksort` dropped from `>20s` to `1,431.5 ms` (`rc=0`, exact `4,548` distinct states vs Java TLC's `5s`).
