@@ -56,6 +56,7 @@ declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_i64(i32, i64)
 declare void @io_write_nl(i32)
 declare ptr  @intern_get_str(i32, ptr)
+declare i32  @intern_str(ptr, i64)
 
 ; Side-table for extended .cfg directives (zero %Config ABI size change)
 ; { cfg_ptr, action_constraint_sym, view_sym, alias_sym, postcondition_sym }
@@ -68,6 +69,7 @@ declare ptr  @intern_get_str(i32, ptr)
 %AstSpan = type { ptr, i32, i32, i32 }
 @g_ast_spans    = internal global [4096 x %AstSpan] zeroinitializer
 @g_ast_span_cnt = internal global i32 0
+@g_ps_silent    = internal global i32 0
 
 @.sany_proc  = private unnamed_addr constant [32 x i8] c"Semantic processing of module \00\00"
 @.sany_ok    = private unnamed_addr constant [37 x i8] c"Parsing completed. No errors found.\0A\00"
@@ -91,6 +93,8 @@ declare ptr  @intern_get_str(i32, ptr)
 @.err_nest       = private unnamed_addr constant [31 x i8] c"maximum nesting depth exceeded\00"
 
 @.str_LAMBDA     = private unnamed_addr constant [6 x i8]  c"LAMBDA"
+@.str_opa        = private unnamed_addr constant [6 x i8]  c"__op_a"
+@.str_opb        = private unnamed_addr constant [6 x i8]  c"__op_b"
 @.str_PROOF      = private unnamed_addr constant [5 x i8]  c"PROOF"
 @.str_QED        = private unnamed_addr constant [3 x i8]  c"QED"
 @.str_OBVIOUS    = private unnamed_addr constant [7 x i8]  c"OBVIOUS"
@@ -224,9 +228,13 @@ entry:
   %p_err = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 4
   %already = load i32, ptr %p_err, align 4
   %is_set = icmp ne i32 %already, 0
-  br i1 %is_set, label %done, label %report
-report:
+  br i1 %is_set, label %done, label %chk_silent
+chk_silent:
   store i32 1, ptr %p_err, align 4
+  %sil = load i32, ptr @g_ps_silent, align 4
+  %is_sil = icmp ne i32 %sil, 0
+  br i1 %is_sil, label %done, label %report
+report:
   %line = call i32 @ps_line(ptr %ps, i64 0)
   %col  = call i32 @ps_col(ptr %ps, i64 0)
   call void @io_write_cstr(i32 2, ptr @.err_parse)
@@ -984,6 +992,26 @@ enter_body:
   %rd1 = add i32 %rd, 1
   store i32 %rd1, ptr %p_rd, align 4
   %arena = call ptr @ps_arena(ptr %ps)
+  br label %skip_labels
+
+skip_labels:
+  ; Handle TLA+ subexpression labels `Label:: expr`
+  %lk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %lk1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %lk2 = call i32 @ps_kind(ptr %ps, i64 2)
+  %l_id = icmp eq i32 %lk0, 10
+  %l_c1 = icmp eq i32 %lk1, 69
+  %l_c2 = icmp eq i32 %lk2, 69
+  %l_a  = and i1 %l_id, %l_c1
+  %is_lbl = and i1 %l_a, %l_c2
+  br i1 %is_lbl, label %eat_label, label %after_labels
+eat_label:
+  call void @ps_adv(ptr %ps) ; eat Label
+  call void @ps_adv(ptr %ps) ; eat ':'
+  call void @ps_adv(ptr %ps) ; eat ':'
+  br label %skip_labels
+
+after_labels:
   %k0 = call i32 @ps_kind(ptr %ps, i64 0)
   %c0 = call i32 @ps_col(ptr %ps, i64 0)
   %min_col = call i32 @ps_min_col(ptr %ps)
@@ -1017,7 +1045,21 @@ chk_col:
   %tcol = call i32 @ps_col(ptr %ps, i64 0)
   %mc = call i32 @ps_min_col(ptr %ps)
   %in_col = icmp sgt i32 %tcol, %mc
-  br i1 %in_col, label %do_infix, label %done
+  br i1 %in_col, label %chk_tlaps_step, label %done
+
+chk_tlaps_step:
+  ; Do not consume TLAPS proof step `<n>...` at column 1 as infix `<`
+  %is_lt_tk = icmp eq i32 %tk, 88 ; '<'
+  %is_c1_lt = icmp eq i32 %tcol, 1
+  %lt_c1 = and i1 %is_lt_tk, %is_c1_lt
+  br i1 %lt_c1, label %chk_tlaps_step2, label %do_infix
+chk_tlaps_step2:
+  %tk_n1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %tk_n2 = call i32 @ps_kind(ptr %ps, i64 2)
+  %n1_int = icmp eq i32 %tk_n1, 11 ; INT
+  %n2_gt  = icmp eq i32 %tk_n2, 90 ; '>'
+  %is_pstep = and i1 %n1_int, %n2_gt
+  br i1 %is_pstep, label %done, label %do_infix
 
 do_infix:
   %line = call i32 @ps_line(ptr %ps, i64 0)
@@ -1316,8 +1358,32 @@ entry:
 sub_id:
   %sym = call i32 @ps_sym(ptr %ps, i64 0)
   call void @ps_adv(ptr %ps)
-  %n = call ptr @ast_new(ptr %arena, i32 4, i32 %sym, i32 %line)
-  ret ptr %n
+  %n0 = call ptr @ast_new(ptr %arena, i32 4, i32 %sym, i32 %line)
+  br label %sub_bang_loop
+sub_bang_loop:
+  %cur = phi ptr [ %n0, %sub_id ], [ %mr, %sub_mk_mr ]
+  %cur_sym = phi i32 [ %sym, %sub_id ], [ %op_sym, %sub_mk_mr ]
+  %bk = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_bang = icmp eq i32 %bk, 71 ; '!'
+  br i1 %is_bang, label %sub_bang_step, label %sub_done
+sub_bang_step:
+  %bline = call i32 @ps_line(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps) ; eat '!'
+  %op_sym = call i32 @ps_sym(ptr %ps, i64 0)
+  %bok = call i1 @ps_expect(ptr %ps, i32 10)
+  br i1 %bok, label %sub_mk_mr, label %sub_fail
+sub_mk_mr:
+  %mr = call ptr @ast_new(ptr %arena, i32 41, i32 %cur_sym, i32 %bline) ; AST_MODULE_REF
+  %p_miv = getelementptr inbounds %AstNode, ptr %mr, i32 0, i32 4
+  %p_mc0 = getelementptr inbounds %AstNode, ptr %mr, i32 0, i32 5
+  %op_sym64 = sext i32 %op_sym to i64
+  store i64 %op_sym64, ptr %p_miv, align 8
+  store ptr %cur, ptr %p_mc0, align 8
+  br label %sub_bang_loop
+sub_done:
+  ret ptr %cur
+sub_fail:
+  ret ptr null
 sub_other:
   %r = call ptr @parse_primary(ptr %ps)
   ret ptr %r
@@ -1581,7 +1647,28 @@ rec_eat_c:
 
 parse_one:
   %is_eof = icmp eq i32 %k, 0
-  br i1 %is_eof, label %fail, label %do_def
+  br i1 %is_eof, label %fail, label %chk_let_inst
+chk_let_inst:
+  %is_li = call i1 @ps_is_inst_def(ptr %ps)
+  br i1 %is_li, label %do_let_inst, label %do_def
+do_let_inst:
+  %lisym = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  %lik = call i32 @ps_kind(ptr %ps, i64 0)
+  %li_lp = icmp eq i32 %lik, 60
+  br i1 %li_lp, label %li_eat_p, label %li_eat_def
+li_eat_p:
+  %li_pcnt = alloca i64, align 8
+  call ptr @parse_param_list(ptr %ps, ptr %li_pcnt)
+  br label %li_eat_def
+li_eat_def:
+  call void @ps_adv(ptr %ps) ; eat '=='
+  %li_node = call ptr @parse_instance(ptr %ps, i32 %lisym, i32 0)
+  %li_null = icmp eq ptr %li_node, null
+  br i1 %li_null, label %fail, label %push_let_inst
+push_let_inst:
+  call i32 @buf_push_ptr(ptr %defs, ptr %li_node)
+  br label %def_loop
 do_def:
   %d = call ptr @parse_op_def(ptr %ps, i32 0)
   %dn = icmp eq ptr %d, null
@@ -1720,6 +1807,36 @@ do_prime:
 do_bang:
   %bline = call i32 @ps_line(ptr %ps, i64 0)
   call void @ps_adv(ptr %ps) ; eat '!'
+  %bk_after = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_b_int = icmp eq i32 %bk_after, 11 ; Op!1, Op!2 subexpr index
+  br i1 %is_b_int, label %bang_int_sub, label %chk_b_colon
+bang_int_sub:
+  %b_idx = call i64 @ps_int(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  %p_bis = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
+  %bi_sym = load i32, ptr %p_bis, align 4
+  %bi_mr = call ptr @ast_new(ptr %arena, i32 41, i32 %bi_sym, i32 %bline)
+  %p_bifl = getelementptr inbounds %AstNode, ptr %bi_mr, i32 0, i32 3
+  %p_biiv = getelementptr inbounds %AstNode, ptr %bi_mr, i32 0, i32 4
+  %p_bic0 = getelementptr inbounds %AstNode, ptr %bi_mr, i32 0, i32 5
+  store i32 1, ptr %p_bifl, align 4
+  store i64 %b_idx, ptr %p_biiv, align 8
+  store ptr %cur, ptr %p_bic0, align 8
+  br label %cont
+chk_b_colon:
+  %is_b_col = icmp eq i32 %bk_after, 69 ; Op!: theorem/assume reference
+  br i1 %is_b_col, label %bang_col_sub, label %bang_ident_sub
+bang_col_sub:
+  call void @ps_adv(ptr %ps)
+  %p_bcs = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
+  %bc_sym = load i32, ptr %p_bcs, align 4
+  %bc_mr = call ptr @ast_new(ptr %arena, i32 41, i32 %bc_sym, i32 %bline)
+  %p_bcfl = getelementptr inbounds %AstNode, ptr %bc_mr, i32 0, i32 3
+  %p_bcc0 = getelementptr inbounds %AstNode, ptr %bc_mr, i32 0, i32 5
+  store i32 2, ptr %p_bcfl, align 4
+  store ptr %cur, ptr %p_bcc0, align 8
+  br label %cont
+bang_ident_sub:
   %op_sym = call i32 @ps_sym(ptr %ps, i64 0)
   %bok = call i1 @ps_expect(ptr %ps, i32 10)
   br i1 %bok, label %bang_args, label %fail
@@ -1770,7 +1887,7 @@ mk_bang:
   br label %cont
 
 cont:
-  %next_node = phi ptr [ %dot_n, %mk_dot ], [ %app_n, %mk_app ], [ %pr_n, %do_prime ], [ %mr_n, %mk_bang ], [ %po_n, %do_postop ]
+  %next_node = phi ptr [ %dot_n, %mk_dot ], [ %app_n, %mk_app ], [ %pr_n, %do_prime ], [ %bi_mr, %bang_int_sub ], [ %bc_mr, %bang_col_sub ], [ %mr_n, %mk_bang ], [ %po_n, %do_postop ]
   br label %loop
 
 done:
@@ -1793,10 +1910,67 @@ entry:
   br i1 %is_rp, label %close, label %loop
 
 loop:
-  %e = call ptr @parse_expr(ptr %ps)
-  %en = icmp eq ptr %e, null
+  ; Check for bare infix operator passed as higher-order argument, e.g. FoldFunctionOnSet(+, 0, f, S)
+  %ak0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %ak1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %a1_cm = icmp eq i32 %ak1, 68 ; ','
+  %a1_rp = icmp eq i32 %ak1, 61 ; ')'
+  %a1_end = or i1 %a1_cm, %a1_rp
+  %a_bp = call i32 @infix_bp(i32 %ak0)
+  %a_is_op = icmp sgt i32 %a_bp, 0
+  %is_bare_op = and i1 %a1_end, %a_is_op
+  br i1 %is_bare_op, label %arg_bare_op, label %arg_normal
+
+arg_bare_op:
+  %aline = call i32 @ps_line(ptr %ps, i64 0)
+  %asym = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps) ; eat operator token
+  %sa = call i32 @intern_str(ptr @.str_opa, i64 6)
+  %sb = call i32 @intern_str(ptr @.str_opb, i64 6)
+  %na = call ptr @ast_new(ptr %arena, i32 4, i32 %sa, i32 %aline)
+  %nb = call ptr @ast_new(ptr %arena, i32 4, i32 %sb, i32 %aline)
+  %is_ui_arg = icmp eq i32 %ak0, 120
+  br i1 %is_ui_arg, label %arg_op_call, label %arg_op_bin
+arg_op_call:
+  %ca_arr = call ptr @arena_alloc(ptr %arena, i64 16)
+  store ptr %na, ptr %ca_arr, align 8
+  %ca1 = getelementptr inbounds ptr, ptr %ca_arr, i64 1
+  store ptr %nb, ptr %ca1, align 8
+  %c_body = call ptr @ast_new(ptr %arena, i32 40, i32 %asym, i32 %aline)
+  %p_cait = getelementptr inbounds %AstNode, ptr %c_body, i32 0, i32 8
+  %p_cacn = getelementptr inbounds %AstNode, ptr %c_body, i32 0, i32 9
+  store ptr %ca_arr, ptr %p_cait, align 8
+  store i64 2, ptr %p_cacn, align 8
+  br label %arg_op_wrap
+arg_op_bin:
+  %abop = call i32 @infix_bop(i32 %ak0)
+  %b_body = call ptr @ast_new(ptr %arena, i32 11, i32 %abop, i32 %aline)
+  %p_bc0 = getelementptr inbounds %AstNode, ptr %b_body, i32 0, i32 5
+  %p_bc1 = getelementptr inbounds %AstNode, ptr %b_body, i32 0, i32 6
+  store ptr %na, ptr %p_bc0, align 8
+  store ptr %nb, ptr %p_bc1, align 8
+  br label %arg_op_wrap
+arg_op_wrap:
+  %op_body = phi ptr [ %c_body, %arg_op_call ], [ %b_body, %arg_op_bin ]
+  %op_pars = call ptr @arena_alloc(ptr %arena, i64 8)
+  store i32 %sa, ptr %op_pars, align 4
+  %op_p1 = getelementptr inbounds i32, ptr %op_pars, i64 1
+  store i32 %sb, ptr %op_p1, align 4
+  %lam_op = call ptr @ast_new(ptr %arena, i32 42, i32 0, i32 %aline)
+  %p_lbc0 = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 5
+  %p_lbit = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 8
+  %p_lbcn = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 9
+  store ptr %op_body, ptr %p_lbc0, align 8
+  store ptr %op_pars, ptr %p_lbit, align 8
+  store i64 2, ptr %p_lbcn, align 8
+  br label %push
+
+arg_normal:
+  %e_norm = call ptr @parse_expr(ptr %ps)
+  %en = icmp eq ptr %e_norm, null
   br i1 %en, label %fail, label %push
 push:
+  %e = phi ptr [ %lam_op, %arg_op_wrap ], [ %e_norm, %arg_normal ]
   call i32 @buf_push_ptr(ptr %buf, ptr %e)
   %k = call i32 @ps_kind(ptr %ps, i64 0)
   %is_cm = icmp eq i32 %k, 68
@@ -2020,10 +2194,67 @@ entry:
   br i1 %is_ra, label %close, label %loop
 
 loop:
-  %e = call ptr @parse_expr(ptr %ps)
-  %en = icmp eq ptr %e, null
+  ; Check for bare infix operator passed as higher-order argument, e.g. FoldFunctionOnSet(+, 0, f, S)
+  %ak0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %ak1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %a1_cm = icmp eq i32 %ak1, 68 ; ','
+  %a1_rp = icmp eq i32 %ak1, 61 ; ')'
+  %a1_end = or i1 %a1_cm, %a1_rp
+  %a_bp = call i32 @infix_bp(i32 %ak0)
+  %a_is_op = icmp sgt i32 %a_bp, 0
+  %is_bare_op = and i1 %a1_end, %a_is_op
+  br i1 %is_bare_op, label %arg_bare_op, label %arg_normal
+
+arg_bare_op:
+  %aline = call i32 @ps_line(ptr %ps, i64 0)
+  %asym = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps) ; eat operator token
+  %sa = call i32 @intern_str(ptr @.str_opa, i64 6)
+  %sb = call i32 @intern_str(ptr @.str_opb, i64 6)
+  %na = call ptr @ast_new(ptr %arena, i32 4, i32 %sa, i32 %aline)
+  %nb = call ptr @ast_new(ptr %arena, i32 4, i32 %sb, i32 %aline)
+  %is_ui_arg = icmp eq i32 %ak0, 120
+  br i1 %is_ui_arg, label %arg_op_call, label %arg_op_bin
+arg_op_call:
+  %ca_arr = call ptr @arena_alloc(ptr %arena, i64 16)
+  store ptr %na, ptr %ca_arr, align 8
+  %ca1 = getelementptr inbounds ptr, ptr %ca_arr, i64 1
+  store ptr %nb, ptr %ca1, align 8
+  %c_body = call ptr @ast_new(ptr %arena, i32 40, i32 %asym, i32 %aline)
+  %p_cait = getelementptr inbounds %AstNode, ptr %c_body, i32 0, i32 8
+  %p_cacn = getelementptr inbounds %AstNode, ptr %c_body, i32 0, i32 9
+  store ptr %ca_arr, ptr %p_cait, align 8
+  store i64 2, ptr %p_cacn, align 8
+  br label %arg_op_wrap
+arg_op_bin:
+  %abop = call i32 @infix_bop(i32 %ak0)
+  %b_body = call ptr @ast_new(ptr %arena, i32 11, i32 %abop, i32 %aline)
+  %p_bc0 = getelementptr inbounds %AstNode, ptr %b_body, i32 0, i32 5
+  %p_bc1 = getelementptr inbounds %AstNode, ptr %b_body, i32 0, i32 6
+  store ptr %na, ptr %p_bc0, align 8
+  store ptr %nb, ptr %p_bc1, align 8
+  br label %arg_op_wrap
+arg_op_wrap:
+  %op_body = phi ptr [ %c_body, %arg_op_call ], [ %b_body, %arg_op_bin ]
+  %op_pars = call ptr @arena_alloc(ptr %arena, i64 8)
+  store i32 %sa, ptr %op_pars, align 4
+  %op_p1 = getelementptr inbounds i32, ptr %op_pars, i64 1
+  store i32 %sb, ptr %op_p1, align 4
+  %lam_op = call ptr @ast_new(ptr %arena, i32 42, i32 0, i32 %aline)
+  %p_lbc0 = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 5
+  %p_lbit = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 8
+  %p_lbcn = getelementptr inbounds %AstNode, ptr %lam_op, i32 0, i32 9
+  store ptr %op_body, ptr %p_lbc0, align 8
+  store ptr %op_pars, ptr %p_lbit, align 8
+  store i64 2, ptr %p_lbcn, align 8
+  br label %push
+
+arg_normal:
+  %e_norm = call ptr @parse_expr(ptr %ps)
+  %en = icmp eq ptr %e_norm, null
   br i1 %en, label %fail, label %push
 push:
+  %e = phi ptr [ %lam_op, %arg_op_wrap ], [ %e_norm, %arg_normal ]
   call i32 @buf_push_ptr(ptr %buf, ptr %e)
   %k = call i32 @ps_kind(ptr %ps, i64 0)
   %is_cm = icmp eq i32 %k, 68
@@ -2687,6 +2918,121 @@ ret_f:
   ret i1 false
 }
 
+; Check if current token is a top-level operator definition starting at column 1:
+;   Ident == ... | Ident(...) == ... | Ident[...] == ... | Ident <uop> Ident == ...
+define private i1 @ps_is_top_def_at_col1(ptr %ps) #0 {
+entry:
+  %col = call i32 @ps_col(ptr %ps, i64 0)
+  %is_c1 = icmp eq i32 %col, 1
+  br i1 %is_c1, label %chk_id, label %ret_f
+chk_id:
+  %k0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_id = icmp eq i32 %k0, 10
+  br i1 %is_id, label %chk_k1, label %ret_f
+chk_k1:
+  %k1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %is_def = icmp eq i32 %k1, 80 ; '=='
+  br i1 %is_def, label %ret_t, label %chk_uop
+chk_uop:
+  %is_ui = icmp eq i32 %k1, 120 ; TOK_USER_INFIX
+  br i1 %is_ui, label %chk_uop2, label %chk_lp
+chk_uop2:
+  %k2u = call i32 @ps_kind(ptr %ps, i64 2)
+  %k3u = call i32 @ps_kind(ptr %ps, i64 3)
+  %u_id = icmp eq i32 %k2u, 10
+  %u_df = icmp eq i32 %k3u, 80
+  %u_ok = and i1 %u_id, %u_df
+  br i1 %u_ok, label %ret_t, label %ret_f
+chk_lp:
+  %is_lp = icmp eq i32 %k1, 60 ; '('
+  %is_lb = icmp eq i32 %k1, 62 ; '['
+  %is_br = or i1 %is_lp, %is_lb
+  br i1 %is_br, label %scan_br, label %ret_f
+scan_br:
+  %close_k = select i1 %is_lp, i32 61, i32 63
+  br label %br_loop
+br_loop:
+  %off = phi i64 [ 2, %scan_br ], [ %off_n, %br_step ]
+  %dep = phi i32 [ 1, %scan_br ], [ %dep_n, %br_step ]
+  %tk = call i32 @ps_kind(ptr %ps, i64 %off)
+  %is_eof = icmp eq i32 %tk, 0
+  %too_far = icmp sgt i64 %off, 64
+  %stop_bad = or i1 %is_eof, %too_far
+  br i1 %stop_bad, label %ret_f, label %br_chk
+br_chk:
+  %is_op = icmp eq i32 %tk, %k1
+  %is_cl = icmp eq i32 %tk, %close_k
+  %d1 = add i32 %dep, 1
+  %d2 = sub i32 %dep, 1
+  %dep_a = select i1 %is_op, i32 %d1, i32 %dep
+  %dep_n = select i1 %is_cl, i32 %d2, i32 %dep_a
+  %off_n = add i64 %off, 1
+  %is_zero = icmp eq i32 %dep_n, 0
+  br i1 %is_zero, label %chk_after_br, label %br_step
+br_step:
+  br label %br_loop
+chk_after_br:
+  %ka = call i32 @ps_kind(ptr %ps, i64 %off_n)
+  %a_def = icmp eq i32 %ka, 80
+  br i1 %a_def, label %ret_t, label %ret_f
+ret_t:
+  ret i1 true
+ret_f:
+  ret i1 false
+}
+
+; Skip a THEOREM/LEMMA/COROLLARY/PROPOSITION (plus any TLAPS proof) or top-level USE/HIDE
+; until the next top-level module unit.
+define private void @skip_theorem_or_proof(ptr %ps) #0 {
+entry:
+  call void @ps_adv(ptr %ps) ; eat THEOREM / LEMMA / USE / HIDE
+  call void @skip_proof_tail(ptr %ps)
+  ret void
+}
+
+; Skip any remaining proof tokens until the next top-level module unit (0 tokens if already at one).
+define private void @skip_proof_tail(ptr %ps) #0 {
+entry:
+  br label %loop
+loop:
+  %k = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_eof = icmp eq i32 %k, 0
+  %is_end = icmp eq i32 %k, 3   ; ====
+  %is_div = icmp eq i32 %k, 2   ; ----
+  %is_ext = icmp eq i32 %k, 21  ; EXTENDS
+  %is_var = icmp eq i32 %k, 22  ; VARIABLE(S)
+  %is_cst = icmp eq i32 %k, 23  ; CONSTANT(S)
+  %is_thm = icmp eq i32 %k, 25  ; THEOREM / LEMMA / ...
+  %is_loc = icmp eq i32 %k, 26  ; LOCAL
+  %is_ins = icmp eq i32 %k, 27  ; INSTANCE
+  %is_rec = icmp eq i32 %k, 46  ; RECURSIVE
+  %s0 = or i1 %is_eof, %is_end
+  %s1 = or i1 %is_div, %is_ext
+  %s2 = or i1 %is_var, %is_cst
+  %s3 = or i1 %is_thm, %is_loc
+  %s4 = or i1 %is_ins, %is_rec
+  %s01 = or i1 %s0, %s1
+  %s23 = or i1 %s2, %s3
+  %s0123 = or i1 %s01, %s23
+  %stop_kw = or i1 %s0123, %s4
+  br i1 %stop_kw, label %done, label %chk_col1
+chk_col1:
+  %col = call i32 @ps_col(ptr %ps, i64 0)
+  %is_c1 = icmp eq i32 %col, 1
+  br i1 %is_c1, label %chk_c1_unit, label %step
+chk_c1_unit:
+  %is_asm = icmp eq i32 %k, 24 ; ASSUME / ASSUMPTION / AXIOM at col 1
+  br i1 %is_asm, label %done, label %chk_c1_def
+chk_c1_def:
+  %is_def = call i1 @ps_is_top_def_at_col1(ptr %ps)
+  br i1 %is_def, label %done, label %step
+step:
+  call void @ps_adv(ptr %ps)
+  br label %loop
+done:
+  ret void
+}
+
 ; =============================================================================
 ; Exported: @parse_module(ptr %arena, ptr %tokens, i64 %num_tokens) -> %Module*
 ; =============================================================================
@@ -2719,6 +3065,68 @@ init:
   store i32 0, ptr %p_rd, align 4
 
   %m = call ptr @parse_module_from_ps(ptr %ps)
+  %m_null = icmp eq ptr %m, null
+  br i1 %m_null, label %ret_m, label %chk_sib_end
+
+chk_sib_end:
+  %ek0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_eq4 = icmp eq i32 %ek0, 3 ; TOK_MODULE_END '===='
+  br i1 %is_eq4, label %eat_eq4, label %ret_m
+eat_eq4:
+  call void @ps_adv(ptr %ps)
+  %nk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %nk1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %n_d = icmp eq i32 %nk0, 2  ; '----'
+  %n_m = icmp eq i32 %nk1, 20 ; 'MODULE'
+  %has_sib = and i1 %n_d, %n_m
+  br i1 %has_sib, label %sib_init, label %ret_m
+
+sib_init:
+  %sib_buf = alloca %Buf, align 8
+  call i32 @buf_init(ptr %sib_buf, i64 64)
+  ; Copy existing inline sub_modules of %m first
+  %p_es = getelementptr inbounds %Module, ptr %m, i32 0, i32 12
+  %p_en = getelementptr inbounds %Module, ptr %m, i32 0, i32 13
+  %es = load ptr, ptr %p_es, align 8
+  %en = load i64, ptr %p_en, align 8
+  %has_es = icmp sgt i64 %en, 0
+  br i1 %has_es, label %copy_es, label %sib_loop
+copy_es:
+  %es_bytes = shl i64 %en, 3
+  call i32 @buf_push_bytes(ptr %sib_buf, ptr %es, i64 %es_bytes)
+  br label %sib_loop
+
+sib_loop:
+  %sk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %sk1 = call i32 @ps_kind(ptr %ps, i64 1)
+  %s_d = icmp eq i32 %sk0, 2
+  %s_m = icmp eq i32 %sk1, 20
+  %more_sib = and i1 %s_d, %s_m
+  br i1 %more_sib, label %sib_parse, label %sib_finish
+
+sib_parse:
+  %sib = call ptr @parse_module_from_ps(ptr %ps)
+  %sib_null = icmp eq ptr %sib, null
+  br i1 %sib_null, label %sib_finish, label %sib_push
+sib_push:
+  call i32 @buf_push_ptr(ptr %sib_buf, ptr %sib)
+  %sek = call i32 @ps_kind(ptr %ps, i64 0)
+  %is_seq4 = icmp eq i32 %sek, 3
+  br i1 %is_seq4, label %sib_eat_eq4, label %sib_loop
+sib_eat_eq4:
+  call void @ps_adv(ptr %ps)
+  br label %sib_loop
+
+sib_finish:
+  %sb_bytes_p = alloca i64, align 8
+  %new_subs = call ptr @buf_to_arena(ptr %arena, ptr %sib_buf, ptr %sb_bytes_p)
+  %sb_bytes = load i64, ptr %sb_bytes_p, align 8
+  %new_nsub = udiv i64 %sb_bytes, 8
+  store ptr %new_subs, ptr %p_es, align 8
+  store i64 %new_nsub, ptr %p_en, align 8
+  br label %ret_m
+
+ret_m:
   ret ptr %m
 }
 
@@ -2761,6 +3169,7 @@ init_bufs:
   call i32 @buf_init(ptr %sub_buf, i64 32)
   call i32 @buf_init(ptr %rec_buf, i64 32)
   %p_recbuf = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 7
+  %old_recbuf = load ptr, ptr %p_recbuf, align 8
   store ptr %rec_buf, ptr %p_recbuf, align 8
   br label %unit_loop
 
@@ -2921,63 +3330,53 @@ push_assume:
   br label %unit_loop
 
 u_theorem:
-  call void @ps_adv(ptr %ps) ; eat THEOREM/LEMMA/...
-  ; Optional `Name ==`
-  %tk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  ; Check for named `THEOREM Name == expr` (not `ASSUME ... PROVE ...`); keep as 0-arg AST_OP_DEF for `Name!:` / `ASSUME Name`
+  %tline = call i32 @ps_line(ptr %ps, i64 0)
   %tk1 = call i32 @ps_kind(ptr %ps, i64 1)
-  %t_id = icmp eq i32 %tk0, 10
-  %t_df = icmp eq i32 %tk1, 80
-  %has_tname = and i1 %t_id, %t_df
-  br i1 %has_tname, label %eat_tname, label %parse_texpr
-eat_tname:
-  call void @ps_adv(ptr %ps)
-  call void @ps_adv(ptr %ps)
-  br label %parse_texpr
-parse_texpr:
+  %tk2 = call i32 @ps_kind(ptr %ps, i64 2)
+  %tk3 = call i32 @ps_kind(ptr %ps, i64 3)
+  %t_id1 = icmp eq i32 %tk1, 10
+  %t_eq2 = icmp eq i32 %tk2, 80 ; '=='
+  %t_not_asm = icmp ne i32 %tk3, 24 ; not ASSUME
+  %t_a = and i1 %t_id1, %t_eq2
+  %try_named_thm = and i1 %t_a, %t_not_asm
+  br i1 %try_named_thm, label %thm_try_parse, label %thm_skip_all
+
+thm_try_parse:
+  %p_tpos = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 3
+  %p_tcd  = getelementptr inbounds %ParseState, ptr %ps, i32 0, i32 5
+  %saved_tpos = load i64, ptr %p_tpos, align 8
+  %saved_tcd  = load i32, ptr %p_tcd, align 4
+  %tsym = call i32 @ps_sym(ptr %ps, i64 1)
+  call void @ps_adv(ptr %ps) ; eat THEOREM/LEMMA
+  call void @ps_adv(ptr %ps) ; eat Name
+  call void @ps_adv(ptr %ps) ; eat '=='
+  store i32 1, ptr @g_ps_silent, align 4 ; silent speculative parse
   %texpr = call ptr @parse_expr(ptr %ps)
-  %tn = icmp eq ptr %texpr, null
-  br i1 %tn, label %fail, label %chk_proof
-chk_proof:
-  ; Handle TLAPS proof blocks: PROOF ... QED, OBVIOUS, OMITTED, BY ..., USE ..., HIDE ..., SUFFICES ..., PICK ..., WITNESS ...
-  %is_obv = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_OBVIOUS, i64 7)
-  %is_omt = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_OMITTED, i64 7)
-  %is_one = or i1 %is_obv, %is_omt
-  br i1 %is_one, label %eat_one_prf, label %chk_prf_blk
-eat_one_prf:
-  call void @ps_adv(ptr %ps)
+  store i32 0, ptr @g_ps_silent, align 4
+  %tev = load i32, ptr %p_err, align 4
+  store i32 0, ptr %p_err, align 4
+  %tok_ok1 = icmp ne ptr %texpr, null
+  %tok_ok2 = icmp eq i32 %tev, 0
+  %tok_ok  = and i1 %tok_ok1, %tok_ok2
+  br i1 %tok_ok, label %thm_keep_op, label %thm_rollback
+
+thm_keep_op:
+  %tnode = call ptr @ast_new(ptr %arena, i32 42, i32 %tsym, i32 %tline) ; 0-arg AST_OP_DEF
+  %p_tc0 = getelementptr inbounds %AstNode, ptr %tnode, i32 0, i32 5
+  store ptr %texpr, ptr %p_tc0, align 8
+  call i32 @buf_push_ptr(ptr %ops_buf, ptr %tnode)
+  call void @skip_proof_tail(ptr %ps)
   br label %unit_loop
-chk_prf_blk:
-  %is_prf = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_PROOF, i64 5)
-  %is_by  = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_BY, i64 2)
-  %is_use = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_USE, i64 3)
-  %is_hid = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_HIDE, i64 4)
-  %is_suf = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_SUFFICES, i64 8)
-  %is_pck = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_PICK, i64 4)
-  %is_wit = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_WITNESS, i64 7)
-  %p1 = or i1 %is_prf, %is_by
-  %p2 = or i1 %is_use, %is_hid
-  %p3 = or i1 %is_suf, %is_pck
-  %p4 = or i1 %p1, %p2
-  %p5 = or i1 %p3, %is_wit
-  %any_prf = or i1 %p4, %p5
-  br i1 %any_prf, label %skip_proof, label %unit_loop
-skip_proof:
-  call void @ps_adv(ptr %ps)
-  %pk = call i32 @ps_kind(ptr %ps, i64 0)
-  %p_eof = icmp eq i32 %pk, 0
-  %p_end = icmp eq i32 %pk, 3
-  %p_div = icmp eq i32 %pk, 2
-  %p_thm = icmp eq i32 %pk, 25
-  %p_qed = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_QED, i64 3)
-  %ps1 = or i1 %p_eof, %p_end
-  %ps2 = or i1 %p_div, %p_thm
-  %p_stop1 = or i1 %ps1, %ps2
-  br i1 %p_qed, label %eat_qed, label %chk_pstop
-eat_qed:
-  call void @ps_adv(ptr %ps)
+
+thm_rollback:
+  store i64 %saved_tpos, ptr %p_tpos, align 8
+  store i32 %saved_tcd, ptr %p_tcd, align 4
+  br label %thm_skip_all
+
+thm_skip_all:
+  call void @skip_theorem_or_proof(ptr %ps)
   br label %unit_loop
-chk_pstop:
-  br i1 %p_stop1, label %unit_loop, label %skip_proof
 
 u_local:
   call void @ps_adv(ptr %ps) ; eat LOCAL
@@ -3031,6 +3430,15 @@ push_inst:
   br label %unit_loop
 
 u_ident:
+  ; Check for top-level TLAPS `USE ...` / `HIDE ...` directives
+  %is_tuse = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_USE, i64 3)
+  %is_thid = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.str_HIDE, i64 4)
+  %is_tlaps_dir = or i1 %is_tuse, %is_thid
+  br i1 %is_tlaps_dir, label %u_tlaps_dir, label %u_ident_real
+u_tlaps_dir:
+  call void @skip_theorem_or_proof(ptr %ps)
+  br label %unit_loop
+u_ident_real:
   ; Check for `Alias[(params)] == INSTANCE ...`
   %is_alias = call i1 @ps_is_inst_def(ptr %ps)
   br i1 %is_alias, label %alias_inst, label %top_op
@@ -3140,9 +3548,13 @@ store_mod:
   store i64 %n_insts,  ptr %m11, align 8
   store ptr %s_arr,    ptr %m12, align 8
   store i64 %n_subs,   ptr %m13, align 8
+  store ptr %old_recbuf, ptr %p_recbuf, align 8
+  call void @buf_free(ptr %rec_buf)
   ret ptr %mod
 
 fail:
+  store ptr %old_recbuf, ptr %p_recbuf, align 8
+  call void @buf_free(ptr %rec_buf)
   call void @buf_free(ptr %vars_buf)
   call void @buf_free(ptr %consts_buf)
   call void @buf_free(ptr %ext_buf)

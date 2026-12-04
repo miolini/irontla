@@ -939,6 +939,12 @@ entry:
   ret void
 }
 
+define i32 @checker_is_simulate() {
+entry:
+  %v = load i32, ptr @g_simulate, align 4
+  ret i32 %v
+}
+
 define void @checker_set_seed(i64 %seed) {
 entry:
   store i64 %seed, ptr @g_seed, align 8

@@ -176,6 +176,17 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.std_Statistics    = private unnamed_addr constant [11 x i8] c"Statistics\00"
 @.std_VectorClocks  = private unnamed_addr constant [13 x i8] c"VectorClocks\00"
 @.std_DyadicRat     = private unnamed_addr constant [16 x i8] c"DyadicRationals\00"
+@.std_UndirGraphs   = private unnamed_addr constant [17 x i8] c"UndirectedGraphs\00"
+@.std_Relation      = private unnamed_addr constant [9 x i8]  c"Relation\00"
+@.std_Apalache      = private unnamed_addr constant [9 x i8]  c"Apalache\00"
+@.std_FinSetThm     = private unnamed_addr constant [18 x i8] c"FiniteSetTheorems\00"
+@.std_NatInd        = private unnamed_addr constant [18 x i8] c"NaturalsInduction\00"
+@.std_WFInd         = private unnamed_addr constant [21 x i8] c"WellFoundedInduction\00"
+@.std_SeqThm        = private unnamed_addr constant [17 x i8] c"SequenceTheorems\00"
+@.std_FuncThm       = private unnamed_addr constant [17 x i8] c"FunctionTheorems\00"
+@.std_GraphThm      = private unnamed_addr constant [14 x i8] c"GraphTheorems\00"
+@.std_FinSetExtThm  = private unnamed_addr constant [22 x i8] c"FiniteSetsExtTheorems\00"
+@.std_Pigeonhole    = private unnamed_addr constant [11 x i8] c"Pigeonhole\00"
 @.fl_tla_lib        = private unnamed_addr constant [13 x i8] c"-TLA-Library\00"
 @.env_tla_lib       = private unnamed_addr constant [12 x i8] c"TLA_LIBRARY\00"
 @.str_slash         = private unnamed_addr constant [2 x i8] c"/\00"
@@ -490,16 +501,49 @@ t24:
   br i1 %c24, label %yes, label %t25
 t25:
   %c25 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_DyadicRat, i64 15)
-  ret i1 %c25
+  br i1 %c25, label %yes, label %t26
+t26:
+  %c26 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_UndirGraphs, i64 16)
+  br i1 %c26, label %yes, label %t27
+t27:
+  %c27 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Relation, i64 8)
+  br i1 %c27, label %yes, label %t28
+t28:
+  %c28 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Apalache, i64 8)
+  br i1 %c28, label %yes, label %t29
+t29:
+  %c29 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_FinSetThm, i64 17)
+  br i1 %c29, label %yes, label %t30
+t30:
+  %c30 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_NatInd, i64 17)
+  br i1 %c30, label %yes, label %t31
+t31:
+  %c31 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_WFInd, i64 20)
+  br i1 %c31, label %yes, label %t32
+t32:
+  %c32 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_SeqThm, i64 16)
+  br i1 %c32, label %yes, label %t33
+t33:
+  %c33 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_FuncThm, i64 16)
+  br i1 %c33, label %yes, label %t34
+t34:
+  %c34 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_GraphThm, i64 13)
+  br i1 %c34, label %yes, label %t35
+t35:
+  %c35 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_FinSetExtThm, i64 21)
+  br i1 %c35, label %yes, label %t36
+t36:
+  %c36 = call i1 @rt_streq(ptr %name, i64 %len, ptr @.std_Pigeonhole, i64 10)
+  ret i1 %c36
 yes:
   ret i1 true
 }
 
 ; -----------------------------------------------------------------------------
-; Helper: @subs_buf_contains(ptr %subs_buf, i32 %sym_id) -> i1
-; Checks if a %Module* with name_sym == sym_id is already in subs_buf.
+; Helper: @subs_buf_find(ptr %subs_buf, i32 %sym_id) -> ptr
+; Returns %Module* with name_sym == sym_id if already in subs_buf, else null.
 ; -----------------------------------------------------------------------------
-define internal i1 @subs_buf_contains(ptr %subs_buf, i32 %sym_id) {
+define internal ptr @subs_buf_find(ptr %subs_buf, i32 %sym_id) {
 entry:
   %p_data = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 0
   %p_len  = getelementptr inbounds %Buf, ptr %subs_buf, i32 0, i32 1
@@ -524,10 +568,10 @@ cont:
   br i1 %more, label %loop, label %not_found
 
 found:
-  ret i1 true
+  ret ptr %sub
 
 not_found:
-  ret i1 false
+  ret ptr null
 }
 
 ; -----------------------------------------------------------------------------
@@ -714,7 +758,15 @@ try_env_lib:
   %env_lib = load ptr, ptr @g_tla_lib_env, align 8
   %src2 = call ptr @try_read_from_lib(ptr %arena, ptr %env_lib, ptr %name, i64 %name_len, ptr %found_path_p, ptr %sub_len_p)
   %s2_ok = icmp ne ptr %src2, null
-  br i1 %s2_ok, label %have_src, label %err_read
+  br i1 %s2_ok, label %have_src, label %chk_std_fallback
+
+chk_std_fallback:
+  %is_std_fb = call i1 @is_stdlib_module(ptr %name, i64 %name_len)
+  br i1 %is_std_fb, label %ret_std_ok, label %err_read
+
+ret_std_ok:
+  store ptr null, ptr %out_mod, align 8
+  ret i32 0
 
 have_src:
   %src = phi ptr [ %src0, %do_read ], [ %src1, %try_cli_lib ], [ %src2, %try_env_lib ]
@@ -808,7 +860,32 @@ setup:
   %new_cnt_p = alloca i32, align 4
   %brc = call i32 @buf_init(ptr %subs_buf, i64 256)
   %berr = icmp slt i32 %brc, 0
-  br i1 %berr, label %fail_no_free, label %ext_init
+  br i1 %berr, label %fail_no_free, label %seed_inline_subs
+
+seed_inline_subs:
+  ; Preserve inline submodules parsed inside this module (e.g. ---- MODULE Inner ----)
+  %p_pre_arr = getelementptr inbounds %Module, ptr %mod, i32 0, i32 12
+  %p_pre_cnt = getelementptr inbounds %Module, ptr %mod, i32 0, i32 13
+  %pre_arr = load ptr, ptr %p_pre_arr, align 8
+  %pre_cnt = load i64, ptr %p_pre_cnt, align 8
+  %has_pre = icmp sgt i64 %pre_cnt, 0
+  br i1 %has_pre, label %pre_loop, label %ext_init
+
+pre_loop:
+  %pi = phi i64 [ 0, %seed_inline_subs ], [ %pi_next, %pre_cont ]
+  %pp = getelementptr inbounds ptr, ptr %pre_arr, i64 %pi
+  %pmod = load ptr, ptr %pp, align 8
+  %pm_null = icmp eq ptr %pmod, null
+  br i1 %pm_null, label %pre_cont, label %pre_push
+
+pre_push:
+  call i32 @buf_push_ptr(ptr %subs_buf, ptr %pmod)
+  br label %pre_cont
+
+pre_cont:
+  %pi_next = add i64 %pi, 1
+  %pre_more = icmp slt i64 %pi_next, %pre_cnt
+  br i1 %pre_more, label %pre_loop, label %ext_init
 
 fail_no_free:
   ret i32 150
@@ -834,12 +911,12 @@ ext_loop:
 
 ext_chk_std:
   %elen = load i64, ptr %name_len_p, align 8
-  %is_std = call i1 @is_stdlib_module(ptr %ename, i64 %elen)
-  br i1 %is_std, label %ext_cont, label %ext_chk_dup
+  br label %ext_chk_dup
 
 ext_chk_dup:
-  %already = call i1 @subs_buf_contains(ptr %subs_buf, i32 %esym)
-  br i1 %already, label %ext_cont, label %ext_load
+  %existing_ext = call ptr @subs_buf_find(ptr %subs_buf, i32 %esym)
+  %already = icmp ne ptr %existing_ext, null
+  br i1 %already, label %ext_merge, label %ext_load
 
 ext_load:
   store ptr null, ptr %sub_mod_p, align 8
@@ -848,8 +925,16 @@ ext_load:
   br i1 %lerr, label %fail_free, label %ext_add
 
 ext_add:
-  %smod = load ptr, ptr %sub_mod_p, align 8
-  call i32 @buf_push_ptr(ptr %subs_buf, ptr %smod)
+  %smod0 = load ptr, ptr %sub_mod_p, align 8
+  %smod_null = icmp eq ptr %smod0, null
+  br i1 %smod_null, label %ext_cont, label %ext_add_do
+
+ext_add_do:
+  call i32 @buf_push_ptr(ptr %subs_buf, ptr %smod0)
+  br label %ext_merge
+
+ext_merge:
+  %smod = phi ptr [ %existing_ext, %ext_chk_dup ], [ %smod0, %ext_add_do ]
 
   ; Merge sub-module's VARIABLES into mod
   %p_m_nv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
@@ -911,11 +996,11 @@ inst_get_sym:
 
 inst_chk_std:
   %ilen = load i64, ptr %name_len_p, align 8
-  %i_std = call i1 @is_stdlib_module(ptr %iname, i64 %ilen)
-  br i1 %i_std, label %inst_cont, label %inst_chk_dup
+  br label %inst_chk_dup
 
 inst_chk_dup:
-  %i_dup = call i1 @subs_buf_contains(ptr %subs_buf, i32 %isym)
+  %existing_inst = call ptr @subs_buf_find(ptr %subs_buf, i32 %isym)
+  %i_dup = icmp ne ptr %existing_inst, null
   br i1 %i_dup, label %inst_cont, label %inst_load
 
 inst_load:
@@ -926,6 +1011,10 @@ inst_load:
 
 inst_add:
   %ismod = load ptr, ptr %sub_mod_p, align 8
+  %ismod_null = icmp eq ptr %ismod, null
+  br i1 %ismod_null, label %inst_cont, label %inst_add_do
+
+inst_add_do:
   call i32 @buf_push_ptr(ptr %subs_buf, ptr %ismod)
   br label %inst_cont
 
@@ -1314,6 +1403,67 @@ chk_simulate:
 do_simulate:
   store i32 1, ptr %simulate_p, align 4
   %idx_sim1 = add i32 %idx, 1
+  %sim_has_nxt = icmp slt i32 %idx_sim1, %argc
+  br i1 %sim_has_nxt, label %sim_peek_opt, label %sim_done_1
+
+sim_peek_opt:
+  ; TLC accepts optional comma-separated key=val arg after -simulate (e.g. -simulate num=100)
+  %sn64 = sext i32 %idx_sim1 to i64
+  %sn_slot = getelementptr inbounds ptr, ptr %argv, i64 %sn64
+  %sn_str = load ptr, ptr %sn_slot, align 8
+  br label %sim_eq_scan
+
+sim_eq_scan:
+  %sq_i = phi i64 [ 0, %sim_peek_opt ], [ %sq_ni, %sim_eq_next ]
+  %sq_p = getelementptr inbounds i8, ptr %sn_str, i64 %sq_i
+  %sq_c = load i8, ptr %sq_p, align 1
+  %sq_nul = icmp eq i8 %sq_c, 0
+  br i1 %sq_nul, label %sim_done_1, label %sim_eq_chk
+
+sim_eq_chk:
+  %sq_eq = icmp eq i8 %sq_c, 61 ; '='
+  br i1 %sq_eq, label %sim_opt_parse, label %sim_eq_next
+
+sim_eq_next:
+  %sq_ni = add i64 %sq_i, 1
+  br label %sim_eq_scan
+
+sim_opt_parse:
+  ; Check if it starts with "num=" (4 bytes)
+  %sp_c0 = load i8, ptr %sn_str, align 1
+  %sp_p1 = getelementptr inbounds i8, ptr %sn_str, i64 1
+  %sp_c1 = load i8, ptr %sp_p1, align 1
+  %sp_p2 = getelementptr inbounds i8, ptr %sn_str, i64 2
+  %sp_c2 = load i8, ptr %sp_p2, align 1
+  %sp_p3 = getelementptr inbounds i8, ptr %sn_str, i64 3
+  %sp_c3 = load i8, ptr %sp_p3, align 1
+  %sm0 = icmp eq i8 %sp_c0, 110 ; 'n'
+  %sm1 = icmp eq i8 %sp_c1, 117 ; 'u'
+  %sm2 = icmp eq i8 %sp_c2, 109 ; 'm'
+  %sm3 = icmp eq i8 %sp_c3, 61  ; '='
+  %sm01 = and i1 %sm0, %sm1
+  %sm23 = and i1 %sm2, %sm3
+  %is_num_eq = and i1 %sm01, %sm23
+  br i1 %is_num_eq, label %sim_parse_num, label %sim_done_2
+
+sim_parse_num:
+  %sp_val = getelementptr inbounds i8, ptr %sn_str, i64 4
+  %sp_vlen = call i64 @rt_strlen(ptr %sp_val)
+  store i1 false, ptr %ok_p, align 1
+  %sp_n = call i64 @str_to_i64(ptr %sp_val, i64 %sp_vlen, ptr %ok_p)
+  %sp_pos = icmp sgt i64 %sp_n, 0
+  br i1 %sp_pos, label %sim_store_num, label %sim_done_2
+
+sim_store_num:
+  store i64 %sp_n, ptr %sim_num_p, align 8
+  br label %sim_done_2
+
+sim_done_2:
+  %idx_sim2 = add i32 %idx, 2
+  store i32 %idx_sim2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+sim_done_1:
   store i32 %idx_sim1, ptr %arg_idx_p, align 4
   br label %arg_loop
 
@@ -2017,6 +2167,9 @@ apply_flags:
 
 ; --- Bind constants & run model checker ---
 bind_consts:
+  %sim_en0 = load i32, ptr %simulate_p, align 4
+  %sim_n0  = load i64, ptr %sim_num_p, align 8
+  call void @checker_set_simulate(i32 %sim_en0, i64 %sim_n0)
   %bc_rc = call i32 @eval_bind_constants(ptr %state_arena, ptr %mod, ptr %cfg)
   %bc_err = icmp ne i32 %bc_rc, 0
   br i1 %bc_err, label %err_bind_consts, label %run_checker

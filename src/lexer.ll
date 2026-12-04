@@ -307,18 +307,24 @@ entry:
 ; Leaves pos/line/col right at the start of "----".
 ; If not found, leaves pos at 0 (for small snippets).
 ; -----------------------------------------------------------------------------
-define private void @lex_skip_to_module_header(ptr %ls) #0 {
+define private i1 @lex_skip_to_module_header(ptr %ls) #0 {
 entry:
-  %p_src = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 0
-  %p_len = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 1
-  %src = load ptr, ptr %p_src, align 8
-  %len = load i64, ptr %p_len, align 8
+  %p_src  = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 0
+  %p_len  = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 1
+  %p_pos0 = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 2
+  %p_ln0  = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 3
+  %p_cl0  = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 4
+  %src   = load ptr, ptr %p_src, align 8
+  %len   = load i64, ptr %p_len, align 8
+  %pos0  = load i64, ptr %p_pos0, align 8
+  %line0 = load i32, ptr %p_ln0, align 4
+  %col0  = load i32, ptr %p_cl0, align 4
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %i_next, %adv ]
-  %line = phi i32 [ 1, %entry ], [ %line_next, %adv ]
-  %col = phi i32 [ 1, %entry ], [ %col_next, %adv ]
+  %i = phi i64 [ %pos0, %entry ], [ %i_next, %adv ]
+  %line = phi i32 [ %line0, %entry ], [ %line_next, %adv ]
+  %col = phi i32 [ %col0, %entry ], [ %col_next, %adv ]
   %done = icmp sge i64 %i, %len
   br i1 %done, label %not_found, label %check_dash
 
@@ -391,7 +397,7 @@ found:
   store i32 %line, ptr %p_line, align 4
   store i32 %col, ptr %p_col, align 4
   store i32 1, ptr %p_bol, align 4
-  ret void
+  ret i1 true
 
 adv_char:
   %is_nl = icmp eq i8 %c, 10
@@ -431,7 +437,7 @@ adv:
   br label %loop
 
 not_found:
-  ret void
+  ret i1 false
 }
 
 ; -----------------------------------------------------------------------------
@@ -1456,7 +1462,7 @@ chk_mode:
   br i1 %is_tla, label %skip_hdr, label %main_loop
 
 skip_hdr:
-  call void @lex_skip_to_module_header(ptr %ls)
+  call i1 @lex_skip_to_module_header(ptr %ls)
   br label %main_loop
 
 main_loop:
@@ -1841,7 +1847,10 @@ dec_md:
   %md2_dec = sub i32 %md2, 1
   store i32 %md2_dec, ptr %p_md2, align 4
   %at_outer = icmp sle i32 %md2_dec, 0
-  br i1 %at_outer, label %emit_eof, label %main_loop
+  br i1 %at_outer, label %chk_next_mod, label %main_loop
+chk_next_mod:
+  %has_next_mod = call i1 @lex_skip_to_module_header(ptr %ls)
+  br i1 %has_next_mod, label %main_loop, label %emit_eof
 chk_def:
   br i1 %e1, label %do_def, label %chk_imp
 do_def:
