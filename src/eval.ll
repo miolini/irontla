@@ -100,6 +100,7 @@ declare i32  @val_eq(ptr, ptr)
 declare i64  @val_hash(ptr)
 declare i64  @state_fp(ptr)
 declare void @val_print(ptr)
+declare i64  @main_get_max_set_size()
 
 ; -----------------------------------------------------------------------------
 ; Diagnostic & Built-in Symbol String Constants
@@ -118,6 +119,7 @@ declare void @val_print(ptr)
 @.str_err_assert   = private unnamed_addr constant [27 x i8] c"Error: Assertion failed: \00\00"
 @.str_err_unassgn  = private unnamed_addr constant [31 x i8] c"State variable not assigned\00\00\00\00"
 @.str_err_infset   = private unnamed_addr constant [31 x i8] c"Cannot enumerate infinite set\00\00"
+@.str_err_maxset   = private unnamed_addr constant [58 x i8] c"Attempted to enumerate a set of size exceeding maxSetSize\00"
 @.str_err_emptyseq = private unnamed_addr constant [25 x i8] c"Head/Tail on empty seq\00\00\00"
 @.str_err_spec     = private unnamed_addr constant [32 x i8] c"Cannot resolve SPECIFICATION\00\00\00\00"
 @.str_err_at       = private unnamed_addr constant [24 x i8] c"@ used outside EXCEPT\00\00\00"
@@ -2654,12 +2656,39 @@ finish:
   ret ptr %res
 }
 
+define internal i32 @eval_check_max_set(i64 %sz) {
+entry:
+  %lim = call i64 @main_get_max_set_size()
+  %lim_ok = icmp sgt i64 %lim, 0
+  br i1 %lim_ok, label %chk, label %ok
+chk:
+  %over = icmp sgt i64 %sz, %lim
+  br i1 %over, label %fail, label %ok
+fail:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  ret i32 1
+ok:
+  ret i32 0
+}
+
 define internal ptr @eval_set_powerset(ptr %arena, ptr %s) {
 entry:
   %n_p = alloca i64, align 8
   %arr = call ptr @val_set_to_array(ptr %arena, ptr %s, ptr %n_p)
   %n = load i64, ptr %n_p, align 8
+  %n_big = icmp sge i64 %n, 62
+  br i1 %n_big, label %ps_over, label %ps_chk
+ps_chk:
   %tot = shl i64 1, %n
+  %ov = call i32 @eval_check_max_set(i64 %tot)
+  %is_ov = icmp ne i32 %ov, 0
+  br i1 %is_ov, label %ps_ret_null, label %ps_alloc
+ps_over:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  br label %ps_ret_null
+ps_ret_null:
+  ret ptr null
+ps_alloc:
   %out_bytes = shl i64 %tot, 3
   %out = call ptr @arena_alloc(ptr %arena, i64 %out_bytes)
   %tmp_bytes = shl i64 %n, 3
@@ -2670,7 +2699,7 @@ entry:
   br label %mask_loop
 
 mask_loop:
-  %mask = phi i64 [ 0, %entry ], [ %nmask, %mask_next ]
+  %mask = phi i64 [ 0, %ps_alloc ], [ %nmask, %mask_next ]
   %mdone = icmp sge i64 %mask, %tot
   br i1 %mdone, label %finish, label %bit_loop
 
@@ -2771,10 +2800,24 @@ entry:
   %a2 = call ptr @val_set_to_array(ptr %arena, ptr %rhs, ptr %n2_p)
   %n1 = load i64, ptr %n1_p, align 8
   %n2 = load i64, ptr %n2_p, align 8
-  br label %outer
+  %c_pos1 = icmp sgt i64 %n1, 0
+  %c_pos2 = icmp sgt i64 %n2, 0
+  %c_both = and i1 %c_pos1, %c_pos2
+  br i1 %c_both, label %c_chk_lim, label %outer
+c_chk_lim:
+  %c_lim = call i64 @main_get_max_set_size()
+  %c_lok = icmp sgt i64 %c_lim, 0
+  br i1 %c_lok, label %c_div, label %outer
+c_div:
+  %c_q = sdiv i64 %c_lim, %n2
+  %c_ov = icmp sgt i64 %n1, %c_q
+  br i1 %c_ov, label %c_fail, label %outer
+c_fail:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  ret ptr null
 
 outer:
-  %i = phi i64 [ 0, %entry ], [ %ni, %outer_next ]
+  %i = phi i64 [ 0, %entry ], [ 0, %c_chk_lim ], [ 0, %c_div ], [ %ni, %outer_next ]
   %odone = icmp sge i64 %i, %n1
   br i1 %odone, label %finish, label %outer_body
 
@@ -3050,6 +3093,37 @@ prep_ok:
   br label %prep_loop
 
 do_rec:
+  %rs_lim = call i64 @main_get_max_set_size()
+  %rs_lok = icmp sgt i64 %rs_lim, 0
+  br i1 %rs_lok, label %rs_chk_loop, label %do_rec_go
+
+rs_chk_loop:
+  %rs_ci = phi i64 [ 0, %do_rec ], [ %rs_cni, %rs_chk_step ]
+  %rs_prod = phi i64 [ 1, %do_rec ], [ %rs_nprod, %rs_chk_step ]
+  %rs_cdone = icmp sge i64 %rs_ci, %count
+  br i1 %rs_cdone, label %do_rec_go, label %rs_chk_body
+
+rs_chk_body:
+  %rs_lp = getelementptr inbounds i64, ptr %flens, i64 %rs_ci
+  %rs_lv = load i64, ptr %rs_lp, align 8
+  %rs_lz = icmp sle i64 %rs_lv, 0
+  br i1 %rs_lz, label %do_rec_go, label %rs_chk_mul
+
+rs_chk_mul:
+  %rs_q = sdiv i64 %rs_lim, %rs_lv
+  %rs_ov = icmp sgt i64 %rs_prod, %rs_q
+  br i1 %rs_ov, label %rs_fail, label %rs_chk_step
+
+rs_chk_step:
+  %rs_nprod = mul i64 %rs_prod, %rs_lv
+  %rs_cni = add i64 %rs_ci, 1
+  br label %rs_chk_loop
+
+rs_fail:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  ret ptr null
+
+do_rec_go:
   call i32 @eval_rec_set_rec(ptr %arena, ptr %fkeys, ptr %fsets, ptr %flens, i64 %count, i64 0, ptr %cur_kvs, ptr %vec)
   %items = load ptr, ptr %vec, align 8
   %p_len = getelementptr inbounds %PtrVec, ptr %vec, i32 0, i32 1
@@ -3159,6 +3233,35 @@ entry:
   %carr = call ptr @val_set_to_array(ptr %arena, ptr %cod_v, ptr %clen_p)
   %dlen = load i64, ptr %dlen_p, align 8
   %clen = load i64, ptr %clen_p, align 8
+  %fs_lim = call i64 @main_get_max_set_size()
+  %fs_lok = icmp sgt i64 %fs_lim, 0
+  %fs_dpos = icmp sgt i64 %dlen, 0
+  %fs_cpos = icmp sgt i64 %clen, 1
+  %fs_dochk1 = and i1 %fs_lok, %fs_dpos
+  %fs_dochk = and i1 %fs_dochk1, %fs_cpos
+  br i1 %fs_dochk, label %fs_chk_loop, label %fs_alloc
+
+fs_chk_loop:
+  %fs_ci = phi i64 [ 0, %entry ], [ %fs_cni, %fs_chk_step ]
+  %fs_prod = phi i64 [ 1, %entry ], [ %fs_nprod, %fs_chk_step ]
+  %fs_cdone = icmp sge i64 %fs_ci, %dlen
+  br i1 %fs_cdone, label %fs_alloc, label %fs_chk_body
+
+fs_chk_body:
+  %fs_q = sdiv i64 %fs_lim, %clen
+  %fs_ov = icmp sgt i64 %fs_prod, %fs_q
+  br i1 %fs_ov, label %fs_fail, label %fs_chk_step
+
+fs_chk_step:
+  %fs_nprod = mul i64 %fs_prod, %clen
+  %fs_cni = add i64 %fs_ci, 1
+  br label %fs_chk_loop
+
+fs_fail:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  ret ptr null
+
+fs_alloc:
   %has_d = icmp sgt i64 %dlen, 0
   %kv_b = shl i64 %dlen, 4
   %alloc_b = select i1 %has_d, i64 %kv_b, i64 16
@@ -6726,6 +6829,33 @@ bi_pm_do:
   call ptr @rt_memset(ptr %pm_vec, i8 0, i64 24)
   %pm_arr = call ptr @val_set_to_array(ptr %arena, ptr %v0_pm, ptr %pm_n_p)
   %pm_n = load i64, ptr %pm_n_p, align 8
+  %pm_lim = call i64 @main_get_max_set_size()
+  %pm_lok = icmp sgt i64 %pm_lim, 0
+  %pm_gt1 = icmp sgt i64 %pm_n, 1
+  %pm_dochk = and i1 %pm_lok, %pm_gt1
+  br i1 %pm_dochk, label %pm_chk_loop, label %pm_go
+
+pm_chk_loop:
+  %pm_ci = phi i64 [ 2, %bi_pm_do ], [ %pm_cni, %pm_chk_step ]
+  %pm_prod = phi i64 [ 1, %bi_pm_do ], [ %pm_nprod, %pm_chk_step ]
+  %pm_cdone = icmp sgt i64 %pm_ci, %pm_n
+  br i1 %pm_cdone, label %pm_go, label %pm_chk_body
+
+pm_chk_body:
+  %pm_q = sdiv i64 %pm_lim, %pm_ci
+  %pm_ov = icmp sgt i64 %pm_prod, %pm_q
+  br i1 %pm_ov, label %pm_fail, label %pm_chk_step
+
+pm_chk_step:
+  %pm_nprod = mul i64 %pm_prod, %pm_ci
+  %pm_cni = add i64 %pm_ci, 1
+  br label %pm_chk_loop
+
+pm_fail:
+  call ptr @eval_err(ptr @.str_err_maxset, i32 0)
+  ret ptr null
+
+pm_go:
   %pm_pos = icmp sgt i64 %pm_n, 0
   %pm_ub = select i1 %pm_pos, i64 %pm_n, i64 1
   %pm_used = call ptr @arena_alloc(ptr %arena, i64 %pm_ub)

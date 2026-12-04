@@ -85,6 +85,7 @@ declare void @checker_set_difftrace(i32)
 declare void @checker_set_continue(i32)
 declare void @checker_set_tool(i32)
 declare void @checker_set_dump_dot(ptr)
+declare void @checker_set_dump_json(ptr)
 declare void @checker_set_diskfp(ptr)
 declare void @checker_set_checkpoint(ptr)
 declare void @checker_set_recover(ptr)
@@ -136,6 +137,7 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_dump          = private unnamed_addr constant [6 x i8] c"-dump\00"
 @.fl_diskfp        = private unnamed_addr constant [8 x i8] c"-diskfp\00"
 @.str_dot          = private unnamed_addr constant [4 x i8] c"dot\00"
+@.str_json         = private unnamed_addr constant [5 x i8] c"json\00"
 @.str_auto         = private unnamed_addr constant [5 x i8] c"auto\00"
 @.sub_tlc          = private unnamed_addr constant [9 x i8] c"tlc2.TLC\00"
 @.sub_sany1        = private unnamed_addr constant [5 x i8] c"sany\00"
@@ -213,11 +215,18 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @g_tla_lib_cli      = internal global ptr null, align 8
 @g_tla_lib_env      = internal global ptr null, align 8
 @g_spec_dir         = internal global ptr null, align 8
+@g_max_set_size     = internal global i64 1000000, align 8
 
 define ptr @main_get_spec_dir() {
 entry:
   %d = load ptr, ptr @g_spec_dir, align 8
   ret ptr %d
+}
+
+define i64 @main_get_max_set_size() {
+entry:
+  %m = load i64, ptr @g_max_set_size, align 8
+  ret i64 %m
 }
 @.fl_gen_spec_te    = private unnamed_addr constant [16 x i8] c"-generateSpecTE\00"
 @.fl_disktrace      = private unnamed_addr constant [11 x i8] c"-disktrace\00"
@@ -1109,8 +1118,7 @@ t9:
   %c9 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_coverage)
   br i1 %c9, label %yes, label %t10
 t10:
-  %c10 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_maxSetSize)
-  br i1 %c10, label %yes, label %t11
+  br label %t11
 t11:
   %c11 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_dfid)
   br i1 %c11, label %yes, label %t12
@@ -1180,6 +1188,7 @@ entry:
   %continue_p   = alloca i32, align 4
   %tool_p       = alloca i32, align 4
   %dump_dot_p   = alloca ptr, align 8
+  %dump_json_p  = alloca ptr, align 8
   %diskfp_p     = alloca ptr, align 8
   %max_depth_p  = alloca i64, align 8
   %cli_flags_p  = alloca i32, align 4
@@ -1217,6 +1226,8 @@ entry:
   store i32 0, ptr %continue_p, align 4
   store i32 0, ptr %tool_p, align 4
   store ptr null, ptr %dump_dot_p, align 8
+  store ptr null, ptr %dump_json_p, align 8
+  store i64 1000000, ptr @g_max_set_size, align 8
   store ptr null, ptr %diskfp_p, align 8
   store i64 0, ptr %max_depth_p, align 8
   store i32 0, ptr %cli_flags_p, align 4
@@ -1663,7 +1674,25 @@ chk_dump_dot:
   %dn1_slot = getelementptr inbounds ptr, ptr %argv, i64 %dn1_64
   %dn1_str = load ptr, ptr %dn1_slot, align 8
   %is_dot_kw = call i1 @rt_cstreq(ptr %dn1_str, ptr @.str_dot)
-  br i1 %is_dot_kw, label %dump_take_2, label %dump_take_1
+  br i1 %is_dot_kw, label %dump_take_2, label %chk_dump_json
+
+chk_dump_json:
+  %is_json_kw = call i1 @rt_cstreq(ptr %dn1_str, ptr @.str_json)
+  br i1 %is_json_kw, label %dump_json_take_2, label %dump_take_1
+
+dump_json_take_2:
+  %dmp_jn2 = add i32 %idx, 2
+  %dmp_joob2 = icmp sge i32 %dmp_jn2, %argc
+  br i1 %dmp_joob2, label %err_missing_arg, label %dump_json_store_2
+
+dump_json_store_2:
+  %djn2_64 = sext i32 %dmp_jn2 to i64
+  %djn2_slot = getelementptr inbounds ptr, ptr %argv, i64 %djn2_64
+  %djn2_str = load ptr, ptr %djn2_slot, align 8
+  store ptr %djn2_str, ptr %dump_json_p, align 8
+  %idx_djmp3 = add i32 %idx, 3
+  store i32 %idx_djmp3, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 dump_take_2:
   %dmp_n2 = add i32 %idx, 2
@@ -1686,6 +1715,36 @@ dump_take_1:
   br label %arg_loop
 
 chk_diskfp:
+  %is_mss = call i1 @rt_cstreq(ptr %arg, ptr @.fl_maxSetSize)
+  br i1 %is_mss, label %do_max_set_size, label %chk_diskfp_real
+
+do_max_set_size:
+  %mss_n = add i32 %idx, 1
+  %mss_oob = icmp sge i32 %mss_n, %argc
+  br i1 %mss_oob, label %err_missing_arg, label %read_max_set_size
+
+read_max_set_size:
+  %mss64 = sext i32 %mss_n to i64
+  %mss_slot = getelementptr inbounds ptr, ptr %argv, i64 %mss64
+  %mss_str = load ptr, ptr %mss_slot, align 8
+  %mss_len = call i64 @rt_strlen(ptr %mss_str)
+  store i1 false, ptr %ok_p, align 1
+  %mss_val = call i64 @str_to_i64(ptr %mss_str, i64 %mss_len, ptr %ok_p)
+  %mss_ok = load i1, ptr %ok_p, align 1
+  %mss_pos = icmp sgt i64 %mss_val, 0
+  %mss_valid = and i1 %mss_ok, %mss_pos
+  br i1 %mss_valid, label %store_mss, label %mss_adv
+
+store_mss:
+  store i64 %mss_val, ptr @g_max_set_size, align 8
+  br label %mss_adv
+
+mss_adv:
+  %idx_mss2 = add i32 %idx, 2
+  store i32 %idx_mss2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_diskfp_real:
   %is_dfp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_diskfp)
   br i1 %is_dfp, label %do_diskfp, label %chk_ckpt
 
@@ -2436,6 +2495,8 @@ after_seed:
   call void @checker_set_tool(i32 %tl_v)
   %dd_v = load ptr, ptr %dump_dot_p, align 8
   call void @checker_set_dump_dot(ptr %dd_v)
+  %dj_v = load ptr, ptr %dump_json_p, align 8
+  call void @checker_set_dump_json(ptr %dj_v)
   %df_v = load ptr, ptr %diskfp_p, align 8
   call void @checker_set_diskfp(ptr %df_v)
   %ckp_v = load ptr, ptr %ckpt_p, align 8

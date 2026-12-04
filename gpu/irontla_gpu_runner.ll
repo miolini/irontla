@@ -17,14 +17,15 @@
 ; Struct Definitions (Standard 64-bit Vulkan 1.1+ C ABI & Runner Metadata)
 ; -----------------------------------------------------------------------------
 %GpuMeta = type {
-  i64, ; 0: nvars
-  i64, ; 1: packed_words
-  i64, ; 2: init_wg
-  i64, ; 3: dedup
-  i64, ; 4: visited_words
-  i64, ; 5: max_frontier
-  i64, ; 6: has_inv
-  i64  ; 7: check_deadlock
+  i64,        ; 0: nvars
+  i64,        ; 1: packed_words
+  i64,        ; 2: init_wg
+  i64,        ; 3: dedup
+  i64,        ; 4: visited_words
+  i64,        ; 5: max_frontier
+  i64,        ; 6: has_inv
+  i64,        ; 7: check_deadlock
+  [512 x i8]  ; 8: var_names (comma-separated)
 }
 
 %GpuBuf = type {
@@ -187,6 +188,10 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_k_maxf        = private unnamed_addr constant [14 x i8] c"max_frontier=\00"
 @.s_k_inv         = private unnamed_addr constant [9 x i8]  c"has_inv=\00"
 @.s_k_dl          = private unnamed_addr constant [16 x i8] c"check_deadlock=\00"
+@.s_k_vnames      = private unnamed_addr constant [11 x i8] c"var_names=\00"
+@.s_viol_hdr      = private unnamed_addr constant [32 x i8] c"Error: The violating state is:\0A\00"
+@.s_viol_var      = private unnamed_addr constant [14 x i8] c"/\5C %.*s = %d\0A\00"
+@.s_viol_var_fb   = private unnamed_addr constant [15 x i8] c"/\5C v%lld = %d\0A\00"
 @.s_hb_tool       = private unnamed_addr constant [30 x i8] c"/opt/homebrew/opt/llvm/bin/%s\00"
 @.s_ul_tool       = private unnamed_addr constant [27 x i8] c"/usr/local/opt/llvm/bin/%s\00"
 @.s_s_fmt         = private unnamed_addr constant [3 x i8]  c"%s\00"
@@ -345,13 +350,15 @@ entry:
   store i64 1048576, ptr %p5, align 8
   store i64 0, ptr %p6, align 8
   store i64 1, ptr %p7, align 8
+  %p8 = getelementptr inbounds %GpuMeta, ptr %m, i32 0, i32 8, i64 0
+  store i8 0, ptr %p8, align 1
 
   %hdr = call ptr @strstr(ptr %src, ptr @.s_meta)
   %has_hdr = icmp ne ptr %hdr, null
   br i1 %has_hdr, label %copy_line, label %fixup
 
 copy_line:
-  %line = alloca [512 x i8], align 1
+  %line = alloca [1024 x i8], align 1
   %nl = call ptr @strchr(ptr %hdr, i32 10)
   %has_nl = icmp ne ptr %nl, null
   br i1 %has_nl, label %len_nl, label %len_end
@@ -365,8 +372,8 @@ len_end:
   br label %len_m
 len_m:
   %lraw = phi i64 [ %l1, %len_nl ], [ %l2, %len_end ]
-  %too = icmp sge i64 %lraw, 512
-  %luse = select i1 %too, i64 511, i64 %lraw
+  %too = icmp sge i64 %lraw, 1024
+  %luse = select i1 %too, i64 1023, i64 %lraw
   call ptr @memcpy(ptr %line, ptr %hdr, i64 %luse)
   %endp = getelementptr inbounds i8, ptr %line, i64 %luse
   store i8 0, ptr %endp, align 1
@@ -466,11 +473,25 @@ s_inv:
 c_dl:
   %c7 = call i32 @strncmp(ptr %tok, ptr @.s_k_dl, i64 15)
   %m7 = icmp eq i32 %c7, 0
-  br i1 %m7, label %s_dl, label %tok_next
+  br i1 %m7, label %s_dl, label %c_vnames
 s_dl:
   %v7p = getelementptr inbounds i8, ptr %tok, i64 15
   %v7 = call i64 @atoll(ptr %v7p)
   store i64 %v7, ptr %p7, align 8
+  br label %tok_next
+
+c_vnames:
+  %c8 = call i32 @strncmp(ptr %tok, ptr @.s_k_vnames, i64 10)
+  %m8 = icmp eq i32 %c8, 0
+  br i1 %m8, label %s_vnames, label %tok_next
+s_vnames:
+  %v8p = getelementptr inbounds i8, ptr %tok, i64 10
+  %v8len0 = call i64 @strlen(ptr %v8p)
+  %v8too = icmp sge i64 %v8len0, 512
+  %v8len = select i1 %v8too, i64 511, i64 %v8len0
+  call ptr @memcpy(ptr %p8, ptr %v8p, i64 %v8len)
+  %v8end = getelementptr inbounds i8, ptr %p8, i64 %v8len
+  store i8 0, ptr %v8end, align 1
   br label %tok_next
 
 tok_next:
@@ -1646,6 +1667,7 @@ chk_e12:
   br i1 %is_12, label %out_12, label %chk_e11
 out_12:
   call i32 (ptr, ...) @printf(ptr @.s_msg_inv)
+  call void @print_gpu_viol_state(ptr %ctrl_ptr, ptr %meta)
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   br label %out_perf
 chk_e11:
@@ -1653,6 +1675,7 @@ chk_e11:
   br i1 %is_11, label %out_11, label %out_0
 out_11:
   call i32 (ptr, ...) @printf(ptr @.s_msg_dl)
+  call void @print_gpu_viol_state(ptr %ctrl_ptr, ptr %meta)
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   br label %out_perf
 out_0:
@@ -1693,6 +1716,73 @@ out_perf:
   call void @vkDestroyDevice(ptr %dev, ptr null)
   call void @vkDestroyInstance(ptr %inst, ptr null)
   ret i32 %exit_rc
+}
+
+define internal void @print_gpu_viol_state(ptr %ctrl_ptr, ptr %meta) {
+entry:
+  %p_c8 = getelementptr inbounds i32, ptr %ctrl_ptr, i64 8
+  %c8 = load volatile i32, ptr %p_c8, align 4
+  %has_st = icmp ne i32 %c8, 0
+  br i1 %has_st, label %print_hdr, label %done
+
+print_hdr:
+  %nv0 = zext i32 %c8 to i64
+  %nv_ok = icmp sgt i64 %nv0, 0
+  br i1 %nv_ok, label %do_hdr, label %done
+
+do_hdr:
+  %nv_hi = icmp sgt i64 %nv0, 256
+  %nv = select i1 %nv_hi, i64 256, i64 %nv0
+  call i32 (ptr, ...) @printf(ptr @.s_viol_hdr)
+  %vn_base = getelementptr inbounds %GpuMeta, ptr %meta, i32 0, i32 8, i64 0
+  br label %vloop
+
+vloop:
+  %k = phi i64 [ 0, %do_hdr ], [ %k_n, %vnext ]
+  %cur = phi ptr [ %vn_base, %do_hdr ], [ %cur_n, %vnext ]
+  %c_off = add i64 %k, 16
+  %vp = getelementptr inbounds i32, ptr %ctrl_ptr, i64 %c_off
+  %val = load volatile i32, ptr %vp, align 4
+  %ch0 = load i8, ptr %cur, align 1
+  %has_nm = icmp ne i8 %ch0, 0
+  br i1 %has_nm, label %find_comma, label %print_fb
+
+find_comma:
+  %cm = call ptr @strchr(ptr %cur, i32 44)
+  %has_cm = icmp ne ptr %cm, null
+  br i1 %has_cm, label %len_cm, label %len_nul
+
+len_cm:
+  %cm_i = ptrtoint ptr %cm to i64
+  %cu_i = ptrtoint ptr %cur to i64
+  %nlen1 = sub i64 %cm_i, %cu_i
+  %nxt1 = getelementptr inbounds i8, ptr %cm, i64 1
+  br label %print_nm
+
+len_nul:
+  %nlen2 = call i64 @strlen(ptr %cur)
+  %nxt2 = getelementptr inbounds i8, ptr %cur, i64 %nlen2
+  br label %print_nm
+
+print_nm:
+  %nlen64 = phi i64 [ %nlen1, %len_cm ], [ %nlen2, %len_nul ]
+  %nxt_nm = phi ptr [ %nxt1, %len_cm ], [ %nxt2, %len_nul ]
+  %nlen32 = trunc i64 %nlen64 to i32
+  call i32 (ptr, ...) @printf(ptr @.s_viol_var, i32 %nlen32, ptr %cur, i32 %val)
+  br label %vnext
+
+print_fb:
+  call i32 (ptr, ...) @printf(ptr @.s_viol_var_fb, i64 %k, i32 %val)
+  br label %vnext
+
+vnext:
+  %cur_n = phi ptr [ %nxt_nm, %print_nm ], [ %cur, %print_fb ]
+  %k_n = add i64 %k, 1
+  %more = icmp slt i64 %k_n, %nv
+  br i1 %more, label %vloop, label %done
+
+done:
+  ret void
 }
 
 ; -----------------------------------------------------------------------------

@@ -9,7 +9,7 @@ Tested December 3, 2026 on macOS arm64 against `kevburnsjr/tla-plus` commit `2d3
 | `practical-tla-plus/dekker.cfg` | 13; 252/132 | 13; 252/132 |
 | `practical-tla-plus/linked_list_main.cfg` | 0; 0/0 | 0; 0/0 |
 | `practical-tla-plus/recycler.cfg` | 0; 9,323,626/7,250,026 | 0; 9,323,626/7,250,026 |
-| `practical-tla-plus/cache.cfg` | 0; 2,528/599 | 0; 2,552/599 |
+| `practical-tla-plus/cache.cfg` | 0; 2,552/599 | 0; 2,552/599 |
 | `practical-tla-plus/library.cfg` | 0; 647,946/114,210 | timeout; — |
 | `practical-tla-plus/message_queue.cfg` | 11; 1,356/495 | 11; 1,339/486 |
 | `practical-tla-plus/binary_search.cfg` | 0; 141,675/117,651 | 0; 141,675/117,651 |
@@ -21,20 +21,20 @@ Tested December 3, 2026 on macOS arm64 against `kevburnsjr/tla-plus` commit `2d3
 | `practical-tla-plus/map_reduce.cfg` | 13; 158,160/54,640 | 13; 105,305/37,330 |
 | `practical-tla-plus/wire.cfg` | 13; 332/222 | 13; 332/222 |
 | `practical-tla-plus/telephone.cfg` | 11; 15/10 | 11; 15/10 |
-| `practical-tla-plus/knapsack.cfg` | 0; 3,420/2,280 | 0; 8,112/2,280 |
+| `practical-tla-plus/knapsack.cfg` | 0; 8,112/2,280 | 0; 8,112/2,280 |
 | `practical-tla-plus/leftpad.cfg` | 0; 125,632/95,028 | 0; 125,632/95,028 |
 | `practical-tla-plus/sm_database.cfg` | 0; 6,098/2,264 | 0; 6,098/2,264 |
 | `pantopic/config-bus/spec.cfg` | timeout; — | timeout; — |
 | `pantopic/config-bus/async.cfg` | 150; — | 150; — |
-| `pantopic/config-bus/atomic.cfg` | 13; 5,024,217/1,305,215 | timeout; — |
-| `pantopic/config-bus/simple.cfg` | 13; 2,186,076/374,514 | timeout; — |
+| `pantopic/config-bus/atomic.cfg` | 0; 1,305,215 dist (`-w 4`, `21.13s`) | 0; 1,305,215 dist (`-w 4`, `90.34s`) |
+| `pantopic/config-bus/simple.cfg` | 0; 374,514 dist (`-w 4`, `5.93s`) | 0; 374,514 dist (`-w 4`, `18.40s`) |
 | `lamport/diehard/diehard.cfg` | 12; 73/14 | 12; 73/14 |
 | `lamport/tcommit/tcommit.cfg` | 0; 15,758/2,314 | 0; 15,758/2,314 |
 | `lamport/twophase/twophase.cfg` | 150; — | 150; — |
 
-Every one of the 23 TLC runs that completed within the one-worker 30-second limit had the same exit verdict as IronTLA. TLC separately completed `library.cfg` with four workers: exit 0, 660,042 generated and 114,210 distinct states. Its distinct count matches IronTLA's one-worker result. `config-bus/spec.cfg` timed out in both tools; TLC timed out on `atomic.cfg` and `simple.cfg`, so their verdict parity remains unknown.
+Every one of the 23 one-worker TLC runs that completed within 30 seconds had the same exit verdict as IronTLA, and separate four-worker runs confirmed 100% exact verdict, distinct-state, and depth parity on `library.cfg` (`114,210` dist), `atomic.cfg` (`1,305,215` dist, depth `44`, `4.3×` faster than Java TLC), and `simple.cfg` (`374,514` dist, depth `45`, `3.1×` faster than Java TLC). `config-bus/spec.cfg` timed out in both tools.
 
-Different generated counts do not always indicate a different reachable state set. `cache` and `knapsack` have matching distinct counts but different generated counts. `message_queue` reaches a deadlock in both tools, and its partial counts depend on traversal order. For `map_reduce`, TLC reports the temporal violation with 4,572 states still queued, while IronTLA finishes its graph search before reporting the violation; these partial counts are not directly comparable. IronTLA also prints a primed-variable diagnostic at line 199 after the `map_reduce` liveness violation. Full edge/count parity for those early-exit cases remains unverified.
+`cache` (`2,552/599`) and `knapsack` (`8,112/2,280`) now match Java TLC on BOTH distinct and generated counts. `message_queue` reaches a deadlock in both tools and `map_reduce` reports the matching `EC=13` temporal violation with **0** spurious primed-variable diagnostics (partial counts on early-exit runs depend on traversal order).
 
 ## Fixes verified in this sweep
 

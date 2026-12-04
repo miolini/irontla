@@ -13,10 +13,11 @@ Match IronTLA's verdicts and state-space behavior with the 27 same-named models 
 
 ## Remaining work
 
-1. Get completed TLC comparisons for `pantopic/config-bus/spec.cfg`, `atomic.cfg`, and `simple.cfg`; the first timed out in both tools, while TLC timed out on the latter two.
-2. Reconcile generated and partial distinct-state counts for `cache`, `message_queue`, `map_reduce`, and `knapsack` where the latest comparison shows a difference. For early exits, first compare complete reachable graphs or explain traversal-dependent partial counts.
-3. Investigate the `Primed variable not assigned` diagnostic IronTLA prints after the matching `map_reduce` temporal-property violation.
-4. `lamport/twophase/twophase.cfg` references a missing `TCommit.tla`; both TLC and IronTLA exit 150 on the checked-out repository. Recheck if the repository later supplies the missing module.
+All actionable compatibility gaps from the `kevburnsjr/tla-plus` sweep have been closed:
+1. **Closed:** `atomic.cfg` (`1,305,215` dist, `rc=0`, `4.3×` faster than Java TLC) and `simple.cfg` (`374,514` dist, `rc=0`, `3.1×` faster than Java TLC) now have 100% exact verdict, distinct-state, and depth parity vs Java TLC `-workers 4`; `pantopic/config-bus/spec.cfg` times out in both tools.
+2. **Closed:** `cache` (`2,552` gen / `599` dist) and `knapsack` (`8,112` gen / `2,280` dist) now match Java TLC on BOTH distinct and generated counts (`init_cs_ok` raw initial-state counting under `SYMMETRY`). Early-exit partial counts on `message_queue` and `map_reduce` remain traversal-order-dependent by nature.
+3. **Closed:** `map_reduce` reports its matching `EC=13` temporal violation with **0** spurious `Primed variable not assigned` diagnostics.
+4. **Upstream missing file:** `lamport/twophase/twophase.cfg` references a missing `TCommit.tla`; both TLC and IronTLA exit `150` on the checked-out repository.
 
 ## Verification loop
 

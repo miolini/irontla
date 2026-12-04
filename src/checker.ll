@@ -65,6 +65,7 @@
 @g_continue      = internal global i32 0, align 4
 @g_tool          = internal global i32 0, align 4
 @g_dump_dot_path = internal global ptr null, align 8
+@g_dump_json_path = internal global ptr null, align 8
 @g_diskfp_path   = internal global ptr null, align 8
 
 @g_ckpt_path     = internal global ptr null, align 8
@@ -253,6 +254,18 @@ declare void @eval_clear_state_cache()
 @.str_dot_arrow      = private unnamed_addr constant [6 x i8] c" -> s\00"
 @.str_dot_semi       = private unnamed_addr constant [3 x i8] c";\0A\00"
 @.str_dot_ftr        = private unnamed_addr constant [3 x i8] c"}\0A\00"
+@.str_json_hdr       = private unnamed_addr constant [13 x i8] c"{\22states\22:[\0A\00"
+@.str_json_st1       = private unnamed_addr constant [9 x i8]  c"  {\22id\22:\00"
+@.str_json_st2       = private unnamed_addr constant [7 x i8]  c",\22fp\22:\00"
+@.str_json_st3       = private unnamed_addr constant [10 x i8] c",\22depth\22:\00"
+@.str_json_st4       = private unnamed_addr constant [11 x i8] c",\22parent\22:\00"
+@.str_json_st_end    = private unnamed_addr constant [2 x i8]  c"}\00"
+@.str_json_comma     = private unnamed_addr constant [3 x i8]  c",\0A\00"
+@.str_json_mid       = private unnamed_addr constant [14 x i8] c"\0A],\22edges\22:[\0A\00"
+@.str_json_e1        = private unnamed_addr constant [4 x i8]  c"  [\00"
+@.str_json_e2        = private unnamed_addr constant [2 x i8]  c",\00"
+@.str_json_e3        = private unnamed_addr constant [2 x i8]  c"]\00"
+@.str_json_ftr       = private unnamed_addr constant [5 x i8]  c"\0A]}\0A\00"
 @.str_tool_starting  = private unnamed_addr constant [13 x i8] c"Starting...\0A\00"
 @.str_fin_in = private unnamed_addr constant [13 x i8] c"Finished in \00"
 @.str_fin_zero = private unnamed_addr constant [2 x i8] c"0\00"
@@ -1000,6 +1013,12 @@ entry:
   ret void
 }
 
+define void @checker_set_dump_json(ptr %path) {
+entry:
+  store ptr %path, ptr @g_dump_json_path, align 8
+  ret void
+}
+
 define void @checker_set_diskfp(ptr %path) {
 entry:
   store ptr %path, ptr @g_diskfp_path, align 8
@@ -1584,6 +1603,98 @@ eloop:
 
 write_ftr:
   call void @io_write_cstr(i32 %fd, ptr @.str_dot_ftr)
+  call i32 @sys_close(i32 %fd)
+  br label %done
+
+done:
+  ret void
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @checker_dump_json_file(ptr %path, ptr %states_arr, i64 %num_states, ptr %edge_u, ptr %edge_v, i64 %num_edges)
+; Writes JSON state graph {"states":[...],"edges":[[u,v],...]} via raw syscalls.
+; -----------------------------------------------------------------------------
+define internal void @checker_dump_json_file(ptr %path, ptr %states_arr, i64 %num_states, ptr %edge_u, ptr %edge_v, i64 %num_edges) {
+entry:
+  %fd = call i32 @sys_open(ptr %path, i32 1537, i32 420)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %done, label %write_hdr
+
+write_hdr:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_hdr)
+  %has_s = icmp sgt i64 %num_states, 0
+  br i1 %has_s, label %sloop, label %write_mid
+
+sloop:
+  %si = phi i64 [ 0, %write_hdr ], [ %si_n, %sloop_cont ]
+  %sp = getelementptr inbounds ptr, ptr %states_arr, i64 %si
+  %st = load ptr, ptr %sp, align 8
+  %fp_p = getelementptr inbounds %State, ptr %st, i32 0, i32 3
+  %dp_p = getelementptr inbounds %State, ptr %st, i32 0, i32 2
+  %pa_p = getelementptr inbounds %State, ptr %st, i32 0, i32 4
+  %fp = load i64, ptr %fp_p, align 8
+  %dp32 = load i32, ptr %dp_p, align 4
+  %dp = sext i32 %dp32 to i64
+  %pa = load i64, ptr %pa_p, align 8
+  %need_c = icmp sgt i64 %si, 0
+  br i1 %need_c, label %s_comma, label %s_body
+
+s_comma:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_comma)
+  br label %s_body
+
+s_body:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_st1)
+  call void @io_write_i64(i32 %fd, i64 %si)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_st2)
+  call void @io_write_i64(i32 %fd, i64 %fp)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_st3)
+  call void @io_write_i64(i32 %fd, i64 %dp)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_st4)
+  call void @io_write_i64(i32 %fd, i64 %pa)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_st_end)
+  br label %sloop_cont
+
+sloop_cont:
+  %si_n = add i64 %si, 1
+  %smore = icmp slt i64 %si_n, %num_states
+  br i1 %smore, label %sloop, label %write_mid
+
+write_mid:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_mid)
+  %has_e = icmp sgt i64 %num_edges, 0
+  br i1 %has_e, label %eloop, label %write_ftr
+
+eloop:
+  %ei = phi i64 [ 0, %write_mid ], [ %ei_n, %eloop_cont ]
+  %up = getelementptr inbounds i32, ptr %edge_u, i64 %ei
+  %vp = getelementptr inbounds i32, ptr %edge_v, i64 %ei
+  %u32 = load i32, ptr %up, align 4
+  %v32 = load i32, ptr %vp, align 4
+  %u = zext i32 %u32 to i64
+  %v = zext i32 %v32 to i64
+  %ec = icmp sgt i64 %ei, 0
+  br i1 %ec, label %e_comma, label %e_body
+
+e_comma:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_comma)
+  br label %e_body
+
+e_body:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_e1)
+  call void @io_write_i64(i32 %fd, i64 %u)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_e2)
+  call void @io_write_i64(i32 %fd, i64 %v)
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_e3)
+  br label %eloop_cont
+
+eloop_cont:
+  %ei_n = add i64 %ei, 1
+  %emore = icmp slt i64 %ei_n, %num_edges
+  br i1 %emore, label %eloop, label %write_ftr
+
+write_ftr:
+  call void @io_write_cstr(i32 %fd, ptr @.str_json_ftr)
   call i32 @sys_close(i32 %fd)
   br label %done
 
@@ -6792,7 +6903,10 @@ bfs_alloc_locals:
   %has_props_i32 = zext i1 %has_props to i32
   %dump_dot_path = load ptr, ptr @g_dump_dot_path, align 8
   %has_dot    = icmp ne ptr %dump_dot_path, null
-  %record_graph = or i1 %has_props, %has_dot
+  %dump_json_path = load ptr, ptr @g_dump_json_path, align 8
+  %has_json   = icmp ne ptr %dump_json_path, null
+  %rec_g0     = or i1 %has_props, %has_dot
+  %record_graph = or i1 %rec_g0, %has_json
   %diskfp_path = load ptr, ptr @g_diskfp_path, align 8
   %has_diskfp = icmp ne ptr %diskfp_path, null
   %disktr_path = load ptr, ptr @g_disktrace_path, align 8
@@ -7029,7 +7143,15 @@ init_loop:
 
 init_cs_ok:
   %cs_pass = icmp eq i32 %cs_rc, 1
-  br i1 %cs_pass, label %init_fp, label %init_cont
+  br i1 %cs_pass, label %init_count_gen, label %init_cont
+
+init_count_gen:
+  ; Count every constraint-passing raw initial state toward states_generated (matches Java TLC under SYMMETRY)
+  %ig0 = load i64, ptr %states_gen_p, align 8
+  %ig1 = add i64 %ig0, 1
+  store i64 %ig1, ptr %states_gen_p, align 8
+  store i64 %ig1, ptr @g_stat_generated, align 8
+  br label %init_fp
 
 init_fp:
   br i1 %has_view_f, label %init_fp_view, label %init_fp_sym
@@ -7134,11 +7256,7 @@ init_store:
   br i1 %push_err, label %exit_oom, label %init_inc
 
 init_inc:
-  %g0 = load i64, ptr %states_gen_p, align 8
-  %g1 = add i64 %g0, 1
-  store i64 %g1, ptr %states_gen_p, align 8
-  store i64 %g1, ptr @g_stat_generated, align 8
-
+  %g1 = load i64, ptr %states_gen_p, align 8
   %d0 = load i64, ptr %distinct_p, align 8
   %d1 = add i64 %d0, 1
   store i64 %d1, ptr %distinct_p, align 8
@@ -7928,11 +8046,18 @@ do_ckpt:
   br label %chk_dump_pre
 
 chk_dump_pre:
-  ; 1. Dump Graphviz DOT state graph if -dump dot <file> was specified
-  br i1 %has_dot, label %do_dump_dot, label %chk_liveness_step
+  ; 1. Dump Graphviz DOT / JSON state graph if -dump dot/json <file> was specified
+  br i1 %has_dot, label %do_dump_dot, label %chk_dump_json
 
 do_dump_dot:
   call void @checker_dump_dot_file(ptr %dump_dot_path, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges)
+  br label %chk_dump_json
+
+chk_dump_json:
+  br i1 %has_json, label %do_dump_json, label %chk_liveness_step
+
+do_dump_json:
+  call void @checker_dump_json_file(ptr %dump_json_path, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges)
   br label %chk_liveness_step
 
 chk_liveness_step:

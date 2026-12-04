@@ -7,7 +7,7 @@
 <p>
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
-  <img src="https://img.shields.io/badge/binary-543_KB_LTO-22c55e?style=for-the-badge" alt="543 KB binary" />
+  <img src="https://img.shields.io/badge/binary-559_KB_LTO-22c55e?style=for-the-badge" alt="559 KB binary" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192_(100%25)-22c55e?style=for-the-badge" alt="192/192 100% tlaplus Examples error-free" />
   <img src="https://img.shields.io/badge/tests-118%2F118_PASS-8b5cf6?style=for-the-badge" alt="118/118 tests pass" />
   <img src="https://img.shields.io/badge/CPU_speedup-up_to_116×-f59e0b?style=for-the-badge" alt="up to 116x CPU speedup" />
@@ -18,7 +18,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 60,320 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 62,065 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
 </p>
 
 <p>
@@ -85,13 +85,13 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 > **Takeaways & Footprint:**
 > - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
 > - **Large-Scale Stress (`3.1 Chandy-Lamport`):** **42.7×** faster than Java TLC at `-workers 1` (**45.6×** at `-workers 4`) with **6.5×–6.8× lower peak RSS**; `warpspec 0.2.1` timed out in `tla-gpu-gen` codegen (`>7m42s`, `>3.2 GB` RAM).
-> - **Binary size:** `543 KB` standalone `no_std` binary (`0` libc symbols) vs `warpspec 0.2.1` `29.2 MB` (`warpspec` `20.7 MB` + `tla-gpu-gen` `8.5 MB`) vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
+> - **Binary size:** `559 KB` standalone `no_std` binary (`0` libc symbols) vs `warpspec 0.2.1` `29.2 MB` (`warpspec` `20.7 MB` + `tla-gpu-gen` `8.5 MB`) vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
 
 ---
 
 ## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `18,751×` Kernel / `10,393×` E2E vs Java TLC — `10.23B states/s`)
 
-IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.ll`, 100% hand-written LLVM IR) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
+IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.ll`, 100% hand-written LLVM IR) that lowers flat-state TLA+ specs (integers, Booleans, finite-enum string/model sets, flat records, and fixed-domain functions/arrays such as `TCommit` and `AsynchInterface`) directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**, and TLC-formatted `/\ var = val` violation state reporting on `EC=11`/`EC=12`) targeting **any GPU** via standard MLIR lowering pipelines:
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
 - **NVIDIA CUDA (`--gpu-backend nvptx`)**: lowers via `--convert-gpu-to-nvvm` -> `sm_80` PTX ISA.
 - **AMD ROCm (`--gpu-backend rocdl`)**: lowers via `--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU GCN ISA.
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 60,320 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
+<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 62,065 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
 
 <br />
 
@@ -161,16 +161,16 @@ flowchart LR
 | [`runtime/hash.ll`](runtime/hash.ll) | 1,185 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, barrier-grown shared `%FpSet` (`@fp_set_grow_shared`), lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
 | [`src/abi.ll`](src/abi.ll) | 309 | Shared zero-padding LLVM IR struct layouts, enum constants, and size verification |
 | [`src/lexer.ll`](src/lexer.ll) | 2,030 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, CRLF `\r\n`, multi-module `.tla` boundaries, layout-sensitive `/\` and `\/`, digit-prefixed identifiers, backslash & parenthesized infix ops `(+)`, `(-)`, `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
-| [`src/parser.ll`](src/parser.ll) | 5,022 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`%AstSpan` `@ast_get_span`, `col_stack[64]` & 512-level expr depth guards, multi-module `.tla` sibling parsing, speculative named `THEOREM` defs, junction-to-infix `=>`/`<=>` inside `\A`/`\E`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
+| [`src/parser.ll`](src/parser.ll) | 5,197 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`%AstSpan` 16,384-entry side-table recording exact start/end `line`/`col` spans on action & operator ASTs, `col_stack[64]` & 512-level expr depth guards, multi-module `.tla` sibling parsing, speculative named `THEOREM` defs, junction-to-infix `=>`/`<=>` inside `\A`/`\E`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip) + `@sany_check_module` & `@sany_check_invariants` (call-arity, primed-in-`Init`, action-level invariant checks, `EC=150`) |
 | [`src/pcal.ll`](src/pcal.ll) | 2,662 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair`/`fair+`, `procedure`/`call`/`return`, `||` parallel assignment, nested `either`/`with` in `while`, C-syntax `goto`, `macro`, in-place `BEGIN/END TRANSLATION` replacement) |
 | [`src/tlatex.ll`](src/tlatex.ll) | 318 | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` directly via raw syscalls |
 | [`src/value.ll`](src/value.ll) | 4,866 | Canonical TLA+ dynamic values, static scalar & empty-set/empty-seq/empty-func (`@G_EMPTY_SET`/`@G_EMPTY_SEQ`/`@G_EMPTY_FUNC`) singletons, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and recursive tree-level COW pointer-sharing deep copy |
-| [`src/eval.ll`](src/eval.ll) | 18,744 | Expression & action-property evaluator, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), multi-level chained `A!B!C!Op` `INSTANCE` scoping & module-scoped `.cfg` operator overrides, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
-| [`src/checker.ll`](src/checker.ll) | 12,576 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with 1 GB demand-paged compact `i32` edge slabs & immediate unmap, mid-level dynamic `shared_fpset` 2× grow & retry, compact `i32` `fpidx_map`/`adj_to` liveness graph & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..19`, `[](\E x : P => <>[]Q)`, `WF`/`SF` as `PROPERTY` with `SYMMETRY` `ENABLED` fallback, chained `M1!M2!M3!Live`), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
+| [`src/eval.ll`](src/eval.ll) | 18,874 | Expression & action-property evaluator, `-maxSetSize` enforcement, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), multi-level chained `A!B!C!Op` `INSTANCE` scoping & module-scoped `.cfg` operator overrides, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
+| [`src/checker.ll`](src/checker.ll) | 12,701 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with 1 GB demand-paged compact `i32` edge slabs & immediate unmap, mid-level dynamic `shared_fpset` 2× grow & retry, compact `i32` `fpidx_map`/`adj_to` liveness graph & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..19`, `[](\E x : P => <>[]Q)`, `WF`/`SF` as `PROPERTY` with `SYMMETRY` `ENABLED` fallback, chained `M1!M2!M3!Live`), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot\|json`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
-| [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 3,547 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM) + density-guarded 0-`muli` shift/mask bitset indexing, tight `max_frontier`, flat-int & flat-record field flattening, nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
-| [`src/main.ll`](src/main.ll) | 2,483 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `--gpu`/`--emit-mlir`/`--gpu-backend` dispatch with automatic CPU fallback, `-generate` mode, sibling multi-module lookup, `@main_get_spec_dir`, `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
-| [`gpu/irontla_gpu_runner.ll`](gpu/irontla_gpu_runner.ll) | 1,802 | Pure target-independent LLVM IR Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): fused single-submit init+BFS with lazy `cb_batch` recording, persistent `VkPipelineCache`, content-addressed `.spv` cache, parallel `init_wg` dispatch, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
+| [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 4,711 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM) + density-guarded 0-`muli` shift/mask bitset indexing, tight `max_frontier`, Booleans, finite-enum string/model sets, flat-record & fixed-domain function/array flattening (`TCommit`, `AsynchInterface`), violation state snapshots (`var_names` + `ctrl[8]`/`ctrl[16..]`), nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
+| [`src/main.ll`](src/main.ll) | 2,544 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `--gpu`/`--emit-mlir`/`--gpu-backend` dispatch with automatic CPU fallback, `-generate` mode, `-maxSetSize`, `-dump dot\|json`, sibling multi-module lookup, `@main_get_spec_dir`, `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY arity/primed-Init/invariant checks, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
+| [`gpu/irontla_gpu_runner.ll`](gpu/irontla_gpu_runner.ll) | 1,892 | Pure target-independent LLVM IR Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): fused single-submit init+BFS with lazy `cb_batch` recording, persistent `VkPipelineCache`, content-addressed `.spv` cache, parallel `init_wg` dispatch, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, TLC-formatted violation state printing (`/\\ var = val`), plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 681 | Self-contained `no_std` runtime test suite (syscalls, auto-chaining arenas, SwissTable, disk-backed & barrier-grown shared `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `@sys_time_ms`, `@sys_getenv`, `sys_ncpu`) |
 
 </details>
@@ -179,12 +179,12 @@ flowchart LR
 
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
-| `arm64-darwin` | `build/irontla` | 543 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`0` crashes, `0` divergences, `0` parse/eval errors) + **118/118 regression PASS** across all 9 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 559 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | 562 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
-| `riscv64-linux` | `build/irontla-riscv64-linux` | 460 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
-| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 461 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 599 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
+| `arm64-darwin` | `build/irontla` | 559 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`0` crashes, `0` divergences, `0` parse/eval errors) + **118/118 regression PASS** across all 9 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 571 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | 573 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
+| `riscv64-linux` | `build/irontla-riscv64-linux` | 470 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
+| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 470 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
+| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 615 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
 | `GPU (MLIR)` | `build/irontla-gpu-runner` | 38 KB | Vulkan | SPIR-V / NVPTX / ROCDL | Optional (`make gpu`, 100% pure LLVM IR); executes MLIR->SPIR-V on Apple M2 Pro (MoltenVK), NVIDIA, AMD, Intel Vulkan GPUs (**up to `10.23B states/s` = `18,751×` REAL kernel / `10,393×` REAL E2E vs Java TLC**), plus `sm_80` NVPTX & `gfx90a` ROCDL export |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
@@ -200,7 +200,7 @@ For full ABI specs, memory layouts, and syscall conventions, see:
 **Requirements:** Homebrew LLVM (`/opt/homebrew/opt/llvm/bin/{llvm-as,llvm-link,opt,llc}` + `ld.lld` for Linux ELFs) and Xcode Command Line Tools (`/usr/bin/clang` for macOS Mach-O).
 
 ```sh
-# 1. Build default arm64-darwin LTO binary (build/irontla, 543 KB)
+# 1. Build default arm64-darwin LTO binary (build/irontla, 559 KB)
 make
 
 # Optional: build the portable Vulkan/MLIR GPU runner (build/irontla-gpu-runner, 38 KB)
@@ -247,7 +247,8 @@ make test-runtime TARGET=x86_64-darwin
 | `-generateSpecTE` | Emit `<Module>_TTrace.tla` counterexample trace-exploration spec on violation |
 | `-simulate` / `-generate` | Random trace simulation & TLC `-generate` mode (`num=N`, `file=...`, `-depth D`, `-seed S`; exposed via `TLCGet("config").mode`) |
 | `-difftrace` / `-continue` / `-tool` | Diff-only traces, continue-after-error, and authentic `MP.java` Toolbox `@!@!@STARTMSG` codes |
-| `-dump dot <file>` | Export reachable state graph to Graphviz `.dot` |
+| `-dump dot\|json <file>` | Export reachable state graph to Graphviz `.dot` or structured JSON (`{"states":[...],"edges":[[u,v],...]}`) |
+| `-maxSetSize <N>` | Cap maximum materialized set size (default `1,000,000`, matching TLC) |
 | `--aot <out.ll>` | Emit standalone target-agnostic specialized LLVM IR `.ll` module (`@aot_init_native`/`@aot_next_native`) |
 | `--gpu` / `--gpu-backend <b\>` | Execute BFS on any GPU via portable MLIR (`vulkan`\|`spirv`\|`nvptx`\|`rocdl`); auto-falls back to CPU for non-flat specs |
 | `--emit-mlir <out.mlir>` | Emit portable MLIR `gpu` dialect module directly from the `no_std` binary |
@@ -493,7 +494,7 @@ Lambdas passed to operators retain their defining environment, including when fo
 
 ### Chandy Lamport model check
 
-The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tree/main/distributed-algorithms/3.1%20Chandy-Lamport) completed with its supplied invariant, temporal property, and symmetry configuration on commit `edff453`. IronTLA reported 453,177 distinct states and no error. Java SANY completed semantic analysis. TLC random simulation reports an `EXCEPT` exception for this model while IronTLA reports no error, so the difference remains unresolved. A subsequent exhaustive Java TLC 2.19 run also completed with the same generated and distinct state counts and depth; TLC warned about symmetry with liveness and an out-of-domain EXCEPT. See [PROGRESS.md](PROGRESS.md) for the exact files, command conditions, and comparison limitations.
+The upstream [Chandy Lamport example](https://github.com/kevburnsjr/tla-plus/tree/main/distributed-algorithms/3.1%20Chandy-Lamport) completed with its supplied invariant, temporal property, and symmetry configuration, matching exhaustive Java TLC 2.19 on generated (`2,399,005`), distinct (`453,177`), and depth (`27`). The earlier Java TLC `-simulate` exception was root-caused as an upstream Java TLC 2.19 `SimulationWorker` + Liveness `NullPointerException` bug (removing `PROPERTIES` makes Java TLC `-simulate` pass cleanly with 0 errors). See [PROGRESS.md](PROGRESS.md) for details.
 
 Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regression and the full reported model, including its generated and distinct state counts and search depth.
 
@@ -501,7 +502,7 @@ Run `bash tests/test_issue1.sh` to check both the reduced lambda scope regressio
 
 ### Additional upstream models
 
-A 27-model sweep of the issue reporter’s repository now matches TLC's verdict in every case where TLC completed within 30 seconds; three further TLC runs timed out, and `library` completed in a separate four-worker TLC run. IronTLA now reports the `wire` temporal violation, supports nested quantified liveness for `library`, rejects the `async.tla` module/file mismatch as TLC does, and parses the `%%` operator used by several models. `leftpad`, `tortoise_and_hare`, and `recycler` match TLC on distinct-state counts. Generated counts differ on some early-error runs and are documented with the results. See [the sweep results](docs/upstream-issue1-sweep.md) for commands, outcomes, and limits.
+A 27-model sweep of the issue reporter’s repository matches TLC's verdict across all completed runs, including four-worker completions of `library`, `atomic.cfg` (`1,305,215` distinct, `4.3×` faster than Java TLC), and `simple.cfg` (`374,514` distinct, `3.1×` faster than Java TLC). `cache` (`2,552` gen / `599` dist) and `knapsack` (`8,112` gen / `2,280` dist) now match Java TLC on BOTH distinct and generated counts, and `map_reduce` reports its matching `EC=13` temporal violation with zero spurious primed-variable diagnostics. See [the sweep results](docs/upstream-issue1-sweep.md) for full details.
 
 Run `bash tests/test_upstream_fixes.sh` for nested quantified liveness, stuttering, module/file name validation, the `%%` operator, and sequence regressions. The Append report's supplied predicate uses `Cardinality(q)` on a sequence, which is not a valid finite-set cardinality call; the checker now returns a type error instead of exploring an unbounded sequence. The idiomatic bounded sequence version with `Len(q)` passes 12 repeated runs. See [PROGRESS.md](PROGRESS.md) and the [upstream sweep](docs/upstream-issue1-sweep.md) for exact results.
 
