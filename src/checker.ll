@@ -2352,7 +2352,8 @@ print_back:
 define internal i32 @checker_check_liveness(
     ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %alias_body,
     ptr %states_arr, i64 %V,
-    ptr %edge_u, ptr %edge_v, i64 %E) {
+    ptr %edge_u, ptr %edge_v, i64 %E,
+    ptr %edge_u_buf, ptr %edge_v_buf) {
 entry:
   %live_arena = alloca %Arena, align 8
   %p_props = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 6
@@ -2477,7 +2478,25 @@ fill_loop:
   store i64 %fv, ptr %tp, align 8
   %fi_n = add i64 %fi, 1
   %fmore = icmp slt i64 %fi_n, %E
-  br i1 %fmore, label %fill_loop, label %extract_fair
+  br i1 %fmore, label %fill_loop, label %free_raw_edges
+
+free_raw_edges:
+  ; Release raw (edge_u, edge_v) buffers immediately after CSR adj_to is populated,
+  ; before Tarjan SCC / BFS work arrays fault in (~56-64 MB peak RSS saved on large specs).
+  %has_eub = icmp ne ptr %edge_u_buf, null
+  br i1 %has_eub, label %do_free_eub, label %chk_free_evb
+
+do_free_eub:
+  call void @buf_free(ptr %edge_u_buf)
+  br label %chk_free_evb
+
+chk_free_evb:
+  %has_evb = icmp ne ptr %edge_v_buf, null
+  br i1 %has_evb, label %do_free_evb, label %extract_fair
+
+do_free_evb:
+  call void @buf_free(ptr %edge_v_buf)
+  br label %extract_fair
 
 extract_fair:
   %fair_arr = alloca [32 x %FairSpec], align 8
@@ -7450,6 +7469,28 @@ pp_swap:
 ; Completion & Exit Paths
 ; -----------------------------------------------------------------------------
 bfs_complete:
+  ; Release BFS-only fingerprint set and parallel frontier buffers immediately before graph pass & liveness
+  call void @fp_set_free(ptr %fpset)
+  %bf_pfront = load ptr, ptr %par_front_p, align 8
+  %bf_has_pf = icmp ne ptr %bf_pfront, null
+  br i1 %bf_has_pf, label %bf_unmap_pf, label %bf_chk_po
+
+bf_unmap_pf:
+  call i32 @sys_munmap(ptr %bf_pfront, i64 268435456)
+  store ptr null, ptr %par_front_p, align 8
+  br label %bf_chk_po
+
+bf_chk_po:
+  %bf_pout = load ptr, ptr %par_out_p, align 8
+  %bf_has_po = icmp ne ptr %bf_pout, null
+  br i1 %bf_has_po, label %bf_unmap_po, label %bf_complete_go
+
+bf_unmap_po:
+  call i32 @sys_munmap(ptr %bf_pout, i64 268435456)
+  store ptr null, ptr %par_out_p, align 8
+  br label %bf_complete_go
+
+bf_complete_go:
   %not_par_tr = xor i1 %use_pingpong, true
   %fin_gen   = load i64, ptr %states_gen_p, align 8
   %fin_dist  = load i64, ptr %distinct_p, align 8
@@ -7504,8 +7545,10 @@ chk_liveness_step:
 
 do_liveness_step:
   call void @io_flush_all()
+  ; Free fpidx_map before allocating live_arena & Tarjan CSR (~32 MB peak RSS saved)
+  call void @fpidx_free(ptr %fpidx_map)
   call void @arena_reset(ptr %scratch_arena)
-  %live_rc = call i32 @checker_check_liveness(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges)
+  %live_rc = call i32 @checker_check_liveness(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %alias_body, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges, ptr %edge_u_buf, ptr %edge_v_buf)
   %live_viol = icmp eq i32 %live_rc, 13
   br i1 %live_viol, label %liveness_failed, label %chk_live_err
 

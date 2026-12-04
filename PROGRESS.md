@@ -265,6 +265,27 @@ Implemented a portable MLIR GPU execution mode targeting **any GPU** (Vulkan/SPI
   - `Jump3D_120` (`1,728,000` distinct / `124,587,289` generated, depth `120`): **`96.08 ms`** GPU kernel = **`1,296.77M states/s`** -> **`5,008×`** kernel / **`1,682×`** E2E warm (`286.1 ms`) vs projected Java TLC `-w 1` (`~481s` from measured `Jump3D_25` exact parity @ `258,948 st/s`).
   - `Grid3D_200` (`8,000,000` distinct / `47,760,001` generated, depth `598`): **`84.34 ms`** GPU kernel = **`566.27M states/s`** -> **`696×`** kernel / **`192×`** E2E warm (`305.4 ms`) vs projected Java TLC `-w 1` (`~58.7s` from measured `Grid3D_100` @ `813,663 st/s`).
   - Official `tlaplus/Examples` on GPU (100% exact parity vs Java TLC): `CoffeeCan1000` (`501,500` distinct / `2,000,002` gen, `313.95 ms` kernel = `17×` vs Java), `DieHard` (`EC=12`, `12` distinct / `73` gen, `15.77 ms` = `80×` vs Java), `HourClock` (`EC=0`, `12` distinct / `24` gen, `16.94 ms` = `59×` vs Java).
+
+## CPU & GPU performance and memory optimization pass
+
+1. **GPU Bit-Packing, Tight Frontier Sizing & `VkPipelineCache` (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.c`)**:
+   - Bit-packed `1×i32` frontier states when `total_bits <= 32` (`nvars=1` stride), cutting GPU frontier VRAM & bandwidth **3.0×** on 3-var specs (`100.6 MB -> 33.5 MB`) and **2.0×** on 2-var specs (`16.0 MB -> 8.0 MB`).
+   - Tightened `max_frontier` (`clamp(prod, 256, 4194304)`), slashing small-spec (`HourClock`/`DieHard`) frontier VRAM from `512 KB–1 MB` to **`2 KB`**.
+   - Added persistent **`VkPipelineCache`** (`/tmp/irontla_gpu_cache/<hash>.vkcache`) + batched 5-pipeline creation so warm runs skip MoltenVK SPIR-V -> Metal MSL recompilation.
+2. **CPU Early Buffer Release (`src/checker.ll`)**:
+   - Freed `%fpset` and parallel `par_front`/`par_out` buffers immediately at `bfs_complete:` before liveness graph construction, freed `%fpidx_map` before `live_arena` allocation, and freed raw `edge_u_buf`/`edge_v_buf` immediately after CSR `adj_to` population.
+
+### Validation & Before/After Measurements (December 3, 2026)
+
+- **`make clean && make all-targets && make gpu && make test-runtime`**: all 6 `no_std` targets (`57,011` lines across 20 `.ll` modules) built with **0 undefined libc/CRT symbols** (`arm64-darwin` `543 KB`, `x86_64-darwin` `546 KB`, `x86_64-linux` `550 KB`, `riscv64-linux` `449 KB`, `riscv64-linux-gc` `450 KB`, `x86_64-windows` `581 KB`), `build/irontla-gpu-runner` (`38 KB`, 0 warnings), `make test-runtime` PASS (`cnt=150001`), `verify.sh` **12/12 PASS**, `test_stability.sh` **19/19 PASS**.
+- **GPU Before -> After (Apple M2 Pro Vulkan/MLIR, `tests/bench_gpu_results.md`)**:
+  - `Jump3DWide_150` (`798.2M` gen / `3.375M` distinct): Kernel `115.81 -> 91.68 ms` (**`8.71B states/s` = `18,622×`** vs Java TLC `-w 1`), **E2E Warm `203.6 -> 161.4 ms` (`10,575×` end-to-end vs Java TLC `-w 1`)**, frontier VRAM **`100.6 -> 33.5 MB`** (`3.0×` lower).
+  - `Jump3D_120` (`124.6M` gen / `1.728M` distinct): Kernel `96.08 -> 49.77 ms` (**`1.93×` faster**, `2.50B st/s` = **`10,631×`**), E2E Warm `286.1 -> 130.1 ms` (**`2.20×` faster**).
+  - `Grid3D_200` (`47.76M` gen / `8M` distinct): Kernel `103.58 -> 85.46 ms`, E2E Warm `186.0 -> 165.4 ms`, frontier VRAM **`3.0×` lower**; `Grid3D_100`: E2E Warm `337.6 -> 155.3 ms` (**`2.17×` faster**).
+- **CPU Before -> After (`3.1 Chandy-Lamport` with `PROPERTY SnapshotTerminates`)**:
+  - `-workers 1`: Peak RSS **`452.97 -> 385.08 MB`** (**`-67.9 MB` / `-15.0%`**, **8.0× lower** than Java TLC's `3,085.6 MB`).
+  - `-workers 4`: Peak RSS **`463.27 -> 422.81 MB`** (**`-40.5 MB` / `-8.7%`**, **7.1× lower** than Java TLC's `3,008.0 MB`), wall `4.84s -> 4.05s`.
+  - `simplified_paxos`: `-w 1` `6.97 -> 6.83 MB`, `-w 4` `22.53 -> 21.16 MB`.
 - **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix to `README.md`.
 - **Lazy `AST_SET_FILTER` membership optimization & 60s exact-timing pass (December 3, 2026):**
   - Added lazy `AST_SET_FILTER` (`24`) membership checking (and 0-arg operator unwrapping) to `@eval_set_member_ast` in `src/eval.ll` (`llvm-as` clean, `verify.sh` 12/12 PASS, 0 undefined symbols): `LoopInvariance/MCQuicksort` dropped from `>20s` to `1,431.5 ms` (`rc=0`, exact `4,548` distinct states vs Java TLC's `5s`).

@@ -28,6 +28,7 @@
 
 typedef struct {
     int64_t nvars;
+    int64_t packed_words;   /* 0 = use nvars, >0 = bit-packed i32 words per state */
     int64_t dedup;          /* 0 = bitset, 1 = hash */
     int64_t visited_words;
     int64_t max_frontier;
@@ -68,6 +69,7 @@ static uint8_t *read_entire_file(const char *path, size_t *out_len) {
 
 static int parse_meta(const char *src, GpuMeta *m) {
     m->nvars = 1;
+    m->packed_words = 0;
     m->dedup = 0;
     m->visited_words = 1048576;
     m->max_frontier = 1048576;
@@ -86,6 +88,7 @@ static int parse_meta(const char *src, GpuMeta *m) {
     char *tok = strtok(line, " \t");
     while (tok) {
         if (strncmp(tok, "nvars=", 6) == 0) m->nvars = atoll(tok + 6);
+        else if (strncmp(tok, "packed_words=", 13) == 0) m->packed_words = atoll(tok + 13);
         else if (strncmp(tok, "dedup=", 6) == 0) {
             if (strcmp(tok + 6, "hash") == 0) m->dedup = 1;
             else if (strcmp(tok + 6, "bitset") == 0) m->dedup = 0;
@@ -98,6 +101,7 @@ static int parse_meta(const char *src, GpuMeta *m) {
         tok = strtok(NULL, " \t");
     }
     if (m->nvars < 1) m->nvars = 1;
+    if (m->packed_words <= 0) m->packed_words = m->nvars;
     if (m->visited_words < 64) m->visited_words = 64;
     if (m->max_frontier < 64) m->max_frontier = 64;
     return 0;
@@ -357,7 +361,7 @@ static void cmd_compute_barrier(VkCommandBuffer cb) {
                          0, 1, &mb, 0, NULL, 0, NULL);
 }
 
-static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
+static int run_vulkan(const char *spv_path, uint64_t hash, const GpuMeta *meta) {
     size_t spv_len = 0;
     uint8_t *spv_bytes = read_entire_file(spv_path, &spv_len);
     if (!spv_bytes || spv_len < 20 || (spv_len % 4) != 0) {
@@ -466,8 +470,8 @@ static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
     VkQueue queue = VK_NULL_HANDLE;
     vkGetDeviceQueue(dev, compute_qf, 0, &queue);
 
-    /* Allocate 5 storage buffers */
-    VkDeviceSize front_sz   = (VkDeviceSize)meta->max_frontier * (VkDeviceSize)meta->nvars * 4ULL;
+    /* Allocate 5 storage buffers (using bit-packed stride when packed_words < nvars) */
+    VkDeviceSize front_sz   = (VkDeviceSize)meta->max_frontier * (VkDeviceSize)meta->packed_words * 4ULL;
     VkDeviceSize visited_sz = (VkDeviceSize)meta->visited_words * 4ULL;
     VkDeviceSize ctrl_sz    = 64ULL; /* 16 x i32 */
     VkDeviceSize ind_sz     = 16ULL; /* 4 x i32 */
@@ -518,7 +522,22 @@ static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
     VkPipelineLayout playout = VK_NULL_HANDLE;
     VK_CHECK(vkCreatePipelineLayout(dev, &plci, NULL, &playout));
 
-    /* Create 5 compute pipelines */
+    /* Load persistent VkPipelineCache so MoltenVK/Vulkan skips SPIR-V -> GPU ISA recompile on warm runs */
+    char vkc_path[512];
+    snprintf(vkc_path, sizeof(vkc_path), "%s/%016llx.vkcache", CACHE_DIR, (unsigned long long)hash);
+    size_t vkc_len = 0;
+    uint8_t *vkc_bytes = read_entire_file(vkc_path, &vkc_len);
+    int vkc_had_file = (vkc_bytes != NULL && vkc_len > 0);
+    VkPipelineCacheCreateInfo pcci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+        .initialDataSize = vkc_had_file ? vkc_len : 0,
+        .pInitialData = vkc_had_file ? vkc_bytes : NULL,
+    };
+    VkPipelineCache pcache = VK_NULL_HANDLE;
+    VK_CHECK(vkCreatePipelineCache(dev, &pcci, NULL, &pcache));
+    free(vkc_bytes);
+
+    /* Batch-create all 5 compute pipelines in a single call sharing the shader module + pipeline cache */
     const char *entries[5] = {
         "init_kernel",
         "bfs_step_ab",
@@ -526,19 +545,36 @@ static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
         "bfs_step_ba",
         "prepare_next_ba"
     };
-    VkPipeline pipes[5];
+    VkComputePipelineCreateInfo cpcis[5];
     for (int i = 0; i < 5; i++) {
-        VkComputePipelineCreateInfo cpci = {
-            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-            .stage = {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                .module = smod,
-                .pName = entries[i],
-            },
-            .layout = playout,
-        };
-        VK_CHECK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpci, NULL, &pipes[i]));
+        memset(&cpcis[i], 0, sizeof(cpcis[i]));
+        cpcis[i].sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        cpcis[i].stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        cpcis[i].stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        cpcis[i].stage.module = smod;
+        cpcis[i].stage.pName = entries[i];
+        cpcis[i].layout = playout;
+    }
+    VkPipeline pipes[5];
+    VK_CHECK(vkCreateComputePipelines(dev, pcache, 5, cpcis, NULL, pipes));
+
+    /* Persist VkPipelineCache on cold miss */
+    if (!vkc_had_file) {
+        size_t save_sz = 0;
+        if (vkGetPipelineCacheData(dev, pcache, &save_sz, NULL) == VK_SUCCESS && save_sz > 0) {
+            uint8_t *save_buf = (uint8_t *)malloc(save_sz);
+            if (save_buf && vkGetPipelineCacheData(dev, pcache, &save_sz, save_buf) == VK_SUCCESS) {
+                char vkc_tmp[512];
+                snprintf(vkc_tmp, sizeof(vkc_tmp), "%s/%016llx.vkcache.tmp", CACHE_DIR, (unsigned long long)hash);
+                FILE *cf = fopen(vkc_tmp, "wb");
+                if (cf) {
+                    fwrite(save_buf, 1, save_sz, cf);
+                    fclose(cf);
+                    rename(vkc_tmp, vkc_path);
+                }
+            }
+            free(save_buf);
+        }
     }
 
     VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 5 };
@@ -612,8 +648,8 @@ static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
     cmd_compute_barrier(cbs[0]);
     VK_CHECK(vkEndCommandBuffer(cbs[0]));
 
-    /* Record cb_small (4 pairs) and cb_batch (BATCH_PAIRS pairs) */
-    int pair_counts[2] = { 4, BATCH_PAIRS };
+    /* Record cb_small (2 pairs = 4 levels) and cb_batch (BATCH_PAIRS pairs = 256 levels) */
+    int pair_counts[2] = { 2, BATCH_PAIRS };
     for (int bi = 0; bi < 2; bi++) {
         VkCommandBuffer cb = cbs[1 + bi];
         VK_CHECK(vkBeginCommandBuffer(cb, &cbbi));
@@ -706,6 +742,7 @@ static int run_vulkan(const char *spv_path, const GpuMeta *meta) {
     vkDestroyCommandPool(dev, cpool, NULL);
     vkDestroyDescriptorPool(dev, dpool, NULL);
     for (int i = 0; i < 5; i++) vkDestroyPipeline(dev, pipes[i], NULL);
+    vkDestroyPipelineCache(dev, pcache, NULL);
     vkDestroyPipelineLayout(dev, playout, NULL);
     vkDestroyDescriptorSetLayout(dev, dsl, NULL);
     vkDestroyShaderModule(dev, smod, NULL);
@@ -760,5 +797,5 @@ int main(int argc, char **argv) {
         printf("Compiled portable MLIR -> SPIR-V: %s\n", spv_path);
         return 0;
     }
-    return run_vulkan(spv_path, &meta);
+    return run_vulkan(spv_path, hash, &meta);
 }
