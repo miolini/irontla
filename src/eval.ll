@@ -1666,6 +1666,7 @@ entry:
     i32 4,  label %chk_ident
     i32 10, label %chk_unary
     i32 11, label %chk_binary
+    i32 24, label %chk_set_filter
     i32 31, label %chk_rec_set
     i32 35, label %chk_func_set
     i32 40, label %chk_call
@@ -1817,7 +1818,9 @@ chk_mob_k:
   %mob_k = load i32, ptr %m_ob, align 4
   %mob_rs = icmp eq i32 %mob_k, 31
   %mob_fs = icmp eq i32 %mob_k, 35
-  %mob_rf = or i1 %mob_rs, %mob_fs
+  %mob_sf = icmp eq i32 %mob_k, 24
+  %mob_rf0 = or i1 %mob_rs, %mob_fs
+  %mob_rf = or i1 %mob_rf0, %mob_sf
   br i1 %mob_rf, label %do_unw_mem, label %chk_mob_bin
 
 chk_mob_bin:
@@ -2439,6 +2442,49 @@ seq_ok:
 seq_next:
   %qni = add i64 %qi, 1
   br label %seq_loop
+
+chk_set_filter:
+  %sf_n = call ptr @eval_unwrap_filter_ast(ptr %env, ptr %set_node)
+  %sf_is_null = icmp eq ptr %sf_n, null
+  br i1 %sf_is_null, label %fallback, label %sf_check_dom
+
+sf_check_dom:
+  %p_sf_bnd = getelementptr inbounds %AstNode, ptr %sf_n, i32 0, i32 5
+  %sf_bnd = load ptr, ptr %p_sf_bnd, align 8
+  %p_sf_pred = getelementptr inbounds %AstNode, ptr %sf_n, i32 0, i32 6
+  %sf_pred = load ptr, ptr %p_sf_pred, align 8
+  %p_sf_dom = getelementptr inbounds %AstNode, ptr %sf_bnd, i32 0, i32 5
+  %sf_dom = load ptr, ptr %p_sf_dom, align 8
+  %sf_in = call i32 @eval_set_member_ast(ptr %arena, ptr %env, ptr %elem_v, ptr %sf_dom)
+  %sf_in_err = icmp slt i32 %sf_in, 0
+  br i1 %sf_in_err, label %ret_err, label %sf_in_ok
+
+sf_in_ok:
+  %sf_in_b = icmp ne i32 %sf_in, 0
+  br i1 %sf_in_b, label %sf_check_pred, label %ret_false
+
+sf_check_pred:
+  %p_sf_sym = getelementptr inbounds %AstNode, ptr %sf_bnd, i32 0, i32 1
+  %sf_sym = load i32, ptr %p_sf_sym, align 4
+  %sf_env = alloca %Env, align 8
+  call void @env_push(ptr %sf_env, ptr %env, i32 %sf_sym, ptr %elem_v, i32 0)
+  %sf_old = call ptr @loc_swap(i32 %sf_sym, ptr %elem_v)
+  %sf_pv = call ptr @eval_expr(ptr %arena, ptr %sf_env, ptr %sf_pred)
+  call void @loc_restore(i32 %sf_sym, ptr %sf_old)
+  %sf_pv_null = icmp eq ptr %sf_pv, null
+  br i1 %sf_pv_null, label %ret_err, label %sf_pv_bool
+
+sf_pv_bool:
+  %sf_ptag = load i32, ptr %sf_pv, align 4
+  %sf_is_bool = icmp eq i32 %sf_ptag, 0
+  br i1 %sf_is_bool, label %sf_pv_val, label %ret_err
+
+sf_pv_val:
+  %p_sf_pa = getelementptr inbounds %Val, ptr %sf_pv, i32 0, i32 3
+  %sf_pa = load i64, ptr %p_sf_pa, align 8
+  %sf_pt = icmp ne i64 %sf_pa, 0
+  %sf_res = zext i1 %sf_pt to i32
+  ret i32 %sf_res
 
 fallback:
   %set_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %set_node)

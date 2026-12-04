@@ -300,6 +300,16 @@ zero:
   ret i64 0
 }
 
+; SYS_execve = 59
+define i64 @sys_execve(ptr %path, ptr %argv, ptr %envp) {
+entry:
+  %ret = call i64 asm sideeffect
+    "mov x16, #59\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    (ptr %path, ptr %argv, ptr %envp)
+  ret i64 %ret
+}
+
 ; SYS_exit = 1
 define void @sys_exit(i32 %code) noreturn {
 entry:

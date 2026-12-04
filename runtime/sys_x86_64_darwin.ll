@@ -304,6 +304,16 @@ entry:
   ret i64 %ms
 }
 
+; SYS_execve = 0x200003b (33554491)
+define i64 @sys_execve(ptr %path, ptr %argv, ptr %envp) {
+entry:
+  %ret = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554491, ptr %path, ptr %argv, ptr %envp)
+  ret i64 %ret
+}
+
 ; SYS_exit = 0x2000001
 define void @sys_exit(i32 %code) noreturn {
 entry:

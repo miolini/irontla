@@ -594,3 +594,18 @@ declare i32  @abi_verify_sizes()
 - **Action Properties, `RECURSIVE` Ops, Community Stdlib & REPL (`src/eval.ll`)**: `@eval_action_prop`, `@eval_set_seed`, `@eval_repl`, `RECURSIVE` call-depth guard (max 256), `TLCGet("level"|"distinct"|"generated"|"diameter")` via `@checker_get_stat`, `SequencesExt`, `FiniteSetsExt`, `Functions`.
 - **Tarjan SCC Liveness, Action Safety & TLC Modes (`src/checker.ll`, `src/main.ll`)**: Full `<>`, `[]<>`, `<>[]`, `~>`, `WF_v(A)`, `SF_v(A)` liveness with lasso counterexample traces (`EC=13`), action safety (`[][A]_v`, `EC=12`), `ACTION_CONSTRAINT`/`VIEW`/`ALIAS`/`POSTCONDITION`, `-simulate`, `-difftrace`, `-continue`, `-dump dot`, `-tool`, `-diskfp` (`@fp_set_init_file`), and subcommands `tlc2.TLC`, `sany`, `pcal`, `repl`.
 - **Disk-Backed `%FpSet` (`runtime/sys_*.ll`, `runtime/hash.ll`)**: `@sys_ftruncate`, `@sys_mmap_file`, and `@fp_set_init_file` across all 4 syscall backends.
+
+---
+
+## 10. Portable GPU Mode over MLIR (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.c`)
+
+To support any GPU vendor while keeping `build/irontla` strictly `no_std` (`0` undefined libc/CRT symbols across all 6 targets), GPU mode is split into two clean layers:
+
+1. **Pure `no_std` MLIR `gpu` Dialect Emitter (`src/gpu_mlir.ll`)**:
+   - Exported signature: `declare i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path)` (returns `0` on success, `-1` if the spec uses dynamic/non-flat constructs so `--gpu` seamlessly falls back to the CPU engine).
+   - Emits a metadata header (`// IRONTLA_GPU_META nvars=<N> dedup=<0|1> visited_words=<W> max_frontier=<F> has_inv=<0|1> check_deadlock=<0|1>`) followed by a `gpu.module @irontla_gpu` with 5 kernels (`@init_kernel`, `@bfs_step_ab`, `@prepare_next_ab`, `@bfs_step_ba`, `@prepare_next_ba`) and 5 `set = 0` `memref<?xi32>` storage buffers (`binding 0=front_a`, `1=front_b`, `2=visited`, `3=ctrl[0..15]`, `4=indirect[0..3]`).
+   - Uses strictly `i32` storage-buffer atomics (`memref.atomic_rmw ori|addi|maxs`) and structured `scf.if`/`scf.for` so the identical `.mlir` module lowers cleanly via MLIR 23.1.4 to **SPIR-V** (`--convert-gpu-to-spirv` -> `spirv-val` PASS), **NVIDIA NVPTX** (`--convert-gpu-to-nvvm` -> `sm_80` PTX), and **AMD ROCDL** (`--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU ISA).
+   - Optimizations: non-atomic `visited` pre-check before `atomic_rmw ori`, 4× thread coarsening (`indirect[0] = (n + 1023) / 1024`), 4-way striped generation counters (`ctrl[10..13]`), flat-record field flattening, and nested/multi-bound `\E` lowering.
+2. **Optional Standalone Vulkan/MLIR Host Runner (`gpu/irontla_gpu_runner.c`, `make gpu` -> `build/irontla-gpu-runner`)**:
+   - Invoked by `src/main.ll` on `--gpu` via raw `@sys_fork` + `@sys_execve` + `@sys_wait4`.
+   - Compiles `.mlir` -> content-addressed `/tmp/irontla_gpu_cache/<fnv64>.spv` (skipped on warm cache hits) and executes adaptive batched `vkCmdDispatchIndirect` multi-level BFS on Vulkan 1.1+ / MoltenVK with zero host-GPU sync per level, or exports `.spv` / `.ptx` / `.s` for `--gpu-backend spirv|nvptx|rocdl`.

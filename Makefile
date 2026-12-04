@@ -157,5 +157,22 @@ all-targets: verify-ir
 	$(MAKE) TARGET=riscv64-linux-gc check-nostd
 	$(MAKE) TARGET=x86_64-windows   check-nostd
 
+# Optional Vulkan/MLIR GPU runner (keeps build/irontla 100% no_std with 0 libc symbols)
+GPU_RUNNER := $(BUILD_DIR)/irontla-gpu-runner
+UNAME_S    := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  VULKAN_CFLAGS  ?= -I/opt/homebrew/include
+  VULKAN_LDFLAGS ?= -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lvulkan
+else
+  VULKAN_CFLAGS  ?= $(shell pkg-config --cflags vulkan 2>/dev/null)
+  VULKAN_LDFLAGS ?= $(shell pkg-config --libs vulkan 2>/dev/null || echo -lvulkan)
+endif
+
+$(GPU_RUNNER): gpu/irontla_gpu_runner.c
+	@mkdir -p $(BUILD_DIR)
+	$(CLANG) -O3 -Wall -Wextra $(VULKAN_CFLAGS) $< -o $@ $(VULKAN_LDFLAGS)
+
+gpu: $(GPU_RUNNER)
+
 clean:
 	rm -rf $(BUILD_DIR)

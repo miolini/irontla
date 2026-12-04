@@ -310,6 +310,16 @@ zero:
   ret i64 0
 }
 
+; SYS_execve = 221
+define i64 @sys_execve(ptr %path, ptr %argv, ptr %envp) {
+entry:
+  %ret = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},~{memory}"
+    (i64 221, ptr %path, ptr %argv, ptr %envp)
+  ret i64 %ret
+}
+
 ; SYS_exit_group = 94
 define void @sys_exit(i32 %code) noreturn {
 entry:
