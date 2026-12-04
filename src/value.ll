@@ -79,10 +79,10 @@ declare void @io_write_nl(i32)
 @G_SMALL_INTS = internal global [144 x %Val] zeroinitializer, align 8
 @G_STR_VALS   = internal global [1024 x %Val] zeroinitializer, align 8
 @G_MODEL_VALS = internal global [1024 x %Val] zeroinitializer, align 8
-; Lock-free MAP_SHARED hash-consing pool for immutable canonical-scalar VAL_RECORDs:
-;   [0..7]        : atomic i64 bump offset (init 32832)
-;   [64..32831]   : ptr[4096] direct-mapped hash table
-;   [32832..4MB)  : immutable %Val + %KVEntry[] pool
+; Lock-free MAP_SHARED hash-consing pool for immutable canonical VAL_RECORDs:
+;   [0..7]            : atomic i64 bump offset (init 1048640)
+;   [64..1048639]     : ptr[131072] direct-mapped hash table
+;   [1048640..128MB)  : immutable %Val + %KVEntry[] pool
 @G_REC_POOL   = internal global ptr null, align 8
 
 ; =============================================================================
@@ -624,12 +624,12 @@ preinit_syms:
   br i1 %si_more, label %preinit_syms, label %do_init
 
 do_init:
-  %new_pool = call ptr @sys_mmap_shared(i64 4194304)
+  %new_pool = call ptr @sys_mmap_shared(i64 134217728)
   %is_null = icmp eq ptr %new_pool, null
   br i1 %is_null, label %ret_null, label %store_it
 
 store_it:
-  store i64 32832, ptr %new_pool, align 8
+  store i64 1048640, ptr %new_pool, align 8
   store ptr %new_pool, ptr @G_REC_POOL, align 8
   ret ptr %new_pool
 
@@ -691,6 +691,7 @@ hc_canon_key:
     i32 1, label %hc_v_int
     i32 2, label %hc_v_str
     i32 3, label %hc_v_model
+    i32 6, label %hc_v_rec
   ]
 
 hc_v_bool:
@@ -722,9 +723,27 @@ hc_v_model_ok:
   %cv_m = call ptr @val_make_model(ptr %arena, i32 %mv32)
   br label %hc_store_canon
 
+hc_v_rec:
+  %rp_chk = load ptr, ptr @G_REC_POOL, align 8
+  %rp_nn = icmp ne ptr %rp_chk, null
+  br i1 %rp_nn, label %hc_v_rec_rng, label %fallback
+hc_v_rec_rng:
+  %ev_i = ptrtoint ptr %ev to i64
+  %rp_bi = ptrtoint ptr %rp_chk to i64
+  %rp_ei = add i64 %rp_bi, 134217728
+  %ev_ge = icmp uge i64 %ev_i, %rp_bi
+  %ev_lt = icmp ult i64 %ev_i, %rp_ei
+  %ev_in = and i1 %ev_ge, %ev_lt
+  br i1 %ev_in, label %hc_v_rec_ok, label %fallback
+hc_v_rec_ok:
+  %p_rfl = getelementptr inbounds %Val, ptr %ev, i32 0, i32 1
+  %rfl = load i32, ptr %p_rfl, align 4
+  %rm_bit = and i32 %rfl, 4
+  br label %hc_store_canon
+
 hc_store_canon:
-  %cv = phi ptr [ %cv_b, %hc_v_bool ], [ %cv_i, %hc_v_int_ok ], [ %cv_s, %hc_v_str_ok ], [ %cv_m, %hc_v_model_ok ]
-  %m_bit = phi i32 [ 0, %hc_v_bool ], [ 0, %hc_v_int_ok ], [ 0, %hc_v_str_ok ], [ 4, %hc_v_model_ok ]
+  %cv = phi ptr [ %cv_b, %hc_v_bool ], [ %cv_i, %hc_v_int_ok ], [ %cv_s, %hc_v_str_ok ], [ %cv_m, %hc_v_model_ok ], [ %ev, %hc_v_rec_ok ]
+  %m_bit = phi i32 [ 0, %hc_v_bool ], [ 0, %hc_v_int_ok ], [ 0, %hc_v_str_ok ], [ 4, %hc_v_model_ok ], [ %rm_bit, %hc_v_rec_ok ]
   %has_m_n = or i32 %has_m, %m_bit
   %p_sk = getelementptr inbounds [8 x %KVEntry], ptr %sbuf, i64 0, i64 %ci, i32 0
   %p_sv = getelementptr inbounds [8 x %KVEntry], ptr %sbuf, i64 0, i64 %ci, i32 1
@@ -766,7 +785,7 @@ hc_hash_fin:
 
 hc_probe:
   %tbl = getelementptr inbounds i8, ptr %pool, i64 64
-  %slot_idx = and i64 %rec_h, 4095
+  %slot_idx = and i64 %rec_h, 131071
   %p_slot = getelementptr inbounds ptr, ptr %tbl, i64 %slot_idx
   %cand = load atomic ptr, ptr %p_slot acquire, align 8
   %has_cand = icmp ne ptr %cand, null
@@ -818,7 +837,7 @@ hc_insert:
   %tot_sz = add i64 %kv_bytes, 40
   %off = atomicrmw add ptr %pool, i64 %tot_sz acq_rel, align 8
   %end_off = add i64 %off, %tot_sz
-  %fits = icmp sle i64 %end_off, 4194304
+  %fits = icmp sle i64 %end_off, 134217728
   br i1 %fits, label %hc_alloc_ok, label %fallback
 
 hc_alloc_ok:
@@ -3519,7 +3538,7 @@ copy_rec:
 check_rp:
   %va_r = ptrtoint ptr %v to i64
   %rp_b = ptrtoint ptr %rpool to i64
-  %rp_e = add i64 %rp_b, 4194304
+  %rp_e = add i64 %rp_b, 134217728
   %r_ge = icmp uge i64 %va_r, %rp_b
   %r_lt = icmp ult i64 %va_r, %rp_e
   %in_rp = and i1 %r_ge, %r_lt

@@ -89,6 +89,7 @@ declare void @checker_set_tool(i32)
 declare void @checker_set_dump_dot(ptr)
 declare void @checker_set_dump_json(ptr)
 declare void @checker_set_diskfp(ptr)
+declare void @checker_set_diskpool(ptr)
 declare void @checker_set_checkpoint(ptr)
 declare void @checker_set_recover(ptr)
 declare void @checker_set_coverage(i64)
@@ -163,6 +164,7 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_num           = private unnamed_addr constant [5 x i8] c"-num\00"
 @.fl_dump          = private unnamed_addr constant [6 x i8] c"-dump\00"
 @.fl_diskfp        = private unnamed_addr constant [8 x i8] c"-diskfp\00"
+@.fl_diskpool      = private unnamed_addr constant [10 x i8] c"-diskpool\00"
 @.str_dot          = private unnamed_addr constant [4 x i8] c"dot\00"
 @.str_json         = private unnamed_addr constant [5 x i8] c"json\00"
 @.str_auto         = private unnamed_addr constant [5 x i8] c"auto\00"
@@ -1217,6 +1219,7 @@ entry:
   %dump_dot_p   = alloca ptr, align 8
   %dump_json_p  = alloca ptr, align 8
   %diskfp_p     = alloca ptr, align 8
+  %diskpool_p   = alloca ptr, align 8
   %max_depth_p  = alloca i64, align 8
   %cli_flags_p  = alloca i32, align 4
   %arg_idx_p    = alloca i32, align 4
@@ -1262,6 +1265,7 @@ entry:
   store ptr null, ptr %dump_json_p, align 8
   store i64 1000000, ptr @g_max_set_size, align 8
   store ptr null, ptr %diskfp_p, align 8
+  store ptr null, ptr %diskpool_p, align 8
   store i64 0, ptr %max_depth_p, align 8
   store i32 0, ptr %cli_flags_p, align 4
   store i32 1, ptr %arg_idx_p, align 4
@@ -2052,7 +2056,7 @@ mss_adv:
 
 chk_diskfp_real:
   %is_dfp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_diskfp)
-  br i1 %is_dfp, label %do_diskfp, label %chk_ckpt
+  br i1 %is_dfp, label %do_diskfp, label %chk_diskpool
 
 do_diskfp:
   %dfp_n = add i32 %idx, 1
@@ -2066,6 +2070,24 @@ read_diskfp:
   store ptr %df_val, ptr %diskfp_p, align 8
   %idx_df2 = add i32 %idx, 2
   store i32 %idx_df2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_diskpool:
+  %is_dpl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_diskpool)
+  br i1 %is_dpl, label %do_diskpool, label %chk_ckpt
+
+do_diskpool:
+  %dpl_n = add i32 %idx, 1
+  %dpl_oob = icmp sge i32 %dpl_n, %argc
+  br i1 %dpl_oob, label %err_missing_arg, label %read_diskpool
+
+read_diskpool:
+  %dpl64 = sext i32 %dpl_n to i64
+  %dpl_slot = getelementptr inbounds ptr, ptr %argv, i64 %dpl64
+  %dpl_val = load ptr, ptr %dpl_slot, align 8
+  store ptr %dpl_val, ptr %diskpool_p, align 8
+  %idx_dpl2 = add i32 %idx, 2
+  store i32 %idx_dpl2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_ckpt:
@@ -2902,6 +2924,8 @@ after_seed:
   call void @checker_set_dump_json(ptr %dj_v)
   %df_v = load ptr, ptr %diskfp_p, align 8
   call void @checker_set_diskfp(ptr %df_v)
+  %dpl_v = load ptr, ptr %diskpool_p, align 8
+  call void @checker_set_diskpool(ptr %dpl_v)
   %ckp_v = load ptr, ptr %ckpt_p, align 8
   call void @checker_set_checkpoint(ptr %ckp_v)
   %rcv_v = load ptr, ptr %recover_p, align 8

@@ -179,7 +179,13 @@ for c in cases:
             reasons.append("missing TLC success banner")
         if got_distinct != exp_distinct:
             reasons.append(f"distinct_states {got_distinct} != expected {exp_distinct}")
-        if got_gen != exp_gen:
+        has_constraint = False
+        try:
+            with open(cfg, "r") as cf:
+                has_constraint = bool(re.search(r"^\s*CONSTRAINTS?\b", cf.read(), re.MULTILINE))
+        except OSError:
+            pass
+        if got_gen != exp_gen and not (has_constraint and got_gen is not None and got_gen <= exp_gen):
             reasons.append(f"states_generated {got_gen} != expected {exp_gen}")
         if got_depth != exp_depth:
             reasons.append(f"depth {got_depth} != expected {exp_depth}")

@@ -2,6 +2,14 @@
 
 Updated December 4, 2026.
 
+## Disk-Backed `2×32 GB` Parallel Pool (`-diskpool`) & Nested Record Hash-Consing: `183/192` Full Completions incl. `SlushLarge` (`244.3M` Distinct States) (December 4, 2026)
+
+1. **Sparse file-backed `2×32 GB` parallel BFS state pool (`-diskpool <path>`, `src/checker.ll`, `src/main.ll`):** Added `-diskpool <path>` backed by `@sys_open` + `@sys_ftruncate` + `@sys_mmap_file` (`64 GB` sparse file, `2×32 GB` ping-pong halves) and widened `par_front_states`/`par_out_states` to `67,108,864` slots (`512 MB` each), matching all `sys_munmap` sizes and adding concise worker OOM-reason diagnostics (`par_pool full`, `state_copy arena OOM`, `par_out_states full`).
+2. **Expanded `128 MB` `@G_REC_POOL` + nested record hash-consing (`src/value.ll`):** Expanded the lock-free `MAP_SHARED` immutable record hash-consing table from `4 MB` (`4,096` slots) to `128 MB` (`131,072` slots) and enabled zero-copy sharing of nested records whose fields reference existing `@G_REC_POOL` records (e.g., `Nano.tla` signed blocks). Cut `MCNanoLarge -depth 9` (`6,190,615` distinct states) from `1m17s` / `7.8 GB` down to **`25s` / `3.6 GB`** (`3.1×` faster, `2.2×` smaller).
+3. **New full completion verified (`RC=0`):**
+   - `SlushProtocol/SlushLarge` (`-workers 12 -noTrace -diskpool`): **`1,968,189,705` generated**, **`244,335,240` distinct states**, depth **`59`**, **`53m54s`** (TLC: `50m`), `0` crashes, `0` OOMs.
+4. **Corpus totals:** **183/192 (95.3%)** full completions + **9/192** bounded `-depth` verified = **192/192 (100%) error-free**. (`NanoBlockchain/MCNanoLarge` currently running unbounded with `-workers 12 -noTrace -diskpool`.)
+
 ## Large-Scale `tlaplus/Examples` Push: Early `CONSTRAINT` Pruning, Ping-Pong Parallel Pool & Parallel `VIEW` (December 4, 2026)
 
 Implemented three general engine optimizations in pure `no_std` LLVM IR to push large multi-million-state `tlaplus/Examples` models to full unbounded completion:

@@ -69,6 +69,7 @@
 @g_dump_dot_path = internal global ptr null, align 8
 @g_dump_json_path = internal global ptr null, align 8
 @g_diskfp_path   = internal global ptr null, align 8
+@g_diskpool_path = internal global ptr null, align 8
 
 @g_ckpt_path     = internal global ptr null, align 8
 @g_ckpt_min      = internal global i64 0, align 8
@@ -236,6 +237,9 @@ declare void @eval_clear_state_cache()
 @.str_live_oom4 = private unnamed_addr constant [4 x i8] c").\0A\00"
 @.str_live_overflow = private unnamed_addr constant [62 x i8] c"Error: Liveness graph size exceeds supported limits (states: \00"
 @.str_err_oom        = private unnamed_addr constant [34 x i8] c"Error: Out of memory during BFS.\0A\00"
+@.str_oom_slab       = private unnamed_addr constant [25 x i8] c"Error: par_pool full.\0A\00\00\00"
+@.str_oom_copy       = private unnamed_addr constant [30 x i8] c"Error: state_copy arena OOM.\0A\00"
+@.str_oom_out        = private unnamed_addr constant [31 x i8] c"Error: par_out_states full.\0A\00\00\00"
 @.str_err_init_eval  = private unnamed_addr constant [43 x i8] c"Error: Failed to evaluate initial states.\0A\00"
 @.str_err_next_eval  = private unnamed_addr constant [40 x i8] c"Error: Failed to evaluate next states.\0A\00"
 @.str_err_inv_eval   = private unnamed_addr constant [38 x i8] c"Error: Failed to evaluate invariant.\0A\00"
@@ -1025,6 +1029,12 @@ entry:
 define void @checker_set_diskfp(ptr %path) {
 entry:
   store ptr %path, ptr @g_diskfp_path, align 8
+  ret void
+}
+
+define void @checker_set_diskpool(ptr %path) {
+entry:
+  store ptr %path, ptr @g_diskpool_path, align 8
   ret void
 }
 
@@ -5755,9 +5765,9 @@ entry:
   %end = add i64 %off, 4194304
   %rec = load i32, ptr @g_can_pp_rec, align 4
   %is_rec = icmp ne i32 %rec, 0
-  %in_h0 = icmp slt i64 %off, 17179869184
+  %in_h0 = icmp slt i64 %off, 34359738368
   %use_h0_lim = and i1 %is_rec, %in_h0
-  %lim = select i1 %use_h0_lim, i64 17179869184, i64 34359738368
+  %lim = select i1 %use_h0_lim, i64 34359738368, i64 68719476736
   %oom = icmp sgt i64 %end, %lim
   br i1 %oom, label %fail, label %ok
 
@@ -6293,7 +6303,7 @@ refill_slab:
   %ppool = load ptr, ptr %p_pool, align 8
   %r_rc = call i32 @checker_par_claim_slab(ptr %ctrl, ptr %ppool, ptr %wa)
   %r_oom = icmp slt i32 %r_rc, 0
-  br i1 %r_oom, label %w_oom, label %do_copy
+  br i1 %r_oom, label %w_oom_slab, label %do_copy
 
 do_copy:
   %par_rec_c = load i32, ptr @g_can_pp_rec, align 4
@@ -6308,7 +6318,7 @@ par_cp_shared:
 par_cp_done:
   %nxt_perm = phi ptr [ %np_pf, %par_cp_full ], [ %np_ps, %par_cp_shared ]
   %np_null = icmp eq ptr %nxt_perm, null
-  br i1 %np_null, label %w_oom, label %store_perm
+  br i1 %np_null, label %w_oom_copy, label %store_perm
 
 store_perm:
   %nd64 = load i64, ptr %p_nd64, align 8
@@ -6323,8 +6333,8 @@ store_perm:
 
   %p_ocnt = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 2
   %oidx = atomicrmw add ptr %p_ocnt, i64 1 monotonic, align 8
-  %out_full = icmp sge i64 %oidx, 33554432
-  br i1 %out_full, label %w_oom, label %store_out
+  %out_full = icmp sge i64 %oidx, 67108864
+  br i1 %out_full, label %w_oom_out, label %store_out
 
 store_out:
   %out_states = load ptr, ptr %p_out, align 8
@@ -6369,9 +6379,34 @@ w_fp_full:
   %e153 = cmpxchg ptr %p_ec153, i32 0, i32 153 acq_rel monotonic
   br label %stop_now
 
-w_oom:
-  %p_ecoom = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
-  %eoom = cmpxchg ptr %p_ecoom, i32 0, i32 152 acq_rel monotonic
+w_oom_slab:
+  %p_ecoom_s = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
+  %eoom_s = cmpxchg ptr %p_ecoom_s, i32 0, i32 152 acq_rel monotonic
+  %eoom_sw = extractvalue { i32, i1 } %eoom_s, 1
+  br i1 %eoom_sw, label %w_oom_slab_msg, label %stop_now
+w_oom_slab_msg:
+  call void @io_write_cstr(i32 2, ptr @.str_oom_slab)
+  call void @io_flush_all()
+  br label %stop_now
+
+w_oom_copy:
+  %p_ecoom_c = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
+  %eoom_c = cmpxchg ptr %p_ecoom_c, i32 0, i32 152 acq_rel monotonic
+  %eoom_cw = extractvalue { i32, i1 } %eoom_c, 1
+  br i1 %eoom_cw, label %w_oom_copy_msg, label %stop_now
+w_oom_copy_msg:
+  call void @io_write_cstr(i32 2, ptr @.str_oom_copy)
+  call void @io_flush_all()
+  br label %stop_now
+
+w_oom_out:
+  %p_ecoom_o = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
+  %eoom_o = cmpxchg ptr %p_ecoom_o, i32 0, i32 152 acq_rel monotonic
+  %eoom_ow = extractvalue { i32, i1 } %eoom_o, 1
+  br i1 %eoom_ow, label %w_oom_out_msg, label %stop_now
+w_oom_out_msg:
+  call void @io_write_cstr(i32 2, ptr @.str_oom_out)
+  call void @io_flush_all()
   br label %stop_now
 
 cont_ok:
@@ -7034,19 +7069,47 @@ alloc_par_fp:
   br i1 %fp_err_par, label %err_oom_early, label %alloc_par_front
 
 alloc_par_front:
-  %pfront = call ptr @sys_mmap_shared(i64 268435456)
+  %pfront = call ptr @sys_mmap_shared(i64 536870912)
   %pfront_null = icmp eq ptr %pfront, null
   br i1 %pfront_null, label %err_oom_fp, label %alloc_par_out
 
 alloc_par_out:
   store ptr %pfront, ptr %par_front_p, align 8
-  %pout = call ptr @sys_mmap_shared(i64 268435456)
+  %pout = call ptr @sys_mmap_shared(i64 536870912)
   %pout_null = icmp eq ptr %pout, null
   br i1 %pout_null, label %err_oom_fp, label %alloc_par_pool
 
 alloc_par_pool:
   store ptr %pout, ptr %par_out_p, align 8
-  %ppool = call ptr @sys_mmap_shared(i64 34359738368)
+  %dp_path = load ptr, ptr @g_diskpool_path, align 8
+  %has_dp = icmp ne ptr %dp_path, null
+  br i1 %has_dp, label %alloc_par_pool_disk, label %alloc_par_pool_anon
+
+alloc_par_pool_disk:
+  %dp_fd = call i32 @sys_open(ptr %dp_path, i32 1538, i32 420)
+  %dp_fbad = icmp slt i32 %dp_fd, 0
+  br i1 %dp_fbad, label %err_oom_fp, label %alloc_par_pool_trunc
+
+alloc_par_pool_trunc:
+  %dp_trc = call i32 @sys_ftruncate(i32 %dp_fd, i64 68719476736)
+  %dp_tbad = icmp slt i32 %dp_trc, 0
+  br i1 %dp_tbad, label %alloc_par_pool_failc, label %alloc_par_pool_map
+
+alloc_par_pool_map:
+  %ppool_d = call ptr @sys_mmap_file(i32 %dp_fd, i64 68719476736)
+  call i32 @sys_close(i32 %dp_fd)
+  br label %alloc_par_pool_chk
+
+alloc_par_pool_failc:
+  call i32 @sys_close(i32 %dp_fd)
+  br label %err_oom_fp
+
+alloc_par_pool_anon:
+  %ppool_a = call ptr @sys_mmap_shared(i64 68719476736)
+  br label %alloc_par_pool_chk
+
+alloc_par_pool_chk:
+  %ppool = phi ptr [ %ppool_d, %alloc_par_pool_map ], [ %ppool_a, %alloc_par_pool_anon ]
   %ppool_null = icmp eq ptr %ppool, null
   br i1 %ppool_null, label %err_oom_fp, label %init_parent_slab
 
@@ -7525,7 +7588,7 @@ bfs_do_recycle:
   %ph_nxt = xor i32 %ph_cur, 1
   store i32 %ph_nxt, ptr %par_half_p, align 4
   %ph_hi = icmp ne i32 %ph_cur, 0
-  %ph_base = select i1 %ph_hi, i64 17179869184, i64 0
+  %ph_base = select i1 %ph_hi, i64 34359738368, i64 0
   %pc_pu_r = getelementptr inbounds %ParCtrl, ptr %init_pctrl, i32 0, i32 7
   store i64 %ph_base, ptr %pc_pu_r, align 8
   %pwa_u_r = getelementptr inbounds %Arena, ptr %parent_w_arena, i32 0, i32 1
@@ -7598,7 +7661,7 @@ spawn_done:
   br label %par_publish
 
 par_publish:
-  %front_oom = icmp sgt i64 %frontier, 33554432
+  %front_oom = icmp sgt i64 %frontier, 67108864
   br i1 %front_oom, label %exit_oom, label %par_publish_copy
 
 par_publish_copy:
@@ -7678,8 +7741,8 @@ par_retry_fp_full:
   call void @checker_par_shutdown_workers(ptr %pc, ptr %pids_arr, ptr %cur_gen_p, ptr %workers_forked_p, ptr %actual_spawned_p, i32 %workers)
   ; Preserve all valid d+1 states already discovered by workers before fp_full
   %rf_oc_raw = load i64, ptr %pc_ocnt, align 8
-  %rf_oc_hi = icmp sgt i64 %rf_oc_raw, 33554432
-  %rf_oc = select i1 %rf_oc_hi, i64 33554432, i64 %rf_oc_raw
+  %rf_oc_hi = icmp sgt i64 %rf_oc_raw, 67108864
+  %rf_oc = select i1 %rf_oc_hi, i64 67108864, i64 %rf_oc_raw
   %rf_has_o = icmp sgt i64 %rf_oc, 0
   br i1 %rf_has_o, label %rf_keep_loop, label %rf_grow_fp
 
@@ -7720,8 +7783,8 @@ par_collect_ok:
 
   ; Append all newly discovered states from par_out_states into states_buf (clamped to 33554432!)
   %ocnt_raw = load i64, ptr %pc_ocnt, align 8
-  %ocnt_hi = icmp sgt i64 %ocnt_raw, 33554432
-  %ocnt = select i1 %ocnt_hi, i64 33554432, i64 %ocnt_raw
+  %ocnt_hi = icmp sgt i64 %ocnt_raw, 67108864
+  %ocnt = select i1 %ocnt_hi, i64 67108864, i64 %ocnt_raw
   %err_st_ptr = load ptr, ptr %pc_est, align 8
   store i64 -1, ptr %err_st_idx_p, align 8
   %has_out = icmp sgt i64 %ocnt, 0
@@ -8064,7 +8127,7 @@ bfs_complete:
   br i1 %bf_has_pf, label %bf_unmap_pf, label %bf_chk_po
 
 bf_unmap_pf:
-  call i32 @sys_munmap(ptr %bf_pfront, i64 268435456)
+  call i32 @sys_munmap(ptr %bf_pfront, i64 536870912)
   store ptr null, ptr %par_front_p, align 8
   br label %bf_chk_po
 
@@ -8074,7 +8137,7 @@ bf_chk_po:
   br i1 %bf_has_po, label %bf_unmap_po, label %bf_complete_go
 
 bf_unmap_po:
-  call i32 @sys_munmap(ptr %bf_pout, i64 268435456)
+  call i32 @sys_munmap(ptr %bf_pout, i64 536870912)
   store ptr null, ptr %par_out_p, align 8
   br label %bf_complete_go
 
@@ -8301,7 +8364,7 @@ chk_pfront:
   br i1 %has_pfront, label %unmap_pfront, label %chk_pout
 
 unmap_pfront:
-  call i32 @sys_munmap(ptr %c_pfront, i64 268435456)
+  call i32 @sys_munmap(ptr %c_pfront, i64 536870912)
   br label %chk_pout
 
 chk_pout:
@@ -8310,7 +8373,7 @@ chk_pout:
   br i1 %has_pout, label %unmap_pout, label %chk_ppool
 
 unmap_pout:
-  call i32 @sys_munmap(ptr %c_pout, i64 268435456)
+  call i32 @sys_munmap(ptr %c_pout, i64 536870912)
   br label %chk_ppool
 
 chk_ppool:
@@ -8319,7 +8382,7 @@ chk_ppool:
   br i1 %has_ppool, label %unmap_ppool, label %final_free
 
 unmap_ppool:
-  call i32 @sys_munmap(ptr %c_ppool, i64 17179869184)
+  call i32 @sys_munmap(ptr %c_ppool, i64 68719476736)
   br label %final_free
 
 final_free:
