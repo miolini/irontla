@@ -314,6 +314,16 @@ entry:
   ret i64 %ret
 }
 
+; SYS_dup2 = 0x200005a (33554522)
+define i64 @sys_dup2(i64 %oldfd, i64 %newfd) {
+entry:
+  %ret = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554522, i64 %oldfd, i64 %newfd)
+  ret i64 %ret
+}
+
 ; SYS_exit = 0x2000001
 define void @sys_exit(i32 %code) noreturn {
 entry:

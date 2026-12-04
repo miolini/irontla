@@ -307,6 +307,11 @@ entry:
   ret i64 -1
 }
 
+define i64 @sys_dup2(i64 %oldfd, i64 %newfd) {
+entry:
+  ret i64 -1
+}
+
 define void @sys_sched_yield() {
 entry:
   call void asm sideeffect "pause", "~{memory}"()

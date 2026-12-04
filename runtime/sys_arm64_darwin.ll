@@ -310,6 +310,16 @@ entry:
   ret i64 %ret
 }
 
+; SYS_dup2 = 90
+define i64 @sys_dup2(i64 %oldfd, i64 %newfd) {
+entry:
+  %ret = call i64 asm sideeffect
+    "mov x16, #90\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},{x0},{x1},~{x16},~{cc},~{memory}"
+    (i64 %oldfd, i64 %newfd)
+  ret i64 %ret
+}
+
 ; SYS_exit = 1
 define void @sys_exit(i32 %code) noreturn {
 entry:

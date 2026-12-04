@@ -1621,7 +1621,14 @@ tok_comma:
 
 tok_colon:
   %is_cgt = icmp eq i8 %c1, 62 ; '>'
-  br i1 %is_cgt, label %do_cgt, label %do_col
+  br i1 %is_cgt, label %do_cgt, label %chk_ceq
+chk_ceq:
+  %is_ceq = icmp eq i8 %c1, 61 ; '=' (Apalache assignment :=)
+  br i1 %is_ceq, label %do_ceq, label %do_col
+do_ceq:
+  call void @lex_adv(ptr %ls, i64 2)
+  call void @lex_emit(ptr %ls, i32 86, i32 0, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  br label %main_loop
 do_cgt:
   call void @lex_adv(ptr %ls, i64 2)
   call void @lex_emit(ptr %ls, i32 115, i32 0, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)

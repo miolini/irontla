@@ -327,6 +327,14 @@ declare i64  @main_get_max_set_size()
 @.s_IsTreeWithRoot    = private unnamed_addr constant [14 x i8] c"IsTreeWithRoot"
 @.s_FunAsSeq          = private unnamed_addr constant [8 x i8]  c"FunAsSeq"
 @.s_Gen               = private unnamed_addr constant [3 x i8]  c"Gen"
+@.s_Skolem            = private unnamed_addr constant [6 x i8]  c"Skolem"
+@.s_Expand            = private unnamed_addr constant [6 x i8]  c"Expand"
+@.s_ConstCardinality  = private unnamed_addr constant [16 x i8] c"ConstCardinality"
+@.s_Guess             = private unnamed_addr constant [5 x i8]  c"Guess"
+@.s_ApaFoldSet        = private unnamed_addr constant [10 x i8] c"ApaFoldSet"
+@.s_ApaFoldSeqLeft    = private unnamed_addr constant [14 x i8] c"ApaFoldSeqLeft"
+@.s_MkSeq             = private unnamed_addr constant [5 x i8]  c"MkSeq"
+@.s_SetAsFun          = private unnamed_addr constant [8 x i8]  c"SetAsFun"
 @.s_f_node            = private unnamed_addr constant [4 x i8]  c"node"
 @.s_f_edge            = private unnamed_addr constant [4 x i8]  c"edge"
 @.s_CausalOrder       = private unnamed_addr constant [11 x i8] c"CausalOrder"
@@ -518,6 +526,14 @@ declare i64  @main_get_max_set_size()
 @g_sym_IsTreeWithRoot    = internal global i32 0
 @g_sym_FunAsSeq          = internal global i32 0
 @g_sym_Gen               = internal global i32 0
+@g_sym_Skolem            = internal global i32 0
+@g_sym_Expand            = internal global i32 0
+@g_sym_ConstCardinality  = internal global i32 0
+@g_sym_Guess             = internal global i32 0
+@g_sym_ApaFoldSet        = internal global i32 0
+@g_sym_ApaFoldSeqLeft    = internal global i32 0
+@g_sym_MkSeq             = internal global i32 0
+@g_sym_SetAsFun          = internal global i32 0
 @g_sym_f_node            = internal global i32 0
 @g_sym_f_edge            = internal global i32 0
 @g_sym_CausalOrder       = internal global i32 0
@@ -1046,6 +1062,22 @@ do_init:
   store i32 %s178, ptr @g_sym_FunAsSeq, align 4
   %s179 = call i32 @intern_str(ptr @.s_Gen, i64 3)
   store i32 %s179, ptr @g_sym_Gen, align 4
+  %s_ap1 = call i32 @intern_str(ptr @.s_Skolem, i64 6)
+  store i32 %s_ap1, ptr @g_sym_Skolem, align 4
+  %s_ap2 = call i32 @intern_str(ptr @.s_Expand, i64 6)
+  store i32 %s_ap2, ptr @g_sym_Expand, align 4
+  %s_ap3 = call i32 @intern_str(ptr @.s_ConstCardinality, i64 16)
+  store i32 %s_ap3, ptr @g_sym_ConstCardinality, align 4
+  %s_ap4 = call i32 @intern_str(ptr @.s_Guess, i64 5)
+  store i32 %s_ap4, ptr @g_sym_Guess, align 4
+  %s_ap5 = call i32 @intern_str(ptr @.s_ApaFoldSet, i64 10)
+  store i32 %s_ap5, ptr @g_sym_ApaFoldSet, align 4
+  %s_ap6 = call i32 @intern_str(ptr @.s_ApaFoldSeqLeft, i64 14)
+  store i32 %s_ap6, ptr @g_sym_ApaFoldSeqLeft, align 4
+  %s_ap7 = call i32 @intern_str(ptr @.s_MkSeq, i64 5)
+  store i32 %s_ap7, ptr @g_sym_MkSeq, align 4
+  %s_ap8 = call i32 @intern_str(ptr @.s_SetAsFun, i64 8)
+  store i32 %s_ap8, ptr @g_sym_SetAsFun, align 4
   %s180 = call i32 @intern_str(ptr @.s_f_node, i64 4)
   store i32 %s180, ptr @g_sym_f_node, align 4
   %s181 = call i32 @intern_str(ptr @.s_f_edge, i64 4)
@@ -4924,8 +4956,38 @@ t100: %s100 = load i32, ptr @g_sym_Gen, align 4
 r100: ret i32 100
 t101: %s101 = load i32, ptr @g_sym_CausalOrder, align 4
   %c101 = icmp eq i32 %sym_id, %s101
-  br i1 %c101, label %r101, label %r0
+  br i1 %c101, label %r101, label %t102
 r101: ret i32 101
+t102: %s102 = load i32, ptr @g_sym_Skolem, align 4
+  %c102 = icmp eq i32 %sym_id, %s102
+  br i1 %c102, label %r102, label %t103
+r102: ret i32 102
+t103: %s103 = load i32, ptr @g_sym_Expand, align 4
+  %c103 = icmp eq i32 %sym_id, %s103
+  br i1 %c103, label %r102, label %t104
+t104: %s104 = load i32, ptr @g_sym_ConstCardinality, align 4
+  %c104 = icmp eq i32 %sym_id, %s104
+  br i1 %c104, label %r102, label %t105
+t105: %s105 = load i32, ptr @g_sym_Guess, align 4
+  %c105 = icmp eq i32 %sym_id, %s105
+  br i1 %c105, label %r105, label %t106
+r105: ret i32 105
+t106: %s106 = load i32, ptr @g_sym_ApaFoldSet, align 4
+  %c106 = icmp eq i32 %sym_id, %s106
+  br i1 %c106, label %r106, label %t107
+r106: ret i32 39
+t107: %s107 = load i32, ptr @g_sym_ApaFoldSeqLeft, align 4
+  %c107 = icmp eq i32 %sym_id, %s107
+  br i1 %c107, label %r107, label %t108
+r107: ret i32 107
+t108: %s108 = load i32, ptr @g_sym_MkSeq, align 4
+  %c108 = icmp eq i32 %sym_id, %s108
+  br i1 %c108, label %r108, label %t109
+r108: ret i32 108
+t109: %s109 = load i32, ptr @g_sym_SetAsFun, align 4
+  %c109 = icmp eq i32 %sym_id, %s109
+  br i1 %c109, label %r109, label %r0
+r109: ret i32 109
 r0:  ret i32 0
 }
 
@@ -6484,6 +6546,11 @@ fast_sw:
     i32 99, label %bi_funasseq
     i32 100, label %bi_gen
     i32 101, label %bi_causal_order
+    i32 102, label %bi_apa_id
+    i32 105, label %bi_apa_guess
+    i32 107, label %bi_apa_foldseq
+    i32 108, label %bi_apa_mkseq
+    i32 109, label %bi_apa_setasfun
   ]
 
   ; --- Sequences: Len(s) ---
@@ -10398,6 +10465,148 @@ bi_gen:
   store i32 1, ptr %out_handled, align 4
   %rv_gen = call ptr @val_make_int(ptr %arena, i64 0)
   ret ptr %rv_gen
+
+  ; --- Apalache: Skolem(e) / Expand(S) / ConstCardinality(e) ---
+bi_apa_id:
+  store i32 1, ptr %out_handled, align 4
+  %aid_a0 = load ptr, ptr %args, align 8
+  %aid_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %aid_a0)
+  ret ptr %aid_v0
+
+  ; --- Apalache: Guess(S) ---
+bi_apa_guess:
+  store i32 1, ptr %out_handled, align 4
+  %ag_a0 = load ptr, ptr %args, align 8
+  %ag_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ag_a0)
+  %ag_null = icmp eq ptr %ag_v0, null
+  br i1 %ag_null, label %ret_null, label %bi_ag_arr
+bi_ag_arr:
+  %ag_lp = alloca i64, align 8
+  %ag_arr = call ptr @val_set_to_array(ptr %arena, ptr %ag_v0, ptr %ag_lp)
+  %ag_len = load i64, ptr %ag_lp, align 8
+  %ag_emp = icmp sle i64 %ag_len, 0
+  br i1 %ag_emp, label %ret_null, label %bi_ag_ok
+bi_ag_ok:
+  %ag_res = load ptr, ptr %ag_arr, align 8
+  ret ptr %ag_res
+
+  ; --- Apalache: ApaFoldSeqLeft(Op, base, seq) ---
+bi_apa_foldseq:
+  store i32 1, ptr %out_handled, align 4
+  %afs_a0 = load ptr, ptr %args, align 8
+  %afs_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %afs_a1 = load ptr, ptr %afs_p1, align 8
+  %afs_p2 = getelementptr inbounds ptr, ptr %args, i64 2
+  %afs_a2 = load ptr, ptr %afs_p2, align 8
+  %afs_base = call ptr @eval_expr(ptr %arena, ptr %env, ptr %afs_a1)
+  %afs_seq = call ptr @eval_expr(ptr %arena, ptr %env, ptr %afs_a2)
+  %afs_ok0 = icmp ne ptr %afs_base, null
+  %afs_ok1 = icmp ne ptr %afs_seq, null
+  %afs_ok = and i1 %afs_ok0, %afs_ok1
+  br i1 %afs_ok, label %bi_afs_init, label %ret_null
+bi_afs_init:
+  %p_afsl = getelementptr inbounds %Val, ptr %afs_seq, i32 0, i32 3
+  %afs_len = load i64, ptr %p_afsl, align 8
+  %p_afsd = getelementptr inbounds %Val, ptr %afs_seq, i32 0, i32 5
+  %afs_dat = load ptr, ptr %p_afsd, align 8
+  br label %bi_afs_loop
+bi_afs_loop:
+  %afs_i = phi i64 [ 0, %bi_afs_init ], [ %afs_ni, %bi_afs_next ]
+  %afs_acc = phi ptr [ %afs_base, %bi_afs_init ], [ %afs_nacc, %bi_afs_next ]
+  %afs_done = icmp sge i64 %afs_i, %afs_len
+  br i1 %afs_done, label %bi_afs_ret, label %bi_afs_step
+bi_afs_step:
+  %afs_ep = getelementptr inbounds ptr, ptr %afs_dat, i64 %afs_i
+  %afs_el = load ptr, ptr %afs_ep, align 8
+  %afs_nacc = call ptr @eval_apply_ho_op(ptr %arena, ptr %env, ptr %afs_a0, ptr %afs_acc, ptr %afs_el, i64 2, i32 %line)
+  %afs_err = icmp eq ptr %afs_nacc, null
+  br i1 %afs_err, label %ret_null, label %bi_afs_next
+bi_afs_next:
+  %afs_ni = add i64 %afs_i, 1
+  br label %bi_afs_loop
+bi_afs_ret:
+  ret ptr %afs_acc
+
+  ; --- Apalache: MkSeq(n, F) ---
+bi_apa_mkseq:
+  store i32 1, ptr %out_handled, align 4
+  %amk_a0 = load ptr, ptr %args, align 8
+  %amk_p1 = getelementptr inbounds ptr, ptr %args, i64 1
+  %amk_a1 = load ptr, ptr %amk_p1, align 8
+  %amk_vn = call ptr @eval_expr(ptr %arena, ptr %env, ptr %amk_a0)
+  %amk_nn = icmp eq ptr %amk_vn, null
+  br i1 %amk_nn, label %ret_null, label %bi_amk_prep
+bi_amk_prep:
+  %p_amkn = getelementptr inbounds %Val, ptr %amk_vn, i32 0, i32 3
+  %amk_n = load i64, ptr %p_amkn, align 8
+  %amk_emp = icmp sle i64 %amk_n, 0
+  br i1 %amk_emp, label %bi_ra_empty, label %bi_amk_alloc
+bi_amk_alloc:
+  %amk_b = shl i64 %amk_n, 3
+  %amk_buf = call ptr @arena_alloc(ptr %arena, i64 %amk_b)
+  br label %bi_amk_loop
+bi_amk_loop:
+  %amk_i = phi i64 [ 0, %bi_amk_alloc ], [ %amk_ni, %bi_amk_store ]
+  %amk_done = icmp sge i64 %amk_i, %amk_n
+  br i1 %amk_done, label %bi_amk_fin, label %bi_amk_step
+bi_amk_step:
+  %amk_i1 = add i64 %amk_i, 1
+  %amk_iv = call ptr @val_make_int(ptr %arena, i64 %amk_i1)
+  %amk_rv = call ptr @eval_apply_ho_op(ptr %arena, ptr %env, ptr %amk_a1, ptr %amk_iv, ptr null, i64 1, i32 %line)
+  %amk_err = icmp eq ptr %amk_rv, null
+  br i1 %amk_err, label %ret_null, label %bi_amk_store
+bi_amk_store:
+  %amk_dp = getelementptr inbounds ptr, ptr %amk_buf, i64 %amk_i
+  store ptr %amk_rv, ptr %amk_dp, align 8
+  %amk_ni = add i64 %amk_i, 1
+  br label %bi_amk_loop
+bi_amk_fin:
+  %rv_amk = call ptr @val_make_seq(ptr %arena, ptr %amk_buf, i64 %amk_n)
+  ret ptr %rv_amk
+
+  ; --- Apalache: SetAsFun(S) ---
+bi_apa_setasfun:
+  store i32 1, ptr %out_handled, align 4
+  %asf_a0 = load ptr, ptr %args, align 8
+  %asf_v0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %asf_a0)
+  %asf_nn = icmp eq ptr %asf_v0, null
+  br i1 %asf_nn, label %ret_null, label %bi_asf_prep
+bi_asf_prep:
+  %asf_lp = alloca i64, align 8
+  %asf_arr = call ptr @val_set_to_array(ptr %arena, ptr %asf_v0, ptr %asf_lp)
+  %asf_len = load i64, ptr %asf_lp, align 8
+  %asf_emp = icmp sle i64 %asf_len, 0
+  br i1 %asf_emp, label %bi_asf_empty, label %bi_asf_alloc
+bi_asf_empty:
+  %rv_asfe = call ptr @val_make_func(ptr %arena, ptr null, i64 0)
+  ret ptr %rv_asfe
+bi_asf_alloc:
+  %asf_b = shl i64 %asf_len, 4
+  %asf_kvs = call ptr @arena_alloc(ptr %arena, i64 %asf_b)
+  br label %bi_asf_loop
+bi_asf_loop:
+  %asf_i = phi i64 [ 0, %bi_asf_alloc ], [ %asf_ni, %bi_asf_next ]
+  %asf_done = icmp sge i64 %asf_i, %asf_len
+  br i1 %asf_done, label %bi_asf_fin, label %bi_asf_step
+bi_asf_step:
+  %asf_ep = getelementptr inbounds ptr, ptr %asf_arr, i64 %asf_i
+  %asf_pair = load ptr, ptr %asf_ep, align 8
+  %p_asfd = getelementptr inbounds %Val, ptr %asf_pair, i32 0, i32 5
+  %asf_pd = load ptr, ptr %p_asfd, align 8
+  %asf_k = load ptr, ptr %asf_pd, align 8
+  %asf_vp = getelementptr inbounds ptr, ptr %asf_pd, i64 1
+  %asf_v = load ptr, ptr %asf_vp, align 8
+  %asf_kv = getelementptr inbounds %KVEntry, ptr %asf_kvs, i64 %asf_i
+  store ptr %asf_k, ptr %asf_kv, align 8
+  %asf_kv_v = getelementptr inbounds %KVEntry, ptr %asf_kv, i32 0, i32 1
+  store ptr %asf_v, ptr %asf_kv_v, align 8
+  br label %bi_asf_next
+bi_asf_next:
+  %asf_ni = add i64 %asf_i, 1
+  br label %bi_asf_loop
+bi_asf_fin:
+  %rv_asf = call ptr @val_make_func(ptr %arena, ptr %asf_kvs, i64 %asf_len)
+  ret ptr %rv_asf
 
   ; --- VectorClocks: CausalOrder(seq, clockOp, ...) ---
 bi_causal_order:

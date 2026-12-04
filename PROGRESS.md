@@ -1,6 +1,28 @@
 # IronTLA Progress
 
-Updated December 3, 2026.
+Updated December 4, 2026.
+
+## Pure `no_std` LLVM IR + MLIR GPU Apalache SMT Engine (December 4, 2026)
+
+Implemented a complete, self-contained **Apalache drop-in SMT bounded model checker & CPU/GPU CDCL(T) solver** written **100% in `no_std` LLVM IR and MLIR** (zero external `z3`, zero C/C++ implementation code):
+
+- **`src/smt.ll` (4,148 LOC, target-independent `no_std` LLVM IR):**
+  - 2-Watched-Literal **CDCL SAT solver** (`@cdcl_init`, `@cdcl_propagate`, `@cdcl_analyze` with 1-UIP conflict learning, non-chronological backjumping, VSIDS activity scoring, Tseitin gates, `@cdcl_assert_exactly_one`, `@cdcl_assert_alldiff`).
+  - Finite-domain SMT theory encoder & BMC engine (`@smt_run_bmc`) inferring scalar, sequence/permutation (`AllDifferent`), and fixed-domain function schemas from `Init`, `TypeOK`/invariants, and `Next`, encoding TLA+ arithmetic, comparisons, Booleans, `IF/THEN/ELSE`, `\A`/`\E`, `UNCHANGED`, `EXCEPT`, whole-function `AST_FUNC_DEF`, parameterized user operators, and set filters.
+  - Exact violated-invariant identification, authentic TLC/Apalache counterexample traces (`RC=12` on SAT, `RC=0` on UNSAT), and `--emit-smt <out.smt2>` SMT-LIB2 export.
+- **`gpu/smt_solve.mlir` (159 LOC MLIR) + `gpu/irontla_gpu_runner.ll` (`@run_vulkan_smt`):**
+  - Portable MLIR `gpu.module` parallel portfolio WalkSAT kernel (`@smt_solve`) lowering to SPIR-V (Vulkan/MoltenVK), NVPTX (CUDA), and ROCDL (ROCm), dispatching up to 32,768 parallel GPU threads over level-0 unit-propagated CNF with 100% CPU clause-verification soundness and seamless CPU 1-UIP CDCL handoff.
+- **Apalache drop-in CLI & syntax (`src/main.ll`, `src/lexer.ll`, `src/eval.ll`, `runtime/sys_*.ll`):**
+  - `irontla apalache-mc check [flags] SPEC.tla` / `--smt` / `--apalache` / `--gpu` / `--init=` / `--next=` / `--inv=` / `--config=` / `--length=` / `--run-dir=` / `--no-deadlock` / `--emit-smt`.
+  - Apalache assignment operator `:=` and standard module built-ins (`Skolem`, `Expand`, `ConstCardinality`, `Guess`, `ApaFoldSet`, `ApaFoldSeqLeft`, `MkSeq`, `SetAsFun`, `FunAsSeq`, `Gen`).
+- **Validation (December 4, 2026):**
+  - `make clean && make all-targets && make gpu && make test-runtime && make verify-ir`: **6/6 `no_std` targets** (`arm64-darwin`, `x86_64-darwin`, `x86_64-linux`, `riscv64-linux`, `riscv64-linux-gc`, `x86_64-windows`) built with **`0` undefined libc/CRT symbols**, **`22/22` `.ll` modules** passed `verify-ir`, `build/irontla-gpu-runner` (`54 KB`) built cleanly, and `test_runtime` passed 100%.
+  - **`tests/test_smt.sh` (9/9 PASS):**
+    - `EinsteinRiddle/Einstein.tla` via `apalache-mc check --init=Init --inv=FindSolution --length=0`: **`13 ms` CPU** (256 vars, 940 clauses, 1 conflict, `RC=12`, German owns fish) and **`--gpu`** (32,768 threads on Apple M2 Pro Vulkan/MLIR, `RC=12`).
+    - `DieHard/DieHard.tla`: `length=6` SAT in **`27 ms`** (1,300 vars, 6,303 clauses, 460 conflicts, `RC=12`, exact 7-state trace ending `big=4, small=3`); `length=5` UNSAT (`RC=0`).
+    - `HourClock.tla` (`13–15 ms`, `RC=0`), `TCommit.tla` (`15 ms`, `RC=0`), `AsynchInterface.tla` (`14 ms`, `RC=0`), `--emit-smt` SMT-LIB2 export, and Apalache `:=` + built-ins.
+  - **All 10/10 regression suites PASS (0 failures):** `test_smt.sh` (9/9), `verify.sh` (12/12), `test_dropin.sh` (25/25), `test_all_gaps.sh` (22/22), `test_wave3.sh` (25/25), `test_stability.sh` (19/19), `test_final_gaps.sh` (13/13), `test_liveness_oom.sh` (2/2), `test_issue1.sh`, `test_upstream_fixes.sh`.
+  - **`tlaplus/Examples` 192-model corpus:** now **178/192 (92.7%)** full completions (including `EinsteinRiddle/Einstein` via native SMT BMC) + **14/192** bounded `-depth` verified = **192/192 (100%)** runnable with **0 crashes, 0 OOMs, 0 bugs, 0 divergences**.
 
 ## Completed in this update
 

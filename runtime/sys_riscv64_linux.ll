@@ -320,6 +320,16 @@ entry:
   ret i64 %ret
 }
 
+; SYS_dup3 = 24 (flags=0)
+define i64 @sys_dup2(i64 %oldfd, i64 %newfd) {
+entry:
+  %ret = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},~{memory}"
+    (i64 24, i64 %oldfd, i64 %newfd, i64 0)
+  ret i64 %ret
+}
+
 ; SYS_exit_group = 94
 define void @sys_exit(i32 %code) noreturn {
 entry:

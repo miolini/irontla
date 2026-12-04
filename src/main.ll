@@ -65,6 +65,8 @@ declare ptr  @io_read_file(ptr, ptr, ptr)
 declare i64  @str_to_i64(ptr, i64, ptr)
 
 declare ptr  @intern_get_str(i32, ptr)
+declare i32  @intern_str(ptr, i64)
+declare i32  @smt_run_bmc(ptr, ptr, i64, ptr, i32)
 
 declare ptr  @lex_tla(ptr, ptr, i64, ptr)
 declare ptr  @lex_cfg(ptr, ptr, i64, ptr)
@@ -122,6 +124,31 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_emit_mlir     = private unnamed_addr constant [12 x i8] c"--emit-mlir\00"
 @.fl_gpu_backend   = private unnamed_addr constant [14 x i8] c"--gpu-backend\00"
 @.fl_gpu_backend_eq = private unnamed_addr constant [15 x i8] c"--gpu-backend=\00"
+@.fl_smt           = private unnamed_addr constant [6 x i8] c"--smt\00"
+@.fl_apalache      = private unnamed_addr constant [11 x i8] c"--apalache\00"
+@.fl_emit_smt      = private unnamed_addr constant [11 x i8] c"--emit-smt\00"
+@.fl_length        = private unnamed_addr constant [9 x i8] c"--length\00"
+@.fl_length1       = private unnamed_addr constant [8 x i8] c"-length\00"
+@.fl_length_eq     = private unnamed_addr constant [10 x i8] c"--length=\00"
+@.fl_init          = private unnamed_addr constant [7 x i8] c"--init\00"
+@.fl_init_eq       = private unnamed_addr constant [8 x i8] c"--init=\00"
+@.fl_next          = private unnamed_addr constant [7 x i8] c"--next\00"
+@.fl_next_eq       = private unnamed_addr constant [8 x i8] c"--next=\00"
+@.fl_inv           = private unnamed_addr constant [6 x i8] c"--inv\00"
+@.fl_inv_eq        = private unnamed_addr constant [7 x i8] c"--inv=\00"
+@.fl_config_eq     = private unnamed_addr constant [10 x i8] c"--config=\00"
+@.fl_no_deadlock   = private unnamed_addr constant [14 x i8] c"--no-deadlock\00"
+@.fl_rundir_eq     = private unnamed_addr constant [11 x i8] c"--run-dir=\00"
+@.fl_outdir_eq     = private unnamed_addr constant [11 x i8] c"--out-dir=\00"
+@.fl_cinit_eq      = private unnamed_addr constant [9 x i8] c"--cinit=\00"
+@.fl_smtenc_eq     = private unnamed_addr constant [16 x i8] c"--smt-encoding=\00"
+@.fl_maxerr_eq     = private unnamed_addr constant [13 x i8] c"--max-error=\00"
+@.sub_apalache_mc  = private unnamed_addr constant [12 x i8] c"apalache-mc\00"
+@.sub_apalache     = private unnamed_addr constant [9 x i8] c"apalache\00"
+@.sub_check        = private unnamed_addr constant [6 x i8] c"check\00"
+@.sub_typecheck    = private unnamed_addr constant [10 x i8] c"typecheck\00"
+@.str_def_init     = private unnamed_addr constant [5 x i8] c"Init\00"
+@.str_def_next     = private unnamed_addr constant [5 x i8] c"Next\00"
 @.str_gpu_def_be   = private unnamed_addr constant [7 x i8] c"vulkan\00"
 @.str_gpu_tmp_mlir = private unnamed_addr constant [27 x i8] c"/tmp/irontla_gpu_spec.mlir\00"
 @.str_gpu_runner   = private unnamed_addr constant [19 x i8] c"irontla-gpu-runner\00"
@@ -1201,6 +1228,12 @@ entry:
   %dfid_p       = alloca i64, align 8
   %gen_te_p     = alloca i32, align 4
   %disktr_p     = alloca ptr, align 8
+  %smt_mode_p   = alloca i32, align 4
+  %smt_len_p    = alloca i64, align 8
+  %emit_smt_p   = alloca ptr, align 8
+  %apa_init_p   = alloca ptr, align 8
+  %apa_next_p   = alloca ptr, align 8
+  %apa_inv_p    = alloca ptr, align 8
 
   %src_len_p    = alloca i64, align 8
   %ntok_p       = alloca i64, align 8
@@ -1239,6 +1272,12 @@ entry:
   store i64 0, ptr %dfid_p, align 8
   store i32 0, ptr %gen_te_p, align 4
   store ptr null, ptr %disktr_p, align 8
+  store i32 0, ptr %smt_mode_p, align 4
+  store i64 10, ptr %smt_len_p, align 8
+  store ptr null, ptr %emit_smt_p, align 8
+  store ptr null, ptr %apa_init_p, align 8
+  store ptr null, ptr %apa_next_p, align 8
+  store ptr null, ptr %apa_inv_p, align 8
   store ptr null, ptr @g_tla_lib_cli, align 8
   %env_tl = call ptr @sys_getenv(ptr @.env_tla_lib)
   store ptr %env_tl, ptr @g_tla_lib_env, align 8
@@ -1294,11 +1333,35 @@ chk_sub_tex:
   %is_tex1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_tex1)
   %is_tex2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_tex2)
   %is_tex = or i1 %is_tex1, %is_tex2
-  br i1 %is_tex, label %set_sub_tex, label %arg_loop
+  br i1 %is_tex, label %set_sub_tex, label %chk_sub_apa
 
 set_sub_tex:
   store i32 4, ptr %subcmd_p, align 4
   store i32 2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_sub_apa:
+  %is_apa1 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_apalache_mc)
+  %is_apa2 = call i1 @rt_cstreq(ptr %a1, ptr @.sub_apalache)
+  %is_apa = or i1 %is_apa1, %is_apa2
+  br i1 %is_apa, label %set_sub_apa, label %arg_loop
+
+set_sub_apa:
+  store i32 1, ptr %smt_mode_p, align 4
+  store i32 2, ptr %arg_idx_p, align 4
+  %has_a2 = icmp sgt i32 %argc, 2
+  br i1 %has_a2, label %chk_apa_sub2, label %arg_loop
+
+chk_apa_sub2:
+  %a2_slot = getelementptr inbounds ptr, ptr %argv, i64 2
+  %a2 = load ptr, ptr %a2_slot, align 8
+  %is_chk = call i1 @rt_cstreq(ptr %a2, ptr @.sub_check)
+  %is_tc  = call i1 @rt_cstreq(ptr %a2, ptr @.sub_typecheck)
+  %is_a2_cmd = or i1 %is_chk, %is_tc
+  br i1 %is_a2_cmd, label %skip_apa_sub2, label %arg_loop
+
+skip_apa_sub2:
+  store i32 3, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 arg_loop:
@@ -1489,18 +1552,261 @@ parse_gpu_be:
 chk_gpu_be_eq:
   %gbe_len = call i64 @rt_strlen(ptr %arg)
   %gbe_ge = icmp sge i64 %gbe_len, 14
-  br i1 %gbe_ge, label %chk_gpu_be_pfx, label %chk_simulate
+  br i1 %gbe_ge, label %chk_gpu_be_pfx, label %chk_smt_flags
 
 chk_gpu_be_pfx:
   %gbe_cmp = call i32 @rt_memcmp(ptr %arg, ptr @.fl_gpu_backend_eq, i64 14)
   %gbe_hit = icmp eq i32 %gbe_cmp, 0
-  br i1 %gbe_hit, label %do_gpu_be_eq, label %chk_simulate
+  br i1 %gbe_hit, label %do_gpu_be_eq, label %chk_smt_flags
 
 do_gpu_be_eq:
   %gbe_val = getelementptr inbounds i8, ptr %arg, i64 14
   store ptr %gbe_val, ptr %gpu_be_p, align 8
   %idx_gbe1 = add i32 %idx, 1
   store i32 %idx_gbe1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_smt_flags:
+  %is_smt1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_smt)
+  %is_smt2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_apalache)
+  %is_smt_f = or i1 %is_smt1, %is_smt2
+  br i1 %is_smt_f, label %do_smt_f, label %chk_emit_smt_f
+
+do_smt_f:
+  store i32 1, ptr %smt_mode_p, align 4
+  %idx_smt1 = add i32 %idx, 1
+  store i32 %idx_smt1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_emit_smt_f:
+  %is_esmt = call i1 @rt_cstreq(ptr %arg, ptr @.fl_emit_smt)
+  br i1 %is_esmt, label %do_emit_smt_f, label %chk_len_f
+
+do_emit_smt_f:
+  %es_next = add i32 %idx, 1
+  %es_oob = icmp sge i32 %es_next, %argc
+  br i1 %es_oob, label %err_missing_arg, label %parse_emit_smt_f
+
+parse_emit_smt_f:
+  %es64 = sext i32 %es_next to i64
+  %es_slot = getelementptr inbounds ptr, ptr %argv, i64 %es64
+  %es_str = load ptr, ptr %es_slot, align 8
+  store ptr %es_str, ptr %emit_smt_p, align 8
+  store i32 1, ptr %smt_mode_p, align 4
+  %idx_es2 = add i32 %idx, 2
+  store i32 %idx_es2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_len_f:
+  %is_l1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_length)
+  %is_l2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_length1)
+  %is_lf = or i1 %is_l1, %is_l2
+  br i1 %is_lf, label %do_len_f, label %chk_len_eq
+
+do_len_f:
+  %lf_next = add i32 %idx, 1
+  %lf_oob = icmp sge i32 %lf_next, %argc
+  br i1 %lf_oob, label %err_missing_arg, label %parse_len_f
+
+parse_len_f:
+  %lf64 = sext i32 %lf_next to i64
+  %lf_slot = getelementptr inbounds ptr, ptr %argv, i64 %lf64
+  %lf_str = load ptr, ptr %lf_slot, align 8
+  %lf_sl = call i64 @rt_strlen(ptr %lf_str)
+  %lf_v = call i64 @str_to_i64(ptr %lf_str, i64 %lf_sl, ptr %ok_p)
+  store i64 %lf_v, ptr %smt_len_p, align 8
+  %idx_lf2 = add i32 %idx, 2
+  store i32 %idx_lf2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_len_eq:
+  %ge9 = icmp sge i64 %gbe_len, 9
+  br i1 %ge9, label %chk_len_eq_p, label %chk_init_f
+
+chk_len_eq_p:
+  %lc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_length_eq, i64 9)
+  %lh = icmp eq i32 %lc, 0
+  br i1 %lh, label %do_len_eq, label %chk_init_f
+
+do_len_eq:
+  %lv_p = getelementptr inbounds i8, ptr %arg, i64 9
+  %lv_l = sub i64 %gbe_len, 9
+  %lv_v = call i64 @str_to_i64(ptr %lv_p, i64 %lv_l, ptr %ok_p)
+  store i64 %lv_v, ptr %smt_len_p, align 8
+  %idx_le1 = add i32 %idx, 1
+  store i32 %idx_le1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_init_f:
+  %is_if = call i1 @rt_cstreq(ptr %arg, ptr @.fl_init)
+  br i1 %is_if, label %do_init_f, label %chk_init_eq
+
+do_init_f:
+  %if_next = add i32 %idx, 1
+  %if_oob = icmp sge i32 %if_next, %argc
+  br i1 %if_oob, label %err_missing_arg, label %parse_init_f
+
+parse_init_f:
+  %if64 = sext i32 %if_next to i64
+  %if_slot = getelementptr inbounds ptr, ptr %argv, i64 %if64
+  %if_str = load ptr, ptr %if_slot, align 8
+  store ptr %if_str, ptr %apa_init_p, align 8
+  %idx_if2 = add i32 %idx, 2
+  store i32 %idx_if2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_init_eq:
+  %ge7 = icmp sge i64 %gbe_len, 7
+  br i1 %ge7, label %chk_init_eq_p, label %chk_next_f
+
+chk_init_eq_p:
+  %ic = call i32 @rt_memcmp(ptr %arg, ptr @.fl_init_eq, i64 7)
+  %ih = icmp eq i32 %ic, 0
+  br i1 %ih, label %do_init_eq, label %chk_next_f
+
+do_init_eq:
+  %iv_p = getelementptr inbounds i8, ptr %arg, i64 7
+  store ptr %iv_p, ptr %apa_init_p, align 8
+  %idx_ie1 = add i32 %idx, 1
+  store i32 %idx_ie1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_next_f:
+  %is_nf = call i1 @rt_cstreq(ptr %arg, ptr @.fl_next)
+  br i1 %is_nf, label %do_next_f, label %chk_next_eq
+
+do_next_f:
+  %nf_next = add i32 %idx, 1
+  %nf_oob = icmp sge i32 %nf_next, %argc
+  br i1 %nf_oob, label %err_missing_arg, label %parse_next_f
+
+parse_next_f:
+  %nf64 = sext i32 %nf_next to i64
+  %nf_slot = getelementptr inbounds ptr, ptr %argv, i64 %nf64
+  %nf_str = load ptr, ptr %nf_slot, align 8
+  store ptr %nf_str, ptr %apa_next_p, align 8
+  %idx_nf2 = add i32 %idx, 2
+  store i32 %idx_nf2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_next_eq:
+  %ge7n = icmp sge i64 %gbe_len, 7
+  br i1 %ge7n, label %chk_next_eq_p, label %chk_inv_f
+
+chk_next_eq_p:
+  %nc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_next_eq, i64 7)
+  %nh = icmp eq i32 %nc, 0
+  br i1 %nh, label %do_next_eq, label %chk_inv_f
+
+do_next_eq:
+  %nv_p = getelementptr inbounds i8, ptr %arg, i64 7
+  store ptr %nv_p, ptr %apa_next_p, align 8
+  %idx_ne1 = add i32 %idx, 1
+  store i32 %idx_ne1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_inv_f:
+  %is_invf = call i1 @rt_cstreq(ptr %arg, ptr @.fl_inv)
+  br i1 %is_invf, label %do_inv_f, label %chk_inv_eq
+
+do_inv_f:
+  %inv_next = add i32 %idx, 1
+  %inv_oob = icmp sge i32 %inv_next, %argc
+  br i1 %inv_oob, label %err_missing_arg, label %parse_inv_f
+
+parse_inv_f:
+  %inv64 = sext i32 %inv_next to i64
+  %inv_slot = getelementptr inbounds ptr, ptr %argv, i64 %inv64
+  %inv_str = load ptr, ptr %inv_slot, align 8
+  store ptr %inv_str, ptr %apa_inv_p, align 8
+  %idx_inv2 = add i32 %idx, 2
+  store i32 %idx_inv2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_inv_eq:
+  %ge6 = icmp sge i64 %gbe_len, 6
+  br i1 %ge6, label %chk_inv_eq_p, label %chk_cfg_eq
+
+chk_inv_eq_p:
+  %invc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_inv_eq, i64 6)
+  %invh = icmp eq i32 %invc, 0
+  br i1 %invh, label %do_inv_eq, label %chk_cfg_eq
+
+do_inv_eq:
+  %invv_p = getelementptr inbounds i8, ptr %arg, i64 6
+  store ptr %invv_p, ptr %apa_inv_p, align 8
+  %idx_inve1 = add i32 %idx, 1
+  store i32 %idx_inve1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_cfg_eq:
+  %ge9c = icmp sge i64 %gbe_len, 9
+  br i1 %ge9c, label %chk_cfg_eq_p, label %chk_apa_misc
+
+chk_cfg_eq_p:
+  %cfgc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_config_eq, i64 9)
+  %cfgh = icmp eq i32 %cfgc, 0
+  br i1 %cfgh, label %do_cfg_eq, label %chk_apa_misc
+
+do_cfg_eq:
+  %cfgv_p = getelementptr inbounds i8, ptr %arg, i64 9
+  store ptr %cfgv_p, ptr %cfg_arg_p, align 8
+  %idx_cfge1 = add i32 %idx, 1
+  store i32 %idx_cfge1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_apa_misc:
+  %is_nodl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_no_deadlock)
+  br i1 %is_nodl, label %do_apa_nodl, label %chk_apa_ign_eq
+
+do_apa_nodl:
+  store i32 1, ptr %deadlock_off_p, align 4
+  %idx_ndl1 = add i32 %idx, 1
+  store i32 %idx_ndl1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_apa_ign_eq:
+  %ge10 = icmp sge i64 %gbe_len, 10
+  br i1 %ge10, label %chk_apa_rd, label %chk_apa_ci
+
+chk_apa_rd:
+  %rdc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_rundir_eq, i64 10)
+  %odc = call i32 @rt_memcmp(ptr %arg, ptr @.fl_outdir_eq, i64 10)
+  %rd_h = icmp eq i32 %rdc, 0
+  %od_h = icmp eq i32 %odc, 0
+  %rod = or i1 %rd_h, %od_h
+  br i1 %rod, label %skip_apa_1, label %chk_apa_se
+
+chk_apa_se:
+  %ge15 = icmp sge i64 %gbe_len, 15
+  br i1 %ge15, label %chk_apa_se2, label %chk_apa_me
+
+chk_apa_se2:
+  %sec = call i32 @rt_memcmp(ptr %arg, ptr @.fl_smtenc_eq, i64 15)
+  %seh = icmp eq i32 %sec, 0
+  br i1 %seh, label %skip_apa_1, label %chk_apa_me
+
+chk_apa_me:
+  %ge12 = icmp sge i64 %gbe_len, 12
+  br i1 %ge12, label %chk_apa_me2, label %chk_apa_ci
+
+chk_apa_me2:
+  %mec = call i32 @rt_memcmp(ptr %arg, ptr @.fl_maxerr_eq, i64 12)
+  %meh = icmp eq i32 %mec, 0
+  br i1 %meh, label %skip_apa_1, label %chk_apa_ci
+
+chk_apa_ci:
+  %ge8 = icmp sge i64 %gbe_len, 8
+  br i1 %ge8, label %chk_apa_ci2, label %chk_simulate
+
+chk_apa_ci2:
+  %cic = call i32 @rt_memcmp(ptr %arg, ptr @.fl_cinit_eq, i64 8)
+  %cih = icmp eq i32 %cic, 0
+  br i1 %cih, label %skip_apa_1, label %chk_simulate
+
+skip_apa_1:
+  %idx_sk1 = add i32 %idx, 1
+  store i32 %idx_sk1, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_simulate:
@@ -2258,7 +2564,18 @@ retry_cfg:
 
 err_read_cfg:
   ; For repl with a spec but no .cfg, launch repl with null cfg!
-  br i1 %is_repl_cmd, label %do_repl_no_cfg, label %err_read_cfg_msg
+  br i1 %is_repl_cmd, label %do_repl_no_cfg, label %chk_smt_no_cfg
+
+chk_smt_no_cfg:
+  %smt_nc = load i32, ptr %smt_mode_p, align 4
+  %is_smt_nc = icmp ne i32 %smt_nc, 0
+  br i1 %is_smt_nc, label %smt_alloc_empty_cfg, label %err_read_cfg_msg
+
+smt_alloc_empty_cfg:
+  %cfg_empty = call ptr @arena_alloc(ptr %perm_arena, i64 96)
+  %p_ecfg_dl = getelementptr inbounds %Config, ptr %cfg_empty, i32 0, i32 3
+  store i32 0, ptr %p_ecfg_dl, align 4
+  br label %apply_cli_overrides
 
 do_repl_no_cfg:
   %repl_rc1 = call i32 @eval_repl(ptr %state_arena, ptr %mod, ptr null)
@@ -2288,13 +2605,13 @@ err_lex_cfg:
   br label %cleanup_151
 
 parse_cfg_bb:
-  %cfg = call ptr @arena_alloc(ptr %perm_arena, i64 96)
+  %cfg_parsed = call ptr @arena_alloc(ptr %perm_arena, i64 96)
   ; Default: check_deadlock = 1 (TLC default)
-  %p_cfg_dl = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
-  store i32 1, ptr %p_cfg_dl, align 4
+  %p_cfg_dl0 = getelementptr inbounds %Config, ptr %cfg_parsed, i32 0, i32 3
+  store i32 1, ptr %p_cfg_dl0, align 4
 
   %cfg_ntoks = load i64, ptr %cfg_ntok_p, align 8
-  %pc_rc = call i32 @parse_cfg(ptr %perm_arena, ptr %cfg_toks, i64 %cfg_ntoks, ptr %cfg)
+  %pc_rc = call i32 @parse_cfg(ptr %perm_arena, ptr %cfg_toks, i64 %cfg_ntoks, ptr %cfg_parsed)
   %pc_err = icmp ne i32 %pc_rc, 0
   br i1 %pc_err, label %err_parse_cfg, label %apply_cli_overrides
 
@@ -2306,6 +2623,77 @@ err_parse_cfg:
 
 ; --- Apply CLI overrides onto %Config ---
 apply_cli_overrides:
+  %cfg = phi ptr [ %cfg_parsed, %parse_cfg_bb ], [ %cfg_empty, %smt_alloc_empty_cfg ]
+  %p_cfg_dl = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
+  ; Apply Apalache CLI --init / --next / --inv overrides
+  %ai_str = load ptr, ptr %apa_init_p, align 8
+  %has_ai = icmp ne ptr %ai_str, null
+  br i1 %has_ai, label %set_apa_init, label %chk_apa_next
+
+set_apa_init:
+  %ai_len = call i64 @rt_strlen(ptr %ai_str)
+  %ai_sym = call i32 @intern_str(ptr %ai_str, i64 %ai_len)
+  %p_cfg_sp0 = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  store i32 0, ptr %p_cfg_sp0, align 4
+  store i32 %ai_sym, ptr %cfg, align 4
+  br label %chk_apa_next
+
+chk_apa_next:
+  %an_str = load ptr, ptr %apa_next_p, align 8
+  %has_an = icmp ne ptr %an_str, null
+  br i1 %has_an, label %set_apa_next, label %chk_apa_inv
+
+set_apa_next:
+  %an_len = call i64 @rt_strlen(ptr %an_str)
+  %an_sym = call i32 @intern_str(ptr %an_str, i64 %an_len)
+  %p_cfg_sp1 = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  store i32 0, ptr %p_cfg_sp1, align 4
+  %p_cfg_next = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 1
+  store i32 %an_sym, ptr %p_cfg_next, align 4
+  br label %chk_apa_inv
+
+chk_apa_inv:
+  %av_str = load ptr, ptr %apa_inv_p, align 8
+  %has_av = icmp ne ptr %av_str, null
+  br i1 %has_av, label %set_apa_inv, label %chk_apa_defaults
+
+set_apa_inv:
+  %av_len = call i64 @rt_strlen(ptr %av_str)
+  %av_sym = call i32 @intern_str(ptr %av_str, i64 %av_len)
+  %inv_arr = call ptr @arena_alloc(ptr %perm_arena, i64 4)
+  store i32 %av_sym, ptr %inv_arr, align 4
+  %p_cfg_invs = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 4
+  %p_cfg_ninvs = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
+  store ptr %inv_arr, ptr %p_cfg_invs, align 8
+  store i64 1, ptr %p_cfg_ninvs, align 8
+  br label %chk_apa_defaults
+
+chk_apa_defaults:
+  %smt_def = load i32, ptr %smt_mode_p, align 4
+  %is_smt_def = icmp ne i32 %smt_def, 0
+  br i1 %is_smt_def, label %apa_def_check, label %apply_dl_check
+
+apa_def_check:
+  %p_cs_def = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  %cur_sp = load i32, ptr %p_cs_def, align 4
+  %sp_z = icmp eq i32 %cur_sp, 0
+  br i1 %sp_z, label %apa_set_def_in, label %apply_dl_check
+
+apa_set_def_in:
+  %cur_in = load i32, ptr %cfg, align 4
+  %in_z = icmp eq i32 %cur_in, 0
+  %def_i = call i32 @intern_str(ptr @.str_def_init, i64 4)
+  %in_v = select i1 %in_z, i32 %def_i, i32 %cur_in
+  store i32 %in_v, ptr %cfg, align 4
+  %p_cn_def = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 1
+  %cur_nx = load i32, ptr %p_cn_def, align 4
+  %nx_z = icmp eq i32 %cur_nx, 0
+  %def_n = call i32 @intern_str(ptr @.str_def_next, i64 4)
+  %nx_v = select i1 %nx_z, i32 %def_n, i32 %cur_nx
+  store i32 %nx_v, ptr %p_cn_def, align 4
+  br label %apply_dl_check
+
+apply_dl_check:
   %dl_off = load i32, ptr %deadlock_off_p, align 4
   %disable_dl = icmp ne i32 %dl_off, 0
   br i1 %disable_dl, label %force_no_dl, label %apply_depth
@@ -2387,6 +2775,21 @@ em_fail:
   ret i32 75
 
 chk_gpu_run:
+  %smt_m = load i32, ptr %smt_mode_p, align 4
+  %is_smt_m = icmp ne i32 %smt_m, 0
+  br i1 %is_smt_m, label %do_smt_run, label %chk_gpu_only
+
+do_smt_run:
+  %smt_len_v = load i64, ptr %smt_len_p, align 8
+  %smt_em_v  = load ptr, ptr %emit_smt_p, align 8
+  %smt_gpu_v = load i32, ptr %gpu_mode_p, align 4
+  %smt_rc = call i32 @smt_run_bmc(ptr %mod, ptr %cfg, i64 %smt_len_v, ptr %smt_em_v, i32 %smt_gpu_v)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %smt_rc
+
+chk_gpu_only:
   %gm_v = load i32, ptr %gpu_mode_p, align 4
   %is_gm = icmp ne i32 %gm_v, 0
   br i1 %is_gm, label %do_gpu_run, label %do_run_checker
