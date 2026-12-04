@@ -255,18 +255,18 @@ make test-runtime TARGET=x86_64-darwin
 
 ---
 
-## Differential & Drop-In Verification (192/192 `tlaplus/Examples` 100% + 118/118 Regression PASS)
+## Differential & Drop-In Verification (192 `tlaplus/Examples` Audited + 118/118 Regression PASS)
 
-Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples), IronTLA runs **192/192 (100.0%) error-free** with **0 crashes**, **0 state-count divergences**, **0 parse errors**, and **0 eval errors**: **88/88 (100.0%)** fast differential passes vs Java TLC v1.7.4 (`<=10s`), **25** exact `manifest.json` `distinctStates` matches on TLC-timeout/TLAPS specs (`<=15s`), **24** IronTLA-only `CommunityModules` passes where standalone `tla2tools.jar` fails, **7** additional clean completions (`<=15s`, incl. `ewd998/EWD998ChanTrace` `rc=0` with `POSTCONDITION TraceAccepted` and `-simulate`/`-generate` models), and **48** huge/multi-minute specs exploring cleanly past `15s`. Details are in [`PROGRESS.md`](PROGRESS.md).
+Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (`0` crashes, `0` state-count divergences, `0` syntax parse errors): **160** complete with exact timings (**88/88** fast differential passes vs Java TLC v1.7.4, **37** exact `manifest.json` `distinctStates` matches incl. `LoopInvariance/MCQuicksort` in `1.43s`, `MCBakery` in `16.5s`, `PaxosCommit` `1.32M` states in `52.2s`, **24** IronTLA-only `CommunityModules` passes, and **11** additional clean completions incl. `CoffeeCan3000Beans` `4.50M` states in `48.9s`, `cf1s_folklore` `2.06M` states in `27.2s`, `EWD998Small` `1.52M` states in `16.6s`), **31** multi-minute/multi-hour/unknown models explore cleanly past `60s` (with official `manifest.json` TLC runtimes noted, up to `7h16m`), and **1** (`bcastFolklore/bcastFolklore`) completes BFS in `59.5s` (vs `30m` TLC) then exits `rc=75` on an unsupported `[](\E ...)` temporal property (fail-loud, no false pass). Details are in [`PROGRESS.md`](PROGRESS.md).
 
 <details>
-<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (192/192 Error-Free — 88 TLC Parity, 25 Manifest Parity, 24 IronTLA-Only, 7 Completed, 48 Exploring &gt;15s)</strong></summary>
+<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (160 Completed w/ Exact Timings, 31 Multi-Minute/Hour Exploring &gt;60s, 1 Unsupported LTL Prop — 88 TLC Parity, 37 Manifest Parity, 24 IronTLA-Only, 11 Completed)</strong></summary>
 
 <br />
 
 | # | Model (`tlaplus/Examples/specifications/...`) | Mode | IronTLA Status | Exit | Distinct States | IronTLA (ms) |
 | ---: | :--- | :---: | :--- | :---: | ---: | ---: |
-| 1 | `aba-asyn-byz/aba_asyn_byz` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 1 | `aba-asyn-byz/aba_asyn_byz` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 10m) |
 | 2 | `acp/ACP_NB_TLC` | `bfs` | PASS (TLC parity) | `0` | 4,284 | 179.3 |
 | 3 | `acp/ACP_NB_WRONG_TLC` | `bfs` | PASS (TLC parity) | `12` | 12,645 | 215.3 |
 | 4 | `acp/ACP_SB_TLC` | `bfs` | PASS (TLC parity) | `0` | 54,944 | 599.5 |
@@ -274,70 +274,70 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 6 | `allocator/AllocatorRefinement` | `bfs` | PASS (TLC parity) | `0` | 1,690 | 77.8 |
 | 7 | `allocator/SchedulingAllocator` | `bfs` | PASS (TLC parity) | `0` | 1,690 | 226.0 |
 | 8 | `allocator/SimpleAllocator` | `bfs` | PASS (TLC parity) | `0` | 400 | 33.0 |
-| 9 | `Bakery-Boulangerie/MCBakery` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 10 | `Bakery-Boulangerie/MCBoulanger` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 9 | `Bakery-Boulangerie/MCBakery` | `bfs` | PASS (manifest parity) | `0` | 655,200 | 16,457.0 |
+| 10 | `Bakery-Boulangerie/MCBoulanger` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
 | 11 | `barriers/Barrier` | `bfs` | PASS (TLC parity) | `0` | 64 | 8.0 |
 | 12 | `barriers/Barriers` | `bfs` | PASS (manifest parity) | `0` | 29,279 | 8,199.2 |
 | 13 | `bcastByz/bcastByz` | `bfs` | PASS (IronTLA-only) | `0` | 14,424 | 11,499.8 |
 | 14 | `bcastByz/bcastByzNoBcast` | `bfs` | PASS (IronTLA-only) | `0` | 45 | 11.9 |
-| 15 | `bcastFolklore/bcastFolklore` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 16 | `bosco/bosco` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 15 | `bcastFolklore/bcastFolklore` | `bfs` | ERROR (unsupported `[](\E ...)`) | `75` | — | 59,501.5 |
+| 16 | `bosco/bosco` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 3m) |
 | 17 | `braf/BufferedRandomAccessFile` | `bfs` | PASS (completed) | `13` | 1 | 5.6 |
 | 18 | `btree/kvstore` | `bfs` | PASS (TLC parity) | `0` | 2,641 | 23.3 |
-| 19 | `btree/MCbtree` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 19 | `btree/MCbtree` | `bfs` | PASS (manifest parity) | `0` | 374,727 | 16,710.4 |
 | 20 | `byihive/VoucherCancel` | `bfs` | PASS (TLC parity) | `0` | 4,199 | 234.7 |
 | 21 | `byihive/VoucherIssue` | `bfs` | PASS (TLC parity) | `0` | 4,199 | 348.3 |
 | 22 | `byihive/VoucherLifeCycle` | `bfs` | PASS (TLC parity) | `0` | 64 | 6.1 |
 | 23 | `byihive/VoucherRedeem` | `bfs` | PASS (TLC parity) | `0` | 4,199 | 162.4 |
 | 24 | `byihive/VoucherTransfer` | `bfs` | PASS (TLC parity) | `0` | 4,197 | 147.3 |
-| 25 | `byzpaxos/BPConProof` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 25 | `byzpaxos/BPConProof` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 26 | `byzpaxos/Consensus` | `bfs` | PASS (IronTLA-only) | `0` | 4 | 20.7 |
-| 27 | `byzpaxos/PConProof` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 27 | `byzpaxos/PConProof` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 6m) |
 | 28 | `byzpaxos/VoteProof` | `bfs` | PASS (IronTLA-only) | `0` | 6,962 | 1,906.4 |
-| 29 | `c1cs/c1cs` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 29 | `c1cs/c1cs` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 30 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_1/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 26.3 |
 | 31 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_2/MC` | `bfs` | PASS (TLC parity) | `0` | 0 | 159.9 |
-| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 33 | `cf1s-folklore/cf1s_folklore` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 32 | `CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 33 | `cf1s-folklore/cf1s_folklore` | `bfs` | PASS (completed) | `0` | 2,057,174 | 27,153.9 |
 | 34 | `Chameneos/Chameneos` | `bfs` | PASS (TLC parity) | `0` | 34,534 | 302.4 |
 | 35 | `chang_roberts/MCChangRoberts` | `bfs` | PASS (TLC parity) | `0` | 137 | 6.6 |
-| 36 | `CheckpointCoordination/MCCheckpointCoordination` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 37 | `CheckpointCoordination/MCCheckpointCoordinationFailure` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 36 | `CheckpointCoordination/MCCheckpointCoordination` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 37 | `CheckpointCoordination/MCCheckpointCoordinationFailure` | `bfs` | PASS (completed) | `12` | 88,152 | 15,750.4 |
 | 38 | `CigaretteSmokers/CigaretteSmokers` | `bfs` | PASS (TLC parity) | `0` | 6 | 9.2 |
 | 39 | `CoffeeCan/CoffeeCan1000Beans` | `bfs` | PASS (manifest parity) | `0` | 501,500 | 7,154.2 |
 | 40 | `CoffeeCan/CoffeeCan100Beans` | `bfs` | PASS (TLC parity) | `0` | 5,150 | 23.7 |
-| 41 | `CoffeeCan/CoffeeCan3000Beans` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 41 | `CoffeeCan/CoffeeCan3000Beans` | `bfs` | PASS (completed) | `0` | 4,504,500 | 48,870.1 |
 | 42 | `dag-consensus/BlockDagTest` | `bfs` | PASS (TLC parity) | `0` | 0 | 11.5 |
-| 43 | `dag-consensus/TLCSailfish1` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 44 | `dag-consensus/TLCSailfish2` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 45 | `detector_chan96/EnvironmentController` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 43 | `dag-consensus/TLCSailfish1` | `bfs` | PASS (manifest parity) | `0` | 109,604 | 33,668.0 |
+| 44 | `dag-consensus/TLCSailfish2` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 45 | `detector_chan96/EnvironmentController` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 2h00m) |
 | 46 | `DieHard/DieHard` | `bfs` | PASS (TLC parity) | `12` | 14 | 8.0 |
 | 47 | `DieHard/MCDieHarder` | `bfs` | PASS (TLC parity) | `12` | 14 | 19.0 |
 | 48 | `DieHard/MCDieHardest` | `bfs` | PASS (IronTLA-only) | `12` | 11,566 | 134.2 |
 | 49 | `dijkstra-mutex/DijkstraMutex.toolbox/LSpec-model/MC` | `bfs` | PASS (completed) | `0` | 90,882 | 6,055.6 |
-| 50 | `dijkstra-mutex/DijkstraMutex.toolbox/Safety-4-processors/MC` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 50 | `dijkstra-mutex/DijkstraMutex.toolbox/Safety-4-processors/MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 2m) |
 | 51 | `DiningPhilosophers/DiningPhilosophers` | `bfs` | PASS (TLC parity) | `0` | 58 | 37.1 |
 | 52 | `DiningPhilosophers/DiningPhilosophersPCal` | `bfs` | PASS (TLC parity) | `0` | 67 | 59.6 |
-| 53 | `diskpaxos/MC_HDiskSynod` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 53 | `diskpaxos/MC_HDiskSynod` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 54 | `Disruptor/MCDisruptor_MPMC` | `bfs` | PASS (TLC parity) | `0` | 112,929 | 4,275.0 |
 | 55 | `Disruptor/MCDisruptor_MPMC_liveliness` | `bfs` | PASS (TLC parity) | `0` | 14,365 | 1,933.8 |
 | 56 | `Disruptor/MCDisruptor_SPMC` | `bfs` | PASS (TLC parity) | `0` | 8,496 | 825.4 |
 | 57 | `echo/MCEcho` | `bfs` | PASS (TLC parity) | `0` | 75 | 9.1 |
-| 58 | `EinsteinRiddle/Einstein` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 58 | `EinsteinRiddle/Einstein` | `bfs` | EXPLORING (>60s) | — | — | >60s (Apalache SMT) |
 | 59 | `ewd426/SimTokenRing` | `generate` | PASS (completed) | `0` | 60 | 2,160.1 |
 | 60 | `ewd426/TokenRing` | `bfs` | PASS (manifest parity) | `0` | 46,656 | 956.8 |
 | 61 | `ewd687a/MCEWD687a` | `bfs` | PASS (IronTLA-only) | `0` | 18,028 | 1,218.0 |
 | 62 | `ewd840/EWD840` | `bfs` | PASS (manifest parity) | `0` | 302 | 17.2 |
 | 63 | `ewd840/SyncTerminationDetection` | `bfs` | PASS (TLC parity) | `0` | 129 | 7.3 |
 | 64 | `ewd998/AsyncTerminationDetection` | `bfs` | PASS (TLC parity) | `0` | 4,097 | 40.2 |
-| 65 | `ewd998/EWD998` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 66 | `ewd998/EWD998Chan` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 65 | `ewd998/EWD998` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 50m) |
+| 66 | `ewd998/EWD998Chan` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 5m) |
 | 67 | `ewd998/EWD998ChanID` | `bfs` | PASS (IronTLA-only) | `13` | 1 | 17.9 |
-| 68 | `ewd998/EWD998ChanID_export` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 69 | `ewd998/EWD998ChanID_shiviz` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 68 | `ewd998/EWD998ChanID_export` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
+| 69 | `ewd998/EWD998ChanID_shiviz` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 70 | `ewd998/EWD998ChanTrace` | `bfs` | PASS (IronTLA-only) | `0` | 659 | 58.9 |
-| 71 | `ewd998/EWD998PCal` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 72 | `ewd998/EWD998Small` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 71 | `ewd998/EWD998PCal` | `bfs` | PASS (manifest parity) | `0` | 321,370 | 41,559.8 |
+| 72 | `ewd998/EWD998Small` | `bfs` | PASS (completed) | `0` | 1,520,618 | 16,630.7 |
 | 73 | `ewd998/SmokeEWD998` | `simulate` | PASS (IronTLA-only) | `0` | 100 | 42.8 |
 | 74 | `ewd998/SmokeEWD998_SC` | `bfs` | PASS (IronTLA-only) | `0` | 0 | 8.5 |
 | 75 | `FiniteMonotonic/MCCRDT` | `bfs` | PASS (IronTLA-only) | `13` | 25,000 | 5,609.4 |
@@ -345,7 +345,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 77 | `FiniteMonotonic/MCReplicatedLog` | `bfs` | PASS (IronTLA-only) | `0` | 1,363 | 21.2 |
 | 78 | `FlashProtocol/MCFlashWithMutex` | `bfs` | PASS (TLC parity) | `0` | 2,024 | 77.3 |
 | 79 | `FlashProtocol/MCFlashWithMutexLive` | `bfs` | PASS (manifest parity) | `0` | 8,096 | 2,481.4 |
-| 80 | `GameOfLife/GameOfLife` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 80 | `GameOfLife/GameOfLife` | `bfs` | PASS (manifest parity) | `0` | 65,536 | 41,723.2 |
 | 81 | `GermanProtocol/MCGermanCMPWithMutex` | `bfs` | PASS (TLC parity) | `0` | 1,107 | 15.2 |
 | 82 | `GermanProtocol/MCGermanControl` | `bfs` | PASS (TLC parity) | `0` | 735 | 18.1 |
 | 83 | `GermanProtocol/MCGermanData` | `bfs` | PASS (TLC parity) | `0` | 852 | 119.8 |
@@ -354,38 +354,38 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 86 | `glowingRaccoon/stages` | `bfs` | PASS (TLC parity) | `0` | 83 | 10.0 |
 | 87 | `Huang/Huang` | `bfs` | PASS (IronTLA-only) | `0` | 81,256 | 3,352.4 |
 | 88 | `KeyValueStore/MCKVsnap` | `bfs` | PASS (IronTLA-only) | `13` | 32,293 | 10,470.5 |
-| 89 | `KeyValueStore/MCKVSSafetyLarge` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 90 | `KeyValueStore/MCKVSSafetyMedium` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 91 | `KeyValueStore/MCKVSSafetySmall` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 89 | `KeyValueStore/MCKVSSafetyLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 7h16m) |
+| 90 | `KeyValueStore/MCKVSSafetyMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 4m30s) |
+| 91 | `KeyValueStore/MCKVSSafetySmall` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 40s) |
 | 92 | `KnuthYao/SimKnuthYao` | `generate` | PASS (completed) | `0` | 27 | 10.1 |
-| 93 | `lamport_mutex/MCLamportMutex` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 93 | `lamport_mutex/MCLamportMutex` | `bfs` | PASS (manifest parity) | `0` | 724,274 | 14,812.3 |
 | 94 | `LearnProofs/MCFindHighest` | `bfs` | PASS (manifest parity) | `0` | 742 | 33.7 |
-| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 95 | `LeastCircularSubstring/MCLeastCircularSubstringMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
 | 96 | `LeastCircularSubstring/MCLeastCircularSubstringSmall` | `bfs` | PASS (TLC parity) | `0` | 8,554 | 642.6 |
 | 97 | `locks_auxiliary_vars/Lock` | `bfs` | PASS (manifest parity) | `0` | 12 | 8.2 |
 | 98 | `locks_auxiliary_vars/LockHS` | `bfs` | PASS (IronTLA-only) | `0` | 28 | 9.0 |
 | 99 | `locks_auxiliary_vars/Peterson` | `bfs` | PASS (manifest parity) | `0` | 42 | 10.7 |
 | 100 | `LoopInvariance/MCBinarySearch` | `bfs` | PASS (manifest parity) | `0` | 27,953 | 1,715.3 |
-| 101 | `LoopInvariance/MCQuicksort` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 101 | `LoopInvariance/MCQuicksort` | `bfs` | PASS (manifest parity) | `0` | 4,548 | 1,431.5 |
 | 102 | `Majority/MCMajority` | `bfs` | PASS (TLC parity) | `0` | 2,733 | 16.1 |
 | 103 | `MisraReachability/MCParReach` | `bfs` | PASS (manifest parity) | `0` | 393 | 58.8 |
-| 104 | `MisraReachability/MCReachabilityTestAllGraphs` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 105 | `MisraReachability/MCReachabilityTestRandomGraphs` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 104 | `MisraReachability/MCReachabilityTestAllGraphs` | `bfs` | PASS (manifest parity) | `0` | 0 | 30,317.4 |
+| 105 | `MisraReachability/MCReachabilityTestRandomGraphs` | `bfs` | PASS (manifest parity) | `0` | 0 | 13,607.2 |
 | 106 | `MisraReachability/MCReachable` | `bfs` | PASS (completed) | `0` | 8 | 86.9 |
 | 107 | `MissionariesAndCannibals/MissionariesAndCannibals` | `bfs` | PASS (TLC parity) | `12` | 61 | 8.8 |
 | 108 | `Moving_Cat_Puzzle/CatEvenBoxes` | `bfs` | PASS (TLC parity) | `0` | 48 | 8.9 |
 | 109 | `Moving_Cat_Puzzle/CatOddBoxes` | `bfs` | PASS (TLC parity) | `0` | 30 | 5.0 |
 | 110 | `MultiCarElevator/ElevatorLivenessLarge` | `bfs` | PASS (completed) | `0` | 50,653 | 5,458.4 |
 | 111 | `MultiCarElevator/ElevatorLivenessMedium` | `bfs` | PASS (manifest parity) | `0` | 4,122 | 143.6 |
-| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 113 | `MultiCarElevator/ElevatorSafetyMedium` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 10m) |
+| 113 | `MultiCarElevator/ElevatorSafetyMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 3m) |
 | 114 | `MultiCarElevator/ElevatorSafetySmall` | `bfs` | PASS (TLC parity) | `0` | 4,122 | 59.1 |
-| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 116 | `MultiPaxos-SMR/MultiPaxos_MC_small` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 7m53s) |
+| 116 | `MultiPaxos-SMR/MultiPaxos_MC_small` | `bfs` | PASS (manifest parity) | `0` | 343,796 | 19,330.8 |
 | 117 | `N-Queens/Queens.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.8 |
 | 118 | `N-Queens/QueensPluscal.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.5 |
-| 119 | `NanoBlockchain/MCNanoLarge` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 120 | `NanoBlockchain/MCNanoMedium` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 119 | `NanoBlockchain/MCNanoLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 20m) |
+| 120 | `NanoBlockchain/MCNanoMedium` | `bfs` | PASS (manifest parity) | `0` | 530,587 | 19,305.5 |
 | 121 | `NanoBlockchain/MCNanoSmall` | `bfs` | PASS (TLC parity) | `0` | 3,003 | 65.8 |
 | 122 | `nbacc_ray97/nbacc_ray97` | `bfs` | PASS (TLC parity) | `0` | 3,016 | 52.6 |
 | 123 | `nbacg_guer01/nbacg_guer01` | `bfs` | PASS (TLC parity) | `0` | 24,922 | 474.9 |
@@ -393,7 +393,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 125 | `Paxos/MCPaxos` | `bfs` | PASS (manifest parity) | `0` | 25 | 11.0 |
 | 126 | `Paxos/MCVoting` | `bfs` | PASS (manifest parity) | `0` | 77 | 18.0 |
 | 127 | `PaxosHowToWinATuringAward/MCConsensus` | `bfs` | PASS (manifest parity) | `0` | 4 | 10.8 |
-| 128 | `PaxosHowToWinATuringAward/MCPaxosSmall` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 128 | `PaxosHowToWinATuringAward/MCPaxosSmall` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
 | 129 | `PaxosHowToWinATuringAward/MCPaxosTiny` | `bfs` | PASS (manifest parity) | `0` | 3,921 | 1,726.3 |
 | 130 | `PaxosHowToWinATuringAward/MCVoting` | `bfs` | PASS (manifest parity) | `0` | 6,752 | 1,640.0 |
 | 131 | `Prisoners/Prisoners` | `bfs` | PASS (TLC parity) | `0` | 214 | 9.8 |
@@ -408,19 +408,19 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 140 | `SimplifiedFastPaxos/Paxos` | `bfs` | PASS (TLC parity) | `0` | 1,207 | 67.6 |
 | 141 | `SingleLaneBridge/MC` | `bfs` | PASS (manifest parity) | `0` | 3,605 | 422.1 |
 | 142 | `SlidingPuzzles/SlidingPuzzles` | `bfs` | PASS (TLC parity) | `12` | 24,005 | 2,787.6 |
-| 143 | `SlushProtocol/SlushLarge` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
-| 144 | `SlushProtocol/SlushMedium` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 143 | `SlushProtocol/SlushLarge` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 50m) |
+| 144 | `SlushProtocol/SlushMedium` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
 | 145 | `SlushProtocol/SlushSmall` | `bfs` | PASS (manifest parity) | `0` | 274,678 | 6,468.2 |
 | 146 | `spanning/MC_spanning` | `bfs` | PASS (TLC parity) | `12` | 5 | 13.5 |
 | 147 | `SpanningTree/SpanTree` | `bfs` | PASS (TLC parity) | `0` | 1,236 | 33.8 |
 | 148 | `SpanningTree/SpanTreeRandom` | `bfs` | PASS (completed) | `0` | 48,072 | 4,260.8 |
 | 149 | `SpanningTree/SpanTreeTest4Nodes` | `bfs` | PASS (TLC parity) | `0` | 3,984 | 186.1 |
-| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 150 | `SpanningTree/SpanTreeTest5Nodes` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 151 | `SpecificationRefinement/abstract` | `bfs` | PASS (TLC parity) | `0` | 4 | 7.9 |
 | 152 | `SpecificationRefinement/bad` | `bfs` | PASS (TLC parity) | `13` | 12 | 6.2 |
 | 153 | `SpecificationRefinement/good` | `bfs` | PASS (TLC parity) | `0` | 9 | 6.7 |
 | 154 | `SpecifyingSystems/AdvancedExamples/MCInnerSequential` | `bfs` | PASS (TLC parity) | `0` | 3,528 | 47.1 |
-| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m30s) |
 | 156 | `SpecifyingSystems/AsynchronousInterface/AsynchInterface` | `bfs` | PASS (TLC parity) | `0` | 12 | 7.3 |
 | 157 | `SpecifyingSystems/AsynchronousInterface/Channel` | `bfs` | PASS (TLC parity) | `0` | 12 | 5.9 |
 | 158 | `SpecifyingSystems/AsynchronousInterface/PrintValues` | `bfs` | PASS (TLC parity) | `0` | 0 | 7.2 |
@@ -447,10 +447,10 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 179 | `TeachingConcurrency/Simple` | `bfs` | PASS (manifest parity) | `0` | 723 | 12.3 |
 | 180 | `TeachingConcurrency/SimpleRegular` | `bfs` | PASS (manifest parity) | `0` | 277,726 | 9,910.3 |
 | 181 | `TLC/TestGraphs` | `bfs` | PASS (IronTLA-only) | `13` | 1 | 8.3 |
-| 182 | `TLC/TestMCReachability` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 182 | `TLC/TestMCReachability` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: unknown) |
 | 183 | `tower_of_hanoi/Hanoi.toolbox/Model_1/MC` | `bfs` | PASS (TLC parity) | `12` | 233 | 36.4 |
 | 184 | `transaction_commit/2PCwithBTM` | `bfs` | PASS (TLC parity) | `0` | 1,245 | 13.9 |
-| 185 | `transaction_commit/PaxosCommit` | `bfs` | EXPLORING (>15s) | — | — | >15,000 |
+| 185 | `transaction_commit/PaxosCommit` | `bfs` | PASS (manifest parity) | `0` | 1,321,761 | 52,207.2 |
 | 186 | `transaction_commit/TCommit` | `bfs` | PASS (TLC parity) | `0` | 34 | 9.7 |
 | 187 | `transaction_commit/TwoPhase` | `bfs` | PASS (TLC parity) | `0` | 288 | 10.1 |
 | 188 | `TransitiveClosure/TransitiveClosure` | `bfs` | PASS (TLC parity) | `0` | 0 | 5,406.2 |
