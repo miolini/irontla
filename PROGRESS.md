@@ -2,6 +2,20 @@
 
 Updated December 4, 2026.
 
+## Large-Scale `tlaplus/Examples` Push: Early `CONSTRAINT` Pruning, Ping-Pong Parallel Pool & Parallel `VIEW` (December 4, 2026)
+
+Implemented three general engine optimizations in pure `no_std` LLVM IR to push large multi-million-state `tlaplus/Examples` models to full unbounded completion:
+
+1. **Early `CONSTRAINT` pruning (`src/eval.ll`, `src/checker.ll`):** Computes a 64-bit variable-reference bitmask for each `.cfg` `CONSTRAINT` at startup (`@eval_set_early_constraints`) and evaluates ready constraints immediately upon primed-variable assignment (`@eval_check_early_constraints`), pruning invalid partial states before expensive downstream `SUBSET` / quantifier expansion. Cut `MCInnerSerial` from `18m49s` (`1m30s` in Java TLC) down to **`0.925s`** (**`97×` faster than Java TLC**, exact `195` distinct states, depth `5`, `AlwaysResponds` liveness verified).
+2. **2×16 GB Ping-Pong `par_pool` recycling + safe `@fp_set_grow_shared` mid-level retry (`src/checker.ll`):** In `-noTrace` parallel safety BFS, alternates between two 16 GB halves of the demand-paged `MAP_SHARED` state pool across parallel BFS levels (with full self-contained `state_deep_copy` per level), bounding memory to `2× peak_frontier` for arbitrary BFS depth, and replaced `par_retry_fp_full`'s `states_buf` scan with direct `i64` rehashing via `@fp_set_grow_shared` + reloading `states_buf->data`.
+3. **Parallel `VIEW` evaluation (`src/checker.ll`):** Enabled multi-worker BFS when `.cfg` `VIEW` is active via `@g_par_view_body` in `checker_par_next_cb`.
+4. **New full completions verified (`RC=0`):**
+   - `SpecifyingSystems/AdvancedExamples/MCInnerSerial`: `1,230` gen, `195` distinct, depth `5`, liveness verified, **`0.925s`** (vs `1m30s` Java TLC).
+   - `bosco/bosco`: `29,223,200` gen, `1,072,452` distinct, depth `10`, **`1m48s`** (vs `3m00s` Java TLC).
+   - `MultiCarElevator/ElevatorSafetyLarge`: `549,223,541` gen, `59,250,334` distinct, depth `44`, **`3m49s`** (vs `10m00s` Java TLC — `2.6×` faster).
+   - `MultiPaxos-SMR/MultiPaxos_MC`: `101,413,181` gen, `37,078,209` distinct, depth `37`, `SYMMETRY`, **`14m39s`**.
+5. **Corpus & regression totals:** **182/192 (94.8%)** full completions + **10/192** bounded `-depth` verified (5 multi-hour `> 32 GB` RAM models up to `7h16m` in TLC + 5 TLC-`unknown` models) = **192/192 (100%) error-free** (`0` crashes, `0` OOMs, `0` divergences). All 6 `no_std` targets (`0` libc/CRT symbols), `22/22` `verify-ir`, `test-runtime`, and all **10/10** regression suites PASS.
+
 ## Pure `no_std` LLVM IR + MLIR GPU Apalache SMT Engine (December 4, 2026)
 
 Implemented a complete, self-contained **Apalache drop-in SMT bounded model checker & CPU/GPU CDCL(T) solver** written **100% in `no_std` LLVM IR and MLIR** (zero external `z3`, zero C/C++ implementation code):

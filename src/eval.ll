@@ -593,6 +593,11 @@ entry:
 @g_stream_count     = internal global i64 0
 @g_stream_stop      = internal global i32 0
 @g_stream_err       = internal global i32 0
+@g_ec_mod           = internal global ptr null, align 8
+@g_ec_cnt           = internal global i64 0, align 8
+@g_ec_nodes         = internal global [16 x ptr] zeroinitializer, align 8
+@g_ec_masks         = internal global [16 x i64] zeroinitializer, align 8
+declare i64 @llvm.cttz.i64(i64, i1)
 
 define internal ptr @loc_swap(i32 %sym, ptr %new_val) alwaysinline {
 entry:
@@ -15979,7 +15984,12 @@ sc_eq_store:
 
 sc_eq_st:
   store ptr %h_rval, ptr %hslot, align 8
-  br label %sc_recurse_same
+  %sc_ec = call i32 @eval_check_early_constraints(ptr %arena, ptr %cur_partial, i32 %h_vidx)
+  %sc_ec_ok = icmp ne i32 %sc_ec, 0
+  br i1 %sc_ec_ok, label %sc_recurse_same, label %sc_eq_prune
+sc_eq_prune:
+  store ptr null, ptr %hslot, align 8
+  ret i32 0
 
 sc_eq_cmp:
   %heq = call i32 @val_eq(ptr %hexist, ptr %h_rval)
@@ -16126,6 +16136,210 @@ ret_err:
 ; Core Nondeterministic Action / Init Evaluator:
 ; @eval_action(arena, env, node, cur_partial, is_init, out_list) -> i32 (0=ok, -1=err)
 ; -----------------------------------------------------------------------------
+; Collect 64-bit mask of state variables referenced by an expression AST.
+; Returns -1 if any primed var or var_idx >= 63 is encountered.
+define internal i64 @eval_collect_var_mask(ptr %mod, ptr %node, i32 %depth) {
+entry:
+  %is_n = icmp eq ptr %node, null
+  %too_d = icmp sgt i32 %depth, 24
+  %stop = or i1 %is_n, %too_d
+  br i1 %stop, label %ret_0, label %sw
+ret_0:
+  ret i64 0
+ret_bad:
+  ret i64 -1
+sw:
+  %nd = add i32 %depth, 1
+  %k = load i32, ptr %node, align 4
+  %is_pr = icmp eq i32 %k, 5
+  br i1 %is_pr, label %ret_bad, label %chk_id
+chk_id:
+  %is_id = icmp eq i32 %k, 4
+  br i1 %is_id, label %do_id, label %walk_ch
+do_id:
+  %p_s = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %p_s, align 4
+  %vi = call i32 @module_find_var(ptr %mod, i32 %sym)
+  %is_v = icmp sge i32 %vi, 0
+  br i1 %is_v, label %is_var, label %chk_op
+is_var:
+  %ok63 = icmp slt i32 %vi, 63
+  br i1 %ok63, label %mk_bit, label %ret_bad
+mk_bit:
+  %vi64 = zext i32 %vi to i64
+  %bit = shl i64 1, %vi64
+  ret i64 %bit
+chk_op:
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %has_op = icmp ne ptr %op, null
+  br i1 %has_op, label %rec_op, label %ret_0
+rec_op:
+  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %p_ob, align 8
+  %rm = call i64 @eval_collect_var_mask(ptr %mod, ptr %ob, i32 %nd)
+  ret i64 %rm
+walk_ch:
+  %p_c0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %p_c0, align 8
+  %p_c1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %p_c1, align 8
+  %p_c2 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %p_c2, align 8
+  %m0 = call i64 @eval_collect_var_mask(ptr %mod, ptr %c0, i32 %nd)
+  %b0 = icmp slt i64 %m0, 0
+  br i1 %b0, label %ret_bad, label %wc1
+wc1:
+  %m1 = call i64 @eval_collect_var_mask(ptr %mod, ptr %c1, i32 %nd)
+  %b1 = icmp slt i64 %m1, 0
+  br i1 %b1, label %ret_bad, label %wc2
+wc2:
+  %m2 = call i64 @eval_collect_var_mask(ptr %mod, ptr %c2, i32 %nd)
+  %b2 = icmp slt i64 %m2, 0
+  br i1 %b2, label %ret_bad, label %wc_items
+wc_items:
+  %m01 = or i64 %m0, %m1
+  %m012 = or i64 %m01, %m2
+  %is_22 = icmp eq i32 %k, 22
+  %is_42 = icmp eq i32 %k, 42
+  %skip_it = or i1 %is_22, %is_42
+  br i1 %skip_it, label %ret_m, label %do_items
+do_items:
+  %p_its = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %its = load ptr, ptr %p_its, align 8
+  %p_cnt = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %p_cnt, align 8
+  %has_it = icmp ne ptr %its, null
+  %pos_c = icmp sgt i64 %cnt, 0
+  %ok_it = and i1 %has_it, %pos_c
+  br i1 %ok_it, label %it_loop, label %ret_m
+it_loop:
+  %i = phi i64 [ 0, %do_items ], [ %ni, %it_next ]
+  %acc = phi i64 [ %m012, %do_items ], [ %nacc, %it_next ]
+  %done = icmp sge i64 %i, %cnt
+  br i1 %done, label %ret_acc, label %it_body
+it_body:
+  %ip = getelementptr inbounds ptr, ptr %its, i64 %i
+  %sub = load ptr, ptr %ip, align 8
+  %sm = call i64 @eval_collect_var_mask(ptr %mod, ptr %sub, i32 %nd)
+  %sb = icmp slt i64 %sm, 0
+  br i1 %sb, label %ret_bad, label %it_next
+it_next:
+  %nacc = or i64 %acc, %sm
+  %ni = add i64 %i, 1
+  br label %it_loop
+ret_acc:
+  ret i64 %acc
+ret_m:
+  ret i64 %m012
+}
+
+define void @eval_set_early_constraints(ptr %mod, ptr %cfg) {
+entry:
+  store ptr %mod, ptr @g_ec_mod, align 8
+  store i64 0, ptr @g_ec_cnt, align 8
+  %is_n = icmp eq ptr %cfg, null
+  br i1 %is_n, label %done, label %load_c
+load_c:
+  %p_cs = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 10
+  %cs = load ptr, ptr %p_cs, align 8
+  %p_nc = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
+  %nc = load i64, ptr %p_nc, align 8
+  %has = icmp sgt i64 %nc, 0
+  br i1 %has, label %loop, label %done
+loop:
+  %i = phi i64 [ 0, %load_c ], [ %ni, %next ]
+  %out_k = phi i64 [ 0, %load_c ], [ %nok, %next ]
+  %d1 = icmp sge i64 %i, %nc
+  %d2 = icmp sge i64 %out_k, 16
+  %dd = or i1 %d1, %d2
+  br i1 %dd, label %fin, label %body
+body:
+  %sp = getelementptr inbounds i32, ptr %cs, i64 %i
+  %sym = load i32, ptr %sp, align 4
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %has_op = icmp ne ptr %op, null
+  br i1 %has_op, label %chk_m, label %next
+chk_m:
+  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %p_ob, align 8
+  %mask = call i64 @eval_collect_var_mask(ptr %mod, ptr %ob, i32 0)
+  %valid = icmp sgt i64 %mask, 0
+  br i1 %valid, label %add_c, label %next
+add_c:
+  %np = getelementptr inbounds [16 x ptr], ptr @g_ec_nodes, i64 0, i64 %out_k
+  %mp = getelementptr inbounds [16 x i64], ptr @g_ec_masks, i64 0, i64 %out_k
+  store ptr %ob, ptr %np, align 8
+  store i64 %mask, ptr %mp, align 8
+  %ok1 = add i64 %out_k, 1
+  br label %next
+next:
+  %nok = phi i64 [ %out_k, %body ], [ %out_k, %chk_m ], [ %ok1, %add_c ]
+  %ni = add i64 %i, 1
+  br label %loop
+fin:
+  store i64 %out_k, ptr @g_ec_cnt, align 8
+  br label %done
+done:
+  ret void
+}
+
+define internal i32 @eval_check_early_constraints(ptr %arena, ptr %partial, i32 %var_idx) {
+entry:
+  %cnt = load i64, ptr @g_ec_cnt, align 8
+  %has = icmp sgt i64 %cnt, 0
+  %ok_v = icmp slt i32 %var_idx, 63
+  %go = and i1 %has, %ok_v
+  br i1 %go, label %prep, label %ret_1
+prep:
+  %v64 = zext i32 %var_idx to i64
+  %vbit = shl i64 1, %v64
+  %vals = load ptr, ptr %partial, align 8
+  %mod = load ptr, ptr @g_ec_mod, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %prep ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %cnt
+  br i1 %done, label %ret_1, label %body
+body:
+  %mp = getelementptr inbounds [16 x i64], ptr @g_ec_masks, i64 0, i64 %i
+  %mask = load i64, ptr %mp, align 8
+  %touches = and i64 %mask, %vbit
+  %hit = icmp ne i64 %touches, 0
+  br i1 %hit, label %chk_ready, label %next
+chk_ready:
+  br label %rloop
+rloop:
+  %rem = phi i64 [ %mask, %chk_ready ], [ %nrem, %rstep ]
+  %rdone = icmp eq i64 %rem, 0
+  br i1 %rdone, label %eval_c, label %rstep
+rstep:
+  %bit_idx = call i64 @llvm.cttz.i64(i64 %rem, i1 true)
+  %vp = getelementptr inbounds ptr, ptr %vals, i64 %bit_idx
+  %vv = load ptr, ptr %vp, align 8
+  %is_ass = icmp ne ptr %vv, null
+  %clr = sub i64 %rem, 1
+  %nrem = and i64 %rem, %clr
+  br i1 %is_ass, label %rloop, label %next
+eval_c:
+  %np = getelementptr inbounds [16 x ptr], ptr @g_ec_nodes, i64 0, i64 %i
+  %cnode = load ptr, ptr %np, align 8
+  %cenv = alloca %Env, align 8
+  call ptr @rt_memset(ptr %cenv, i8 0, i64 48)
+  store ptr %mod, ptr %cenv, align 8
+  %p_cs = getelementptr inbounds %Env, ptr %cenv, i32 0, i32 1
+  store ptr %partial, ptr %p_cs, align 8
+  %ok = call i32 @eval_bool(ptr %arena, ptr %cenv, ptr %cnode)
+  %is_f = icmp eq i32 %ok, 0
+  br i1 %is_f, label %ret_0, label %next
+next:
+  %ni = add i64 %i, 1
+  br label %loop
+ret_1:
+  ret i32 1
+ret_0:
+  ret i32 0
+}
+
 define internal i32 @eval_action(ptr %arena, ptr %env, ptr %node, ptr %cur_partial, i32 %is_init, ptr %out_list) {
 entry:
   %ea_is_str = icmp eq ptr %out_list, null
@@ -16241,6 +16455,10 @@ ab_eq_lchk:
 
 ab_eq_lstore:
   store ptr %rval1, ptr %lslot, align 8
+  %ec_l = call i32 @eval_check_early_constraints(ptr %arena, ptr %cur_partial, i32 %lv_idx)
+  %ec_lok = icmp ne i32 %ec_l, 0
+  br i1 %ec_lok, label %ab_eq_lemit, label %ret_ok
+ab_eq_lemit:
   %er_l = call i32 @eval_emit_or_push(ptr %arena, ptr %out_list, ptr %cur_partial, i32 %line)
   ret i32 %er_l
 
@@ -16270,6 +16488,10 @@ ab_eq_reval:
 
 ab_eq_rstore:
   store ptr %lval2, ptr %rslot, align 8
+  %ec_r = call i32 @eval_check_early_constraints(ptr %arena, ptr %cur_partial, i32 %rv_idx)
+  %ec_rok = icmp ne i32 %ec_r, 0
+  br i1 %ec_rok, label %ab_eq_remit, label %ret_ok
+ab_eq_remit:
   %er_r = call i32 @eval_emit_or_push(ptr %arena, ptr %out_list, ptr %cur_partial, i32 %line)
   ret i32 %er_r
 

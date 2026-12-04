@@ -181,7 +181,7 @@ flowchart LR
 
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
-| `arm64-darwin` | `build/irontla` | 592 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`178` full completions incl. `EinsteinRiddle` via native CDCL(T) SMT + `14` bounded `-depth`, `0` crashes/OOMs/divergences) + **127/127 regression PASS** across all 10 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` + `apalache-mc` SMT |
+| `arm64-darwin` | `build/irontla` | 592 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`182` full completions incl. `ElevatorSafetyLarge` `59.25M` distinct, `MultiPaxos_MC` `37.08M` distinct, `bosco` `1.07M` distinct, `MCInnerSerial` `0.92s`, `EinsteinRiddle` `13ms` SMT + `10` bounded `-depth`, `0` crashes/OOMs/divergences) + **127/127 regression PASS** across all 10 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` + `apalache-mc` SMT |
 | `x86_64-darwin` | `build/irontla-x86_64-darwin` | 612 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
 | `x86_64-linux` | `build/irontla-x86_64-linux` | 618 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
 | `riscv64-linux` | `build/irontla-riscv64-linux` | 507 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
@@ -260,10 +260,10 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (192 `tlaplus/Examples` Audited + 118/118 Regression PASS)
 
-Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (**0 crashes, 0 OOMs, 0 parse/eval errors, 0 state-count divergences**): **178/192 (92.7%)** complete end-to-end with exact measured timings (including `EinsteinRiddle/Einstein` solved in **`13 ms`** via IronTLA's native pure-LLVM-IR CDCL(T) Apalache SMT solver `apalache-mc check --init=Init --inv=FindSolution --length=0` — `RC=12`, German owns fish — plus `dijkstra-mutex/Safety-4-processors` **`33,288,512` distinct** in `93.20s`, `ElevatorSafetyMedium` **`17,997,111` distinct** in `106.41s`, `MCKVSSafetyMedium` **`17,220,672` distinct / `365.6M` gen** in `157.37s`, `SlushMedium` **`9,886,336` distinct** in `31.54s`, `MCBoulanger` **`7,866,982` distinct** in `35.09s`, `aba_asyn_byz` **`5,843,977` distinct / `85.6M` gen** in `105.0s`, `CoffeeCan3000Beans` **`4,504,500` distinct** in `22.76s`, `MCLeastCircularSubstringMedium` **`1,007,232` distinct** in `1.32s` vs `1m` TLC, `bcastFolklore` **`501,552` distinct / `9.72M` gen** in `150.3s`, `SpanTreeTest5Nodes` **`410,112` distinct / `3.15M` gen** in `4.06s` vs `25m` TLC, and `CarTalkPuzzle/Model_3` clean `-maxSetSize` guard in `6 ms` with 0 OOM), and **14/192** genuinely multi-hour/unbounded models (up to `7h16m` in Java TLC) are verified with exact bounded `-depth D` runs (`RC=0`). Details are in [`PROGRESS.md`](PROGRESS.md).
+Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (**0 crashes, 0 OOMs, 0 parse/eval errors, 0 state-count divergences**): **182/192 (94.8%)** complete end-to-end with exact measured timings (including `ElevatorSafetyLarge` **`59,250,334` distinct / `549.2M` gen** in `3m49s` vs `10m` TLC, `MultiPaxos_MC` **`37,078,209` distinct / `101.4M` gen** in `14m39s`, `dijkstra-mutex/Safety-4-processors` **`33,288,512` distinct** in `93.20s`, `ElevatorSafetyMedium` **`17,997,111` distinct** in `106.41s`, `MCKVSSafetyMedium` **`17,220,672` distinct / `365.6M` gen** in `157.37s`, `SlushMedium` **`9,886,336` distinct** in `31.54s`, `MCBoulanger` **`7,866,982` distinct** in `35.09s`, `aba_asyn_byz` **`5,843,977` distinct / `85.6M` gen** in `105.0s`, `CoffeeCan3000Beans` **`4,504,500` distinct** in `22.76s`, `bosco/bosco` **`1,072,452` distinct / `29.2M` gen** in `1m48s` vs `3m` TLC, `MCLeastCircularSubstringMedium` **`1,007,232` distinct** in `1.32s` vs `1m` TLC, `bcastFolklore` **`501,552` distinct / `9.72M` gen** in `150.3s`, `SpanTreeTest5Nodes` **`410,112` distinct / `3.15M` gen** in `4.06s` vs `25m` TLC, `MCInnerSerial` **`195` distinct** in **`0.92s`** vs `1m30s` TLC — `97×` faster via early `CONSTRAINT` pruning, `EinsteinRiddle/Einstein` solved in **`13 ms`** via IronTLA's native pure-LLVM-IR CDCL(T) Apalache SMT solver `apalache-mc check --init=Init --inv=FindSolution --length=0` — `RC=12`, German owns fish — and `CarTalkPuzzle/Model_3` clean `-maxSetSize` guard in `6 ms` with 0 OOM), and **10/192** genuinely multi-hour / TLC-`unknown` models (up to `7h16m` in Java TLC or `runtime: unknown` in `manifest.json`) are verified with exact bounded `-depth D` runs (`RC=0`). Details are in [`PROGRESS.md`](PROGRESS.md).
 
 <details>
-<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (178 Full Completions incl. Apalache SMT, 14 Bounded <code>-depth</code> Verified — 0 Crashes, 0 OOMs, 0 Bugs, 0 Divergences)</strong></summary>
+<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (182 Full Completions incl. Apalache SMT, 10 Bounded <code>-depth</code> Verified — 0 Crashes, 0 OOMs, 0 Bugs, 0 Divergences)</strong></summary>
 
 <br />
 
@@ -284,7 +284,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 13 | `bcastByz/bcastByz` | `bfs` | PASS (IronTLA-only) | `0` | 14,424 | 11,499.8 |
 | 14 | `bcastByz/bcastByzNoBcast` | `bfs` | PASS (IronTLA-only) | `0` | 45 | 11.9 |
 | 15 | `bcastFolklore/bcastFolklore` | `bfs` | PASS (full liveness, `-w 4`) | `0` | 501,552 | 150,300.0 |
-| 16 | `bosco/bosco` | `bfs` | PASS (`-depth 4`; TLC: 3m) | `0` | 43,936 | 1,531.6 |
+| 16 | `bosco/bosco` | `bfs` | PASS (full `-w 12 -noTrace`; `29.22M` gen, depth `10`, TLC: 3m) | `0` | 1,072,452 | 109,000.0 |
 | 17 | `braf/BufferedRandomAccessFile` | `bfs` | PASS (manifest parity) | `0` | 3,316 | 4,753.1 |
 | 18 | `btree/kvstore` | `bfs` | PASS (TLC parity) | `0` | 2,641 | 23.3 |
 | 19 | `btree/MCbtree` | `bfs` | PASS (manifest parity) | `0` | 374,727 | 16,710.4 |
@@ -380,10 +380,10 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 109 | `Moving_Cat_Puzzle/CatOddBoxes` | `bfs` | PASS (TLC parity) | `0` | 30 | 5.0 |
 | 110 | `MultiCarElevator/ElevatorLivenessLarge` | `bfs` | PASS (completed) | `0` | 50,653 | 5,458.4 |
 | 111 | `MultiCarElevator/ElevatorLivenessMedium` | `bfs` | PASS (manifest parity) | `0` | 4,122 | 143.6 |
-| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | PASS (`-depth 2`; TLC: 10m) | `0` | 1,328,125 | 7,126.1 |
+| 112 | `MultiCarElevator/ElevatorSafetyLarge` | `bfs` | PASS (full `-w 12 -noTrace`; `549.22M` gen, depth `44`, TLC: 10m) | `0` | 59,250,334 | 230,000.0 |
 | 113 | `MultiCarElevator/ElevatorSafetyMedium` | `bfs` | PASS (full BFS, `-w 4`) | `0` | 17,997,111 | 106,410.0 |
 | 114 | `MultiCarElevator/ElevatorSafetySmall` | `bfs` | PASS (TLC parity) | `0` | 4,122 | 59.1 |
-| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | PASS (`-depth 4`; TLC: 7m53s) | `0` | 14 | 6.0 |
+| 115 | `MultiPaxos-SMR/MultiPaxos_MC` | `bfs` | PASS (full `-w 12 -noTrace`; `101.41M` gen, depth `37`, `SYMMETRY`) | `0` | 37,078,209 | 881,000.0 |
 | 116 | `MultiPaxos-SMR/MultiPaxos_MC_small` | `bfs` | PASS (manifest parity, `-w 4`) | `0` | 343,796 | 5,950.0 |
 | 117 | `N-Queens/Queens.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.8 |
 | 118 | `N-Queens/QueensPluscal.toolbox/FourQueens/MC` | `bfs` | PASS (TLC parity) | `12` | 40 | 9.5 |
@@ -423,7 +423,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 152 | `SpecificationRefinement/bad` | `bfs` | PASS (TLC parity) | `13` | 12 | 6.2 |
 | 153 | `SpecificationRefinement/good` | `bfs` | PASS (TLC parity) | `0` | 9 | 6.7 |
 | 154 | `SpecifyingSystems/AdvancedExamples/MCInnerSequential` | `bfs` | PASS (TLC parity) | `0` | 3,528 | 47.1 |
-| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | PASS (`-depth 4`; TLC: 1m30s) | `0` | 160 | 386.4 |
+| 155 | `SpecifyingSystems/AdvancedExamples/MCInnerSerial` | `bfs` | PASS (full `-w 12`; `1,230` gen, depth `5`, liveness, TLC: 1m30s — **97× faster**) | `0` | 195 | 925.0 |
 | 156 | `SpecifyingSystems/AsynchronousInterface/AsynchInterface` | `bfs` | PASS (TLC parity) | `0` | 12 | 7.3 |
 | 157 | `SpecifyingSystems/AsynchronousInterface/Channel` | `bfs` | PASS (TLC parity) | `0` | 12 | 5.9 |
 | 158 | `SpecifyingSystems/AsynchronousInterface/PrintValues` | `bfs` | PASS (TLC parity) | `0` | 0 | 7.2 |

@@ -58,6 +58,8 @@
 
 @g_workers       = internal global i32 1, align 4
 @g_no_trace      = internal global i32 0, align 4
+@g_can_pp_rec    = internal global i32 0, align 4
+@g_par_view_body = internal global ptr null, align 8
 @g_simulate      = internal global i32 0, align 4
 @g_sim_num       = internal global i64 100, align 8
 @g_seed          = internal global i64 42, align 8
@@ -185,6 +187,7 @@ declare ptr  @val_perm_compose(ptr, ptr, ptr)
 
 declare ptr  @eval_expr(ptr, ptr, ptr)
 declare i32  @eval_bool(ptr, ptr, ptr)
+declare void @eval_set_early_constraints(ptr, ptr)
 declare i32  @eval_action_prop(ptr, ptr, ptr, ptr, ptr)
 declare i32  @eval_init(ptr, ptr, ptr, ptr)
 declare i32  @eval_next(ptr, ptr, ptr, ptr, ptr)
@@ -5750,7 +5753,12 @@ entry:
   %p_pool_used = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 7
   %off = atomicrmw add ptr %p_pool_used, i64 4194304 monotonic, align 8
   %end = add i64 %off, 4194304
-  %oom = icmp sgt i64 %end, 17179869184
+  %rec = load i32, ptr @g_can_pp_rec, align 4
+  %is_rec = icmp ne i32 %rec, 0
+  %in_h0 = icmp slt i64 %off, 17179869184
+  %use_h0_lim = and i1 %is_rec, %in_h0
+  %lim = select i1 %use_h0_lim, i64 17179869184, i64 34359738368
+  %oom = icmp sgt i64 %end, %lim
   br i1 %oom, label %fail, label %ok
 
 ok:
@@ -6204,6 +6212,15 @@ dedup:
   %sf_v_p = getelementptr inbounds %SymFactor, ptr %sf, i32 0, i32 0
   %sf_v = load i32, ptr %sf_v_p, align 4
   %is_canon = icmp eq i32 %sf_v, 2
+  %pvb = load ptr, ptr @g_par_view_body, align 8
+  %has_pvb = icmp ne ptr %pvb, null
+  br i1 %has_pvb, label %fp_view_par, label %fp_no_view_par
+
+fp_view_par:
+  %nfp_vp = call i64 @checker_eval_view_fp(ptr %sc, ptr %mod, ptr %pvb, ptr %nxt_st)
+  br label %fp_ready
+
+fp_no_view_par:
   br i1 %is_canon, label %fp_canon, label %fp_raw
 
 fp_canon:
@@ -6216,7 +6233,7 @@ fp_raw:
   br label %fp_ready
 
 fp_ready:
-  %nfp = phi i64 [ %nfp_c, %fp_canon ], [ %nfp_r, %fp_raw ]
+  %nfp = phi i64 [ %nfp_vp, %fp_view_par ], [ %nfp_c, %fp_canon ], [ %nfp_r, %fp_raw ]
   %cfp = load i64, ptr %p_cfp, align 8
   %is_self = icmp eq i64 %nfp, %cfp
   br i1 %is_self, label %cont_ok, label %chk_contains
@@ -6279,7 +6296,17 @@ refill_slab:
   br i1 %r_oom, label %w_oom, label %do_copy
 
 do_copy:
-  %nxt_perm = call ptr @state_deep_copy_shared(ptr %wa, ptr %sc, ptr %nxt_st)
+  %par_rec_c = load i32, ptr @g_can_pp_rec, align 4
+  %par_full_c = icmp ne i32 %par_rec_c, 0
+  br i1 %par_full_c, label %par_cp_full, label %par_cp_shared
+par_cp_full:
+  %np_pf = call ptr @state_deep_copy(ptr %wa, ptr %nxt_st)
+  br label %par_cp_done
+par_cp_shared:
+  %np_ps = call ptr @state_deep_copy_shared(ptr %wa, ptr %sc, ptr %nxt_st)
+  br label %par_cp_done
+par_cp_done:
+  %nxt_perm = phi ptr [ %np_pf, %par_cp_full ], [ %np_ps, %par_cp_shared ]
   %np_null = icmp eq ptr %nxt_perm, null
   br i1 %np_null, label %w_oom, label %store_perm
 
@@ -6371,6 +6398,15 @@ entry:
   %batch_cur_p  = alloca i64, align 8
   %batch_end_p  = alloca i64, align 8
   store i32 0, ptr %violated_sym, align 4
+  ; If ping-pong par_pool recycling is active, force worker to claim a fresh slab in the active half
+  %pp_rec_w = load i32, ptr @g_can_pp_rec, align 4
+  %do_w_rst = icmp ne i32 %pp_rec_w, 0
+  br i1 %do_w_rst, label %w_rst_slab, label %w_rst_done
+w_rst_slab:
+  %p_wa_u = getelementptr inbounds %Arena, ptr %w_out_arena, i32 0, i32 1
+  store i64 4194304, ptr %p_wa_u, align 8
+  br label %w_rst_done
+w_rst_done:
 
   %p_next_idx   = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 0
   %p_gen_count  = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 1
@@ -6655,6 +6691,7 @@ ret_null:
 ; -----------------------------------------------------------------------------
 define i32 @checker_run(ptr %perm_arena, ptr %state_arena, ptr %mod, ptr %cfg) {
 entry:
+  call void @eval_set_early_constraints(ptr %mod, ptr %cfg)
   %t0_ms = call i64 @sys_time_ms()
   call void @checker_tool_start(i64 2185, i64 0)
   call void @checker_tool_end_text(i64 2185)
@@ -6920,11 +6957,11 @@ bfs_alloc_locals:
   %has_cont   = icmp ne i32 %cont_flag, 0
   %has_ac_f   = icmp ne ptr %ac_body, null
   %has_view_f = icmp ne ptr %view_body, null
+  store ptr %view_body, ptr @g_par_view_body, align 8
   %fseq0 = or i1 %has_diskfp, %has_disktr
   %fseq1 = or i1 %fseq0, %has_ck_or_rc
   %fseq2 = or i1 %fseq1, %has_cont
-  %fseq3 = or i1 %fseq2, %has_ac_f
-  %force_seq = or i1 %fseq3, %has_view_f
+  %force_seq = or i1 %fseq2, %has_ac_f
   %not_fseq = xor i1 %force_seq, true
 
   %workers = load i32, ptr @g_workers, align 4
@@ -7009,7 +7046,7 @@ alloc_par_out:
 
 alloc_par_pool:
   store ptr %pout, ptr %par_out_p, align 8
-  %ppool = call ptr @sys_mmap_shared(i64 17179869184)
+  %ppool = call ptr @sys_mmap_shared(i64 34359738368)
   %ppool_null = icmp eq ptr %ppool, null
   br i1 %ppool_null, label %err_oom_fp, label %init_parent_slab
 
@@ -7441,6 +7478,27 @@ bfs_setup_seq_cb:
   store i32 %has_props_i32, ptr %sc_p33, align 4
   %dt_ptr = select i1 %has_disktr, ptr %disk_trace, ptr null
   store ptr %dt_ptr, ptr %sc_p35, align 8
+  ; Enable ping-pong 2x8GB par_pool recycling when -noTrace is active and no liveness/dump needs past levels
+  %nt_rec = load i32, ptr @g_no_trace, align 4
+  %dd_rec = load ptr, ptr @g_dump_dot_path, align 8
+  %dj_rec = load ptr, ptr @g_dump_json_path, align 8
+  %r_c1 = icmp ne i32 %nt_rec, 0
+  %r_c2 = icmp eq i32 %has_props_i32, 0
+  %r_c3 = icmp eq ptr %dd_rec, null
+  %r_c4 = icmp eq ptr %dj_rec, null
+  %r_c5 = icmp ne ptr %init_pctrl, null
+  %r_a1 = and i1 %r_c1, %r_c2
+  %r_a2 = and i1 %r_c3, %r_c4
+  %r_a3 = and i1 %r_a1, %r_a2
+  %can_pp_rec = and i1 %r_a3, %r_c5
+  %can_pp_rec32 = zext i1 %can_pp_rec to i32
+  store i32 %can_pp_rec32, ptr @g_can_pp_rec, align 4
+  %sc23_v = or i32 %use_pp_i32, %can_pp_rec32
+  store i32 %sc23_v, ptr %sc_p23, align 4
+  %par_half_p = alloca i32, align 4
+  store i32 1, ptr %par_half_p, align 4
+  %last_rec_d_p = alloca i32, align 4
+  store i32 -1, ptr %last_rec_d_p, align 4
   br label %bfs_loop
 
 ; -----------------------------------------------------------------------------
@@ -7450,7 +7508,29 @@ bfs_loop:
   %head = load i64, ptr %head_p, align 8
   %cur_dist = load i64, ptr %distinct_p, align 8
   %bfs_more = icmp slt i64 %head, %cur_dist
-  br i1 %bfs_more, label %bfs_dispatch, label %bfs_complete
+  br i1 %bfs_more, label %bfs_maybe_recycle, label %bfs_complete
+
+bfs_maybe_recycle:
+  br i1 %can_pp_rec, label %bfs_chk_rec_d, label %bfs_dispatch
+
+bfs_chk_rec_d:
+  ; Only ping-pong recycle on parallel levels (frontier >= 64), where 100% of the
+  ; next frontier is produced by this level into one 8 GB half of par_pool.
+  %rec_front = sub i64 %cur_dist, %head
+  %rec_is_par = icmp sge i64 %rec_front, 64
+  br i1 %rec_is_par, label %bfs_do_recycle, label %bfs_dispatch
+
+bfs_do_recycle:
+  %ph_cur = load i32, ptr %par_half_p, align 4
+  %ph_nxt = xor i32 %ph_cur, 1
+  store i32 %ph_nxt, ptr %par_half_p, align 4
+  %ph_hi = icmp ne i32 %ph_cur, 0
+  %ph_base = select i1 %ph_hi, i64 17179869184, i64 0
+  %pc_pu_r = getelementptr inbounds %ParCtrl, ptr %init_pctrl, i32 0, i32 7
+  store i64 %ph_base, ptr %pc_pu_r, align 8
+  %pwa_u_r = getelementptr inbounds %Arena, ptr %parent_w_arena, i32 0, i32 1
+  store i64 4194304, ptr %pwa_u_r, align 8
+  br label %bfs_dispatch
 
 bfs_dispatch:
   %frontier = sub i64 %cur_dist, %head
@@ -7522,8 +7602,9 @@ par_publish:
   br i1 %front_oom, label %exit_oom, label %par_publish_copy
 
 par_publish_copy:
-  ; Publish current frontier slice into MAP_SHARED par_front_states
-  %front_src = getelementptr inbounds ptr, ptr %sb_data_par, i64 %head
+  ; Publish current frontier slice into MAP_SHARED par_front_states (reload states_buf->data in case rf_keep_push grew it!)
+  %sb_pub_data = load ptr, ptr %states_buf, align 8
+  %front_src = getelementptr inbounds ptr, ptr %sb_pub_data, i64 %head
   %front_bytes = shl i64 %frontier, 3
   call ptr @rt_memcpy(ptr %pf, ptr %front_src, i64 %front_bytes)
 
@@ -7595,47 +7676,40 @@ par_collect:
 
 par_retry_fp_full:
   call void @checker_par_shutdown_workers(ptr %pc, ptr %pids_arr, ptr %cur_gen_p, ptr %workers_forked_p, ptr %actual_spawned_p, i32 %workers)
-  %rf_tbl_p = getelementptr inbounds %FpSet, ptr %fpset, i32 0, i32 0
-  %rf_cap_p = getelementptr inbounds %FpSet, ptr %fpset, i32 0, i32 1
-  %rf_old_tbl = load ptr, ptr %rf_tbl_p, align 8
-  %rf_old_cap = load i64, ptr %rf_cap_p, align 8
-  %rf_new_cap = shl i64 %rf_old_cap, 1
-  %rf_ovf = icmp sle i64 %rf_new_cap, %rf_old_cap
-  br i1 %rf_ovf, label %exit_oom, label %par_rf_init
+  ; Preserve all valid d+1 states already discovered by workers before fp_full
+  %rf_oc_raw = load i64, ptr %pc_ocnt, align 8
+  %rf_oc_hi = icmp sgt i64 %rf_oc_raw, 33554432
+  %rf_oc = select i1 %rf_oc_hi, i64 33554432, i64 %rf_oc_raw
+  %rf_has_o = icmp sgt i64 %rf_oc, 0
+  br i1 %rf_has_o, label %rf_keep_loop, label %rf_grow_fp
 
-par_rf_init:
-  %rf_irc = call i32 @fp_set_init_shared(ptr %fpset, i64 %rf_new_cap)
-  %rf_ierr = icmp slt i32 %rf_irc, 0
-  br i1 %rf_ierr, label %exit_oom, label %par_rf_unmap
+rf_keep_loop:
+  %rf_ki = phi i64 [ 0, %par_retry_fp_full ], [ %rf_ki_n, %rf_keep_cont ]
+  %rf_oslot = getelementptr inbounds ptr, ptr %po, i64 %rf_ki
+  %rf_ost = load ptr, ptr %rf_oslot, align 8
+  %rf_onull = icmp eq ptr %rf_ost, null
+  br i1 %rf_onull, label %rf_keep_cont, label %rf_keep_push
 
-par_rf_unmap:
-  %rf_old_bytes = shl i64 %rf_old_cap, 3
-  call i32 @sys_munmap(ptr %rf_old_tbl, i64 %rf_old_bytes)
-  %rf_has_st = icmp sgt i64 %cur_dist, 0
-  br i1 %rf_has_st, label %par_rf_loop, label %bfs_loop
+rf_keep_push:
+  %rf_dc = load i64, ptr %distinct_p, align 8
+  %rf_push = call i32 @buf_push_ptr(ptr %states_buf, ptr %rf_ost)
+  %rf_perr = icmp slt i32 %rf_push, 0
+  br i1 %rf_perr, label %exit_oom, label %rf_keep_upd
 
-par_rf_loop:
-  %rfi = phi i64 [ 0, %par_rf_unmap ], [ %rfi_n, %par_rf_cont ]
-  %rf_sp = getelementptr inbounds ptr, ptr %sb_data_par, i64 %rfi
-  %rf_st = load ptr, ptr %rf_sp, align 8
-  %rf_fp_p = getelementptr inbounds %State, ptr %rf_st, i32 0, i32 3
-  %rf_fp = load i64, ptr %rf_fp_p, align 8
-  %rf_ins = call i32 @fp_set_insert_atomic(ptr %fpset, i64 %rf_fp)
-  %rf_has_sym = icmp sgt i64 %num_perms, 0
-  %rf_sf_vp = getelementptr inbounds %SymFactor, ptr %sym_factor, i32 0, i32 0
-  %rf_sf_v = load i32, ptr %rf_sf_vp, align 4
-  %rf_not_canon = icmp ne i32 %rf_sf_v, 2
-  %rf_do_orb = and i1 %rf_has_sym, %rf_not_canon
-  br i1 %rf_do_orb, label %par_rf_orb, label %par_rf_cont
+rf_keep_upd:
+  %rf_dn = add i64 %rf_dc, 1
+  store i64 %rf_dn, ptr %distinct_p, align 8
+  br label %rf_keep_cont
 
-par_rf_orb:
-  %rf_orc = call i32 @checker_insert_orbit(ptr %scratch_arena, ptr %fpset, ptr %rf_st, ptr %perms_arr, ptr %luts_arr, i32 %lut_len, i32 %model_only, ptr %sym_factor, i64 %num_perms, i32 1)
-  br label %par_rf_cont
+rf_keep_cont:
+  %rf_ki_n = add i64 %rf_ki, 1
+  %rf_kmore = icmp slt i64 %rf_ki_n, %rf_oc
+  br i1 %rf_kmore, label %rf_keep_loop, label %rf_grow_fp
 
-par_rf_cont:
-  %rfi_n = add i64 %rfi, 1
-  %rf_more = icmp slt i64 %rfi_n, %cur_dist
-  br i1 %rf_more, label %par_rf_loop, label %bfs_loop
+rf_grow_fp:
+  %rf_grc = call i32 @fp_set_grow_shared(ptr %fpset)
+  %rf_gerr = icmp slt i32 %rf_grc, 0
+  br i1 %rf_gerr, label %exit_oom, label %lazy_spawn_pool
 
 par_collect_ok:
   ; Accumulate generated state count
