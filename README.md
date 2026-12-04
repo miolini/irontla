@@ -11,14 +11,14 @@
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192_(100%25)-22c55e?style=for-the-badge" alt="192/192 100% tlaplus Examples error-free" />
   <img src="https://img.shields.io/badge/tests-118%2F118_PASS-8b5cf6?style=for-the-badge" alt="118/118 tests pass" />
   <img src="https://img.shields.io/badge/CPU_speedup-up_to_116×-f59e0b?style=for-the-badge" alt="up to 116x CPU speedup" />
-  <img src="https://img.shields.io/badge/GPU_MLIR-up_to_18,622×_(8.71B_st%2Fs)-ef4444?style=for-the-badge" alt="up to 18,622x GPU MLIR speedup" />
+  <img src="https://img.shields.io/badge/GPU_MLIR-up_to_16,339×_(8.88B_st%2Fs)-ef4444?style=for-the-badge" alt="up to 16,339x GPU MLIR speedup" />
   <img src="https://img.shields.io/badge/RAM-up_to_80×_lower-0ea5e9?style=for-the-badge" alt="up to 80x lower RAM" />
   <img src="https://img.shields.io/badge/targets-arm64_|_x86__64_|_riscv64_|_win64_|_GPU-334155?style=for-the-badge" alt="arm64 x86_64 riscv64 win64 GPU" />
 </p>
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 57,011 lines of hand-written modern LLVM IR across 20 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 57,199 lines of hand-written modern LLVM IR across 20 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
 </p>
 
 <p>
@@ -89,9 +89,9 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 
 ---
 
-## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `18,622×` Kernel / `10,575×` E2E vs Java TLC)
+## Portable GPU Mode over MLIR (`--gpu` / `--emit-mlir`, up to `16,339×` Kernel / `9,970×` E2E vs Java TLC)
 
-IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.c`) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
+IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `38 KB` Vulkan/MLIR runner `gpu/irontla_gpu_runner.c`) that lowers flat-state TLA+ specs directly into portable **MLIR `gpu` dialect** (`i32` storage-buffer atomics, zero 64-bit atomic dependency, parallel grid-stride `@init_kernel` for loop `Init`, bit-packed `1×i32` frontier states when `total_bits <= 32` for **3× lower VRAM & bandwidth**) targeting **any GPU** via standard MLIR lowering pipelines:
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
 - **NVIDIA CUDA (`--gpu-backend nvptx`)**: lowers via `--convert-gpu-to-nvvm` -> `sm_80` PTX ISA.
 - **AMD ROCm (`--gpu-backend rocdl`)**: lowers via `--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU GCN ISA.
@@ -101,17 +101,17 @@ IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `
 
 | Benchmark | Exit | Distinct | Generated | Depth | Java TLC `-w 1` (ms) | IronTLA CPU `-w 1` (ms) | **GPU Kernel (ms)** | **GPU E2E Warm (ms)** | **Throughput (M st/s)** | **Kernel vs Java** | **E2E Warm vs Java** |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `HourClock` | `0` | 12 | 24 | 1 | 1,544.6 | 8.3 | **42.56** | **155.1** | 0.00 | **36×** | **10×** |
-| `DieHard` | `12` | 12 | 73 | — | 1,638.7 | 27.4 | **62.51** | **228.6** | 0.00 | **26×** | **7×** |
-| `CoffeeCan1000` | `0` | 501,500 | 2,000,002 | 1 | 4,724.5 | 1,555.7 | **310.22** | **401.2** | **6.45** | **15×** | **12×** |
-| `Grid3D_100 (1M)` | `0` | 1,000,000 | 5,940,001 | 298 | 4,825.9 | 1,426.0 | **61.93** | **155.3** | **95.91** | **78×** | **31×** |
-| `Grid3D_200 (8M)` | `0` | 8,000,000 | 47,760,001 | 598 | ~38,802* | — | **85.46** | **165.4** | **558.88** | **454×** | **235×** |
-| `Jump3D_25 (1.0M)` | `0` | 15,625 | 1,018,129 | 25 | 4,323.4 | 860.7 | **46.71** | **151.1** | **21.79** | **93×** | **29×** |
-| `Jump3D_120 (125M)` | `0` | 1,728,000 | 124,587,289 | 120 | ~529,052* | — | **49.77** | **130.1** | **2,503.46** | **10,631×** | **4,067×** |
-| `Jump3DWide_20` | `0` | 8,000 | 1,532,097 | 11 | 3,276.9 | 1,079.8 | **47.65** | **133.3** | **32.16** | **69×** | **25×** |
-| `Jump3DWide_150` | `0` | 3,375,000 | 798,243,337 | 76 | ~1,707,327* | — | **91.68** | **161.4** | **8,706.75** | **18,622×** | **10,575×** |
+| `HourClock` | `0` | 12 | 24 | 1 | 883.4 | 6.3 | **7.60** | **68.3** | 0.00 | **116×** | **13×** |
+| `DieHard` | `12` | 12 | 73 | — | 794.7 | 5.8 | **13.83** | **79.9** | 0.01 | **57×** | **10×** |
+| `CoffeeCan1000` | `0` | 501,500 | 2,000,002 | 1 | 2,773.9 | 1,151.7 | **13.40** | **79.0** | **149.22** | **207×** | **35×** |
+| `Grid3D_100 (1M)` | `0` | 1,000,000 | 5,940,001 | 298 | 4,669.7 | 1,688.2 | **56.67** | **118.1** | **104.81** | **82×** | **40×** |
+| `Grid3D_200 (8M)` | `0` | 8,000,000 | 47,760,001 | 598 | ~37,546* | — | **73.30** | **130.9** | **651.56** | **512×** | **287×** |
+| `Jump3D_25 (1.0M)` | `0` | 15,625 | 1,018,129 | 25 | 2,112.1 | 614.6 | **36.93** | **100.5** | **27.57** | **57×** | **21×** |
+| `Jump3D_120 (125M)` | `0` | 1,728,000 | 124,587,289 | 120 | ~258,456* | — | **44.61** | **108.9** | **2,792.87** | **5,794×** | **2,373×** |
+| `Jump3DWide_20` | `0` | 8,000 | 1,532,097 | 11 | 2,820.3 | 918.7 | **34.58** | **95.7** | **44.31** | **82×** | **29×** |
+| `Jump3DWide_150` | `0` | 3,375,000 | 798,243,337 | 76 | ~1,469,431* | — | **89.93** | **147.4** | **8,875.98** | **16,339×** | **9,970×** |
 
-*\*100% exact `generated` and `distinct` parity verified vs Java TLC on all completed specs. Projected Java TLC `-workers 1` times for `>45M`-state runs use the measured identical-spec Java TLC `-workers 1` throughput (`Grid3D_100`: `1,230,866 st/s`, `Jump3D_25`: `235,491 st/s`, `Jump3DWide_20`: `467,540 st/s`). Full suite & logs: [`tests/bench_gpu.sh`](tests/bench_gpu.sh) and [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).*
+*\*100% exact `generated` and `distinct` parity verified vs Java TLC on all completed specs. Projected Java TLC `-workers 1` times for `>45M`-state runs use the measured identical-spec Java TLC `-workers 1` throughput (`Grid3D_100`: `1,272,038 st/s`, `Jump3D_25`: `482,044 st/s`, `Jump3DWide_20`: `543,233 st/s`). Full suite & logs: [`tests/bench_gpu.sh`](tests/bench_gpu.sh) and [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).*
 
 ---
 
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Module Breakdown (20 pure <code>.ll</code> files, 57,011 lines + optional 801-line Vulkan/MLIR GPU runner)</strong></summary>
+<summary><strong>Module Breakdown (20 pure <code>.ll</code> files, 57,199 lines + optional 810-line Vulkan/MLIR GPU runner)</strong></summary>
 
 <br />
 
@@ -164,13 +164,13 @@ flowchart LR
 | [`src/parser.ll`](src/parser.ll) | 5,022 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`%AstSpan` `@ast_get_span`, `col_stack[64]` & 512-level expr depth guards, multi-module `.tla` sibling parsing, speculative named `THEOREM` defs, junction-to-infix `=>`/`<=>` inside `\A`/`\E`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip) + `@sany_check_module` & `@sany_check_invariants` (`EC=150`) |
 | [`src/pcal.ll`](src/pcal.ll) | 2,662 | PlusCal P-syntax & C-syntax (`{ ... }`) transpiler (`@pcal_transpile`, multi-process `process`/`fair`/`fair+`, `procedure`/`call`/`return`, `||` parallel assignment, nested `either`/`with` in `while`, C-syntax `goto`, `macro`, in-place `BEGIN/END TRANSLATION` replacement) |
 | [`src/tlatex.ll`](src/tlatex.ll) | 318 | TLATeX LaTeX pretty-printer (`@tlatex_render`) emitting standalone math-mode `.tex` directly via raw syscalls |
-| [`src/value.ll`](src/value.ll) | 4,793 | Canonical TLA+ dynamic values, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and null-safe pointer-sharing deep copy |
+| [`src/value.ll`](src/value.ll) | 4,812 | Canonical TLA+ dynamic values, static scalar pools, lock-free `MAP_SHARED` `VAL_RECORD` hash-consing, O(1) incremental commutative hashing, `i64` bitsets, zero-alloc LUT symmetry hashing, and null-safe pointer-sharing deep copy |
 | [`src/eval.ll`](src/eval.ll) | 18,482 | Expression & action-property evaluator, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), sibling/sub-module/enclosing-module `INSTANCE` lookup, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
-| [`src/checker.ll`](src/checker.ll) | 11,602 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`), early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..18`, `WF`/`SF` as `PROPERTY`, state-level `[]P` optimization), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, barrier-grown shared `%FpSet` worker pool, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
+| [`src/checker.ll`](src/checker.ll) | 11,622 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with per-worker slab unmap, compact `i32` `fpidx_map` & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..18`, `WF`/`SF` as `PROPERTY`, state-level `[]P` optimization), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, barrier-grown shared `%FpSet` worker pool, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
-| [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 3,349 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): bit-packed `1×i32` frontier states (`3×` lower VRAM), tight `max_frontier`, flat-int & flat-record field flattening, nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
+| [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 3,498 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM), tight `max_frontier`, flat-int & flat-record field flattening, nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
 | [`src/main.ll`](src/main.ll) | 2,483 | TLC-compatible CLI + companion subcommands (`tlc2.TLC`, `sany`, `pcal`, `tlatex`, `repl`), `--gpu`/`--emit-mlir`/`--gpu-backend` dispatch with automatic CPU fallback, `-generate` mode, sibling multi-module lookup, `@main_get_spec_dir`, `-TLA-Library`/`TLA_LIBRARY`, `-generateSpecTE`, `-disktrace`, SANY invariant check, top-level module/file name validation, and exact TLC exit codes (`0`, `1`, `10`, `11`, `12`, `13`, `14`, `75–77`, `150–152`) |
-| [`gpu/irontla_gpu_runner.c`](gpu/irontla_gpu_runner.c) | 801 | Optional standalone Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): persistent `VkPipelineCache`, content-addressed `.spv` cache, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
+| [`gpu/irontla_gpu_runner.c`](gpu/irontla_gpu_runner.c) | 810 | Optional standalone Vulkan/MLIR GPU runner (`make gpu` -> `38 KB` `build/irontla-gpu-runner`): persistent `VkPipelineCache`, content-addressed `.spv` cache, parallel `init_wg` dispatch, adaptive batched `vkCmdDispatchIndirect` multi-level BFS, plus `spirv`/`nvptx`/`rocdl` MLIR backend export |
 | [`runtime/test_main.ll`](runtime/test_main.ll) | 681 | Self-contained `no_std` runtime test suite (syscalls, auto-chaining arenas, SwissTable, disk-backed & barrier-grown shared `%FpSet`, 4× fork atomics, batch prefetch, futex/`ulock`, `@sys_time_ms`, `@sys_getenv`, `sys_ncpu`) |
 
 </details>
@@ -180,12 +180,12 @@ flowchart LR
 | Target | Binary | Size | Undef | Format | Verification & Target-Specific ISA / SIMD |
 | :--- | :--- | ---: | :---: | :--- | :--- |
 | `arm64-darwin` | `build/irontla` | 543 KB | **0** | Mach-O arm64 | **192/192 (100.0%) `tlaplus/Examples` error-free** (`0` crashes, `0` divergences, `0` parse/eval errors) + **118/118 regression PASS** across all 9 suites; NEON SwissTable + `<4 x i64>` orbit SIMD + `--emit-mlir` |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 546 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | 550 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
-| `riscv64-linux` | `build/irontla-riscv64-linux` | 449 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
-| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 450 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 581 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
-| `GPU (MLIR)` | `build/irontla-gpu-runner` | 38 KB | Vulkan | SPIR-V / NVPTX / ROCDL | Optional (`make gpu`); executes MLIR->SPIR-V on Apple M2 Pro (MoltenVK), NVIDIA, AMD, Intel Vulkan GPUs (**up to `8.71B states/s` = `18,622×` kernel / `10,575×` E2E vs Java TLC**), plus `sm_80` NVPTX & `gfx90a` ROCDL export |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | 550 KB | **0** | Mach-O x86_64 | 0 undefined symbols verified (`make all-targets`, `test-runtime`, `test_stability.sh` 19/19, `Chandy-Lamport` `-workers 2`); AVX2/BMI2/POPCNT |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | 552 KB | **0** | Static ELF x86-64 | Static ELF verified; AVX2 `vpaddq`/`vpmovmskb`, `tzcntl`, `popcntl`, `pause`, `MAP_NORESERVE`, raw `syscall` |
+| `riscv64-linux` | `build/irontla-riscv64-linux` | 452 KB | **0** | Static ELF RV64GC+V | Static ELF verified; RVV `vset*vli`/`vmseq.vx`/`vadd.vv`, `sh*add`, `ctz`/`cpop`, `MAP_NORESERVE`, raw `ecall` |
+| `riscv64-linux-gc` | `build/irontla-riscv64-linux-gc` | 453 KB | **0** | Static ELF RV64GC | Static ELF verified; `sh*add`, `ctz`/`cpop`, raw `ecall`, **0 RVV instructions** |
+| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | 585 KB | **0 CRT** | Win64 COFF x86-64 | Win64 COFF verified; strictly 22 `kernel32.dll` Win32 imports (incl. `CreateThread`/`CreateEventA`/`GetTickCount64`, 0 CRT/libc, native `@__chkstk`), AVX2/BMI2/POPCNT |
+| `GPU (MLIR)` | `build/irontla-gpu-runner` | 38 KB | Vulkan | SPIR-V / NVPTX / ROCDL | Optional (`make gpu`); executes MLIR->SPIR-V on Apple M2 Pro (MoltenVK), NVIDIA, AMD, Intel Vulkan GPUs (**up to `8.88B states/s` = `16,339×` kernel / `9,970×` E2E vs Java TLC**), plus `sm_80` NVPTX & `gfx90a` ROCDL export |
 
 For full ABI specs, memory layouts, and syscall conventions, see:
 - [`docs/architecture.md`](docs/architecture.md): Struct layouts, GEP indices, and cross-module ABI

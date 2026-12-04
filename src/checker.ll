@@ -1271,16 +1271,17 @@ fallback:
 ; -----------------------------------------------------------------------------
 define internal i32 @fpidx_init(ptr %m, i64 %cap_pow2) {
 entry:
-  %bytes = shl i64 %cap_pow2, 3
-  %keys = call ptr @sys_mmap(ptr null, i64 %bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %kbytes = shl i64 %cap_pow2, 3
+  %vbytes = shl i64 %cap_pow2, 2
+  %keys = call ptr @sys_mmap(ptr null, i64 %kbytes, i32 3, i32 4098, i32 -1, i64 0)
   %k_null = icmp eq ptr %keys, null
   br i1 %k_null, label %fail, label %alloc_v
 alloc_v:
-  %vals = call ptr @sys_mmap(ptr null, i64 %bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %vals = call ptr @sys_mmap(ptr null, i64 %vbytes, i32 3, i32 4098, i32 -1, i64 0)
   %v_null = icmp eq ptr %vals, null
   br i1 %v_null, label %fail_k, label %ok
 fail_k:
-  call i32 @sys_munmap(ptr %keys, i64 %bytes)
+  call i32 @sys_munmap(ptr %keys, i64 %kbytes)
   ret i32 -1
 ok:
   %p0 = getelementptr inbounds %FpIdxMap, ptr %m, i32 0, i32 0
@@ -1304,17 +1305,18 @@ entry:
   %keys = load ptr, ptr %p0, align 8
   %vals = load ptr, ptr %p1, align 8
   %cap  = load i64, ptr %p2, align 8
-  %bytes = shl i64 %cap, 3
+  %kbytes = shl i64 %cap, 3
+  %vbytes = shl i64 %cap, 2
   %hk = icmp ne ptr %keys, null
   br i1 %hk, label %uk, label %chk_v
 uk:
-  call i32 @sys_munmap(ptr %keys, i64 %bytes)
+  call i32 @sys_munmap(ptr %keys, i64 %kbytes)
   br label %chk_v
 chk_v:
   %hv = icmp ne ptr %vals, null
   br i1 %hv, label %uv, label %done
 uv:
-  call i32 @sys_munmap(ptr %vals, i64 %bytes)
+  call i32 @sys_munmap(ptr %vals, i64 %vbytes)
   br label %done
 done:
   store ptr null, ptr %p0, align 8
@@ -1332,26 +1334,28 @@ entry:
   %vals = load ptr, ptr %p1, align 8
   %cap  = load i64, ptr %p2, align 8
   %ncap = shl i64 %cap, 1
-  %nbytes = shl i64 %ncap, 3
-  %obytes = shl i64 %cap, 3
-  %nkeys = call ptr @sys_mmap(ptr null, i64 %nbytes, i32 3, i32 4098, i32 -1, i64 0)
+  %nkbytes = shl i64 %ncap, 3
+  %nvbytes = shl i64 %ncap, 2
+  %okbytes = shl i64 %cap, 3
+  %ovbytes = shl i64 %cap, 2
+  %nkeys = call ptr @sys_mmap(ptr null, i64 %nkbytes, i32 3, i32 4098, i32 -1, i64 0)
   %nk_null = icmp eq ptr %nkeys, null
   br i1 %nk_null, label %ret, label %alloc_v
 alloc_v:
-  %nvals = call ptr @sys_mmap(ptr null, i64 %nbytes, i32 3, i32 4098, i32 -1, i64 0)
+  %nvals = call ptr @sys_mmap(ptr null, i64 %nvbytes, i32 3, i32 4098, i32 -1, i64 0)
   %nv_null = icmp eq ptr %nvals, null
   br i1 %nv_null, label %fail_k, label %rehash
 fail_k:
-  call i32 @sys_munmap(ptr %nkeys, i64 %nbytes)
+  call i32 @sys_munmap(ptr %nkeys, i64 %nkbytes)
   br label %ret
 rehash:
   %nmask = sub i64 %ncap, 1
   br label %loop
 loop:
   %i = phi i64 [ 0, %rehash ], [ %i_n, %next ]
-  %vp = getelementptr inbounds i64, ptr %vals, i64 %i
-  %vv = load i64, ptr %vp, align 8
-  %occ = icmp ne i64 %vv, 0
+  %vp = getelementptr inbounds i32, ptr %vals, i64 %i
+  %vv = load i32, ptr %vp, align 4
+  %occ = icmp ne i32 %vv, 0
   br i1 %occ, label %move, label %next
 move:
   %kp = getelementptr inbounds i64, ptr %keys, i64 %i
@@ -1361,9 +1365,9 @@ move:
   br label %probe
 probe:
   %slot = phi i64 [ %s0, %move ], [ %slot_n, %probe_step ]
-  %nvp = getelementptr inbounds i64, ptr %nvals, i64 %slot
-  %nvv = load i64, ptr %nvp, align 8
-  %free = icmp eq i64 %nvv, 0
+  %nvp = getelementptr inbounds i32, ptr %nvals, i64 %slot
+  %nvv = load i32, ptr %nvp, align 4
+  %free = icmp eq i32 %nvv, 0
   br i1 %free, label %put, label %probe_step
 probe_step:
   %sl1 = add i64 %slot, 1
@@ -1372,15 +1376,15 @@ probe_step:
 put:
   %nkp = getelementptr inbounds i64, ptr %nkeys, i64 %slot
   store i64 %kv, ptr %nkp, align 8
-  store i64 %vv, ptr %nvp, align 8
+  store i32 %vv, ptr %nvp, align 4
   br label %next
 next:
   %i_n = add i64 %i, 1
   %more = icmp slt i64 %i_n, %cap
   br i1 %more, label %loop, label %swap
 swap:
-  call i32 @sys_munmap(ptr %keys, i64 %obytes)
-  call i32 @sys_munmap(ptr %vals, i64 %obytes)
+  call i32 @sys_munmap(ptr %keys, i64 %okbytes)
+  call i32 @sys_munmap(ptr %vals, i64 %ovbytes)
   store ptr %nkeys, ptr %p0, align 8
   store ptr %nvals, ptr %p1, align 8
   store i64 %ncap, ptr %p2, align 8
@@ -1444,9 +1448,9 @@ probe_init:
 
 probe:
   %slot = phi i64 [ %slot0, %probe_init ], [ %slot_n, %step ]
-  %vp = getelementptr inbounds i64, ptr %vals, i64 %slot
-  %vv = load i64, ptr %vp, align 8
-  %empty = icmp eq i64 %vv, 0
+  %vp = getelementptr inbounds i32, ptr %vals, i64 %slot
+  %vv = load i32, ptr %vp, align 4
+  %empty = icmp eq i32 %vv, 0
   br i1 %empty, label %insert, label %chk_eq
 
 chk_eq:
@@ -1461,7 +1465,8 @@ found:
 
 overwrite:
   %idx1o = add i64 %idx, 1
-  store i64 %idx1o, ptr %vp, align 8
+  %idx1o32 = trunc i64 %idx1o to i32
+  store i32 %idx1o32, ptr %vp, align 4
   br label %done
 
 step:
@@ -1473,7 +1478,8 @@ insert:
   %kp_i = getelementptr inbounds i64, ptr %keys, i64 %slot
   store i64 %efp, ptr %kp_i, align 8
   %idx1 = add i64 %idx, 1
-  store i64 %idx1, ptr %vp, align 8
+  %idx1_32 = trunc i64 %idx1 to i32
+  store i32 %idx1_32, ptr %vp, align 4
   %cnt1 = add i64 %cnt, 1
   store i64 %cnt1, ptr %p3, align 8
   br label %done
@@ -1508,9 +1514,9 @@ fg_go:
 
 probe:
   %slot = phi i64 [ %slot0, %fg_go ], [ %slot_n, %step ]
-  %vp = getelementptr inbounds i64, ptr %vals, i64 %slot
-  %vv = load i64, ptr %vp, align 8
-  %empty = icmp eq i64 %vv, 0
+  %vp = getelementptr inbounds i32, ptr %vals, i64 %slot
+  %vv32 = load i32, ptr %vp, align 4
+  %empty = icmp eq i32 %vv32, 0
   br i1 %empty, label %not_found, label %chk_eq
 
 chk_eq:
@@ -1525,6 +1531,7 @@ step:
   br label %probe
 
 found:
+  %vv = zext i32 %vv32 to i64
   %idx = sub i64 %vv, 1
   ret i64 %idx
 
@@ -11087,7 +11094,13 @@ me_loop:
   call i32 @buf_push_i64(ptr %ev, i64 %vv)
   %ei_n = add i64 %ei, 1
   %emore = icmp slt i64 %ei_n, %mec
-  br i1 %emore, label %me_loop, label %mw_cont
+  br i1 %emore, label %me_loop, label %me_unmap
+
+me_unmap:
+  ; Release this worker's 128 MB MAP_SHARED edge slab immediately after merging
+  call i32 @sys_munmap(ptr %msl, i64 134217728)
+  store ptr null, ptr %msl_p, align 8
+  br label %mw_cont
 
 mw_cont:
   %mw_n = add i64 %mw, 1
@@ -11127,10 +11140,15 @@ cleanup_all:
   br label %unmap_loop
 
 unmap_loop:
-  %ui = phi i64 [ 0, %cleanup_all ], [ %ui_n, %unmap_loop ]
+  %ui = phi i64 [ 0, %cleanup_all ], [ %ui_n, %unmap_cont ]
   %us_p = getelementptr inbounds ptr, ptr %slabs, i64 %ui
   %us = load ptr, ptr %us_p, align 8
+  %us_ok = icmp ne ptr %us, null
+  br i1 %us_ok, label %unmap_do, label %unmap_cont
+unmap_do:
   call i32 @sys_munmap(ptr %us, i64 134217728)
+  br label %unmap_cont
+unmap_cont:
   %ui_n = add i64 %ui, 1
   %umore = icmp slt i64 %ui_n, %W
   br i1 %umore, label %unmap_loop, label %unmap_ctl

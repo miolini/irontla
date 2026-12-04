@@ -29,6 +29,7 @@
 typedef struct {
     int64_t nvars;
     int64_t packed_words;   /* 0 = use nvars, >0 = bit-packed i32 words per state */
+    int64_t init_wg;        /* workgroups for init_kernel (default 64) */
     int64_t dedup;          /* 0 = bitset, 1 = hash */
     int64_t visited_words;
     int64_t max_frontier;
@@ -70,6 +71,7 @@ static uint8_t *read_entire_file(const char *path, size_t *out_len) {
 static int parse_meta(const char *src, GpuMeta *m) {
     m->nvars = 1;
     m->packed_words = 0;
+    m->init_wg = 1;
     m->dedup = 0;
     m->visited_words = 1048576;
     m->max_frontier = 1048576;
@@ -89,6 +91,7 @@ static int parse_meta(const char *src, GpuMeta *m) {
     while (tok) {
         if (strncmp(tok, "nvars=", 6) == 0) m->nvars = atoll(tok + 6);
         else if (strncmp(tok, "packed_words=", 13) == 0) m->packed_words = atoll(tok + 13);
+        else if (strncmp(tok, "init_wg=", 8) == 0) m->init_wg = atoll(tok + 8);
         else if (strncmp(tok, "dedup=", 6) == 0) {
             if (strcmp(tok + 6, "hash") == 0) m->dedup = 1;
             else if (strcmp(tok + 6, "bitset") == 0) m->dedup = 0;
@@ -102,6 +105,7 @@ static int parse_meta(const char *src, GpuMeta *m) {
     }
     if (m->nvars < 1) m->nvars = 1;
     if (m->packed_words <= 0) m->packed_words = m->nvars;
+    if (m->init_wg < 1) m->init_wg = 1;
     if (m->visited_words < 64) m->visited_words = 64;
     if (m->max_frontier < 64) m->max_frontier = 64;
     return 0;
@@ -638,14 +642,19 @@ static int run_vulkan(const char *spv_path, uint64_t hash, const GpuMeta *meta) 
 
     VkCommandBufferBeginInfo cbbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 
-    /* Record cb_init: GPU-side zero visited + dispatch init_kernel */
+    /* Record cb_init: GPU-side zero visited + init_kernel(init_wg) [+ prepare_next_ba(1) if init_wg > 1] */
     VK_CHECK(vkBeginCommandBuffer(cbs[0], &cbbi));
     vkCmdFillBuffer(cbs[0], b_vis.buf, 0, visited_sz, 0);
     cmd_compute_barrier(cbs[0]);
     vkCmdBindPipeline(cbs[0], VK_PIPELINE_BIND_POINT_COMPUTE, pipes[0]);
     vkCmdBindDescriptorSets(cbs[0], VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &dset, 0, NULL);
-    vkCmdDispatch(cbs[0], 1, 1, 1);
+    vkCmdDispatch(cbs[0], (uint32_t)meta->init_wg, 1, 1);
     cmd_compute_barrier(cbs[0]);
+    if (meta->init_wg > 1) {
+        vkCmdBindPipeline(cbs[0], VK_PIPELINE_BIND_POINT_COMPUTE, pipes[4]);
+        vkCmdDispatch(cbs[0], 1, 1, 1);
+        cmd_compute_barrier(cbs[0]);
+    }
     VK_CHECK(vkEndCommandBuffer(cbs[0]));
 
     /* Record cb_small (2 pairs = 4 levels) and cb_batch (BATCH_PAIRS pairs = 256 levels) */

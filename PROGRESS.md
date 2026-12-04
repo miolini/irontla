@@ -286,6 +286,26 @@ Implemented a portable MLIR GPU execution mode targeting **any GPU** (Vulkan/SPI
   - `-workers 1`: Peak RSS **`452.97 -> 385.08 MB`** (**`-67.9 MB` / `-15.0%`**, **8.0× lower** than Java TLC's `3,085.6 MB`).
   - `-workers 4`: Peak RSS **`463.27 -> 422.81 MB`** (**`-40.5 MB` / `-8.7%`**, **7.1× lower** than Java TLC's `3,008.0 MB`), wall `4.84s -> 4.05s`.
   - `simplified_paxos`: `-w 1` `6.97 -> 6.83 MB`, `-w 4` `22.53 -> 21.16 MB`.
+
+## Round-2 CPU & GPU optimization pass (parallel `@init_kernel` & compact CPU liveness)
+
+1. **Parallel Grid-Stride `@init_kernel` (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.c`)**:
+   - Added `init_wg=<W>` to `IRONTLA_GPU_META`: loop-based `Init` specs (`x \in lo..hi`, `r \in RecSet`, `r \in {c \in RecSet : P}`, `\E`) emit `init_wg=64` (`16,384` GPU threads running a grid-stride loop over the outermost `Init` range) followed by `@prepare_next_ba(1, 1, 1)` to finalize counts & indirect dispatch args.
+2. **Compact `fpidx_map` & Immediate Worker Slab Unmap (`src/checker.ll`)**:
+   - Compacted `fpidx_map.vals` from `i64` to `i32` (50% smaller value array) and unmapped each worker's 128 MB `MAP_SHARED` edge slab in `@checker_graph_pass_par` immediately after merging into `edge_u_buf`/`edge_v_buf`.
+
+### Validation & Before/After Measurements (December 4, 2026)
+
+- **`make clean && make all-targets && make gpu && make test-runtime`**: all 6 `no_std` targets (`57,199` lines across 20 `.ll` modules) built with **0 undefined libc/CRT symbols** (`arm64-darwin` `543 KB`, `x86_64-darwin` `550 KB`, `x86_64-linux` `552 KB`, `riscv64-linux` `452 KB`, `riscv64-linux-gc` `453 KB`, `x86_64-windows` `585 KB`), `build/irontla-gpu-runner` (`38 KB`, 0 warnings), `make test-runtime` PASS (`cnt=150001`), **all 9/9 regression suites PASS** (`verify.sh` 12/12, `test_stability.sh` 19/19, etc.), and **5/5 GPU portability checks PASS** (`spirv-val`, `nvptx` `sm_80`, `rocdl` `gfx90a`, CPU fallback).
+- **GPU Round-2 Results (Apple M2 Pro Vulkan/MLIR, `tests/bench_gpu_results.md`)**:
+  - **Official `CoffeeCan1000` (`501,500` distinct / `2,000,002` gen):** GPU Kernel **`313.95 -> 13.40 ms`** (**`23.4×` faster**, `149.22M states/s` = **`207×` vs Java TLC**, **`86×` vs IronTLA CPU**); E2E Warm **`451.2 -> 79.0 ms`** (**`5.7×` faster**, `35×` vs Java TLC).
+  - **`Jump3DWide_150` (`798.2M` gen / `3.375M` distinct):** GPU Kernel **`89.93 ms`** (**`8.88B states/s` = `16,339×`** vs Java TLC `-w 1`), E2E Warm **`147.4 ms`** (**`9,970×`** E2E vs Java TLC `-w 1`), `3.0×` lower frontier VRAM.
+  - **`Jump3D_120` (`124.6M` gen / `1.728M` distinct):** GPU Kernel **`44.61 ms`** (`2.79B st/s` = **`5,794×`**), E2E Warm **`108.9 ms`** (`2.63×` faster vs baseline `286.1 ms`).
+  - **`Grid3D_200` (`47.76M` gen / `8M` distinct):** GPU Kernel **`73.30 ms`** (`651.56M st/s` = **`512×`**), E2E Warm **`130.9 ms`** (`287×` vs Java TLC).
+- **CPU Round-2 Results (`3.1 Chandy-Lamport` with `PROPERTY SnapshotTerminates`)**:
+  - `-workers 1`: RSS **`452.97 -> 384.13 MB`** (**`-68.8 MB` / `-15.2%`**, `8.0×` lower than Java TLC), wall **`6,959 -> 6,149 ms`** (`-11.6%`).
+  - `-workers 4`: RSS **`463.27 -> 395.95 MB`** (**`-67.3 MB` / `-14.5%`**, `7.6×` lower than Java TLC), wall **`4,840 -> 3,902 ms`** (**`-19.4%`** -> **`50.8×` faster** than Java TLC's `198.1 s`).
+  - `simplified_paxos`: `-w 1` `86.32 -> 71.75 ms` (`6.61 MB`), `-w 4` `79.44 -> 65.55 ms` (`21.22 MB`).
 - **Complete 192-model status table added to `README.md` (December 3, 2026):** Re-verified all 192 models in `vendor/tla-examples/specifications/` (`210.8s`, 8 parallel workers, 10s TLC / 15s IronTLA) and added the full collapsible 192-row status matrix to `README.md`.
 - **Lazy `AST_SET_FILTER` membership optimization & 60s exact-timing pass (December 3, 2026):**
   - Added lazy `AST_SET_FILTER` (`24`) membership checking (and 0-arg operator unwrapping) to `@eval_set_member_ast` in `src/eval.ll` (`llvm-as` clean, `verify.sh` 12/12 PASS, 0 undefined symbols): `LoopInvariance/MCQuicksort` dropped from `>20s` to `1,431.5 ms` (`rc=0`, exact `4,548` distinct states vs Java TLC's `5s`).
