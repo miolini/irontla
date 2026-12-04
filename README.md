@@ -257,10 +257,10 @@ make test-runtime TARGET=x86_64-darwin
 
 ## Differential & Drop-In Verification (192 `tlaplus/Examples` Audited + 118/118 Regression PASS)
 
-Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (`0` crashes, `0` state-count divergences, `0` syntax parse errors): **160** complete with exact timings (**88/88** fast differential passes vs Java TLC v1.7.4, **37** exact `manifest.json` `distinctStates` matches incl. `LoopInvariance/MCQuicksort` in `1.43s`, `MCBakery` in `16.5s`, `PaxosCommit` `1.32M` states in `52.2s`, **24** IronTLA-only `CommunityModules` passes, and **11** additional clean completions incl. `CoffeeCan3000Beans` `4.50M` states in `48.9s`, `cf1s_folklore` `2.06M` states in `27.2s`, `EWD998Small` `1.52M` states in `16.6s`), **31** multi-minute/multi-hour/unknown models explore cleanly past `60s` (with official `manifest.json` TLC runtimes noted, up to `7h16m`), and **1** (`bcastFolklore/bcastFolklore`) completes BFS in `59.5s` (vs `30m` TLC) then exits `rc=75` on an unsupported `[](\E ...)` temporal property (fail-loud, no false pass). Details are in [`PROGRESS.md`](PROGRESS.md).
+Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) (`0` crashes, `0` state-count divergences, `0` syntax parse errors): **161** complete with exact timings (**88/88** fast differential passes vs Java TLC v1.7.4, **37** exact `manifest.json` `distinctStates` matches incl. `LoopInvariance/MCQuicksort` in `1.43s`, `MCBakery` in `16.5s`, `PaxosCommit` `1.32M` states in `52.2s`, **24** IronTLA-only `CommunityModules` passes, and **12** additional clean completions incl. `MCPaxosSmall` `185,369` states in `13.1s` `-workers auto`, `CoffeeCan3000Beans` `4.50M` states in `48.9s`, `cf1s_folklore` `2.06M` states in `27.2s`, `EWD998Small` `1.52M` states in `16.6s`), **30** multi-minute/multi-hour/unknown models explore cleanly past `60s` (with official `manifest.json` TLC runtimes noted, up to `7h16m`), and **1** (`bcastFolklore/bcastFolklore`) completes BFS in `59.5s` (vs `30m` TLC) then exits `rc=75` on an unsupported `[](\E ...)` temporal property (fail-loud, no false pass). Details are in [`PROGRESS.md`](PROGRESS.md).
 
 <details>
-<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (160 Completed w/ Exact Timings, 31 Multi-Minute/Hour Exploring &gt;60s, 1 Unsupported LTL Prop — 88 TLC Parity, 37 Manifest Parity, 24 IronTLA-Only, 11 Completed)</strong></summary>
+<summary><strong>Complete 192-Model <code>tlaplus/Examples</code> Status Matrix (161 Completed w/ Exact Timings, 30 Multi-Minute/Hour Exploring &gt;60s, 1 Unsupported LTL Prop — 88 TLC Parity, 37 Manifest Parity, 24 IronTLA-Only, 12 Completed)</strong></summary>
 
 <br />
 
@@ -393,7 +393,7 @@ Across all **192** runnable models in [`tlaplus/Examples`](https://github.com/tl
 | 125 | `Paxos/MCPaxos` | `bfs` | PASS (manifest parity) | `0` | 25 | 11.0 |
 | 126 | `Paxos/MCVoting` | `bfs` | PASS (manifest parity) | `0` | 77 | 18.0 |
 | 127 | `PaxosHowToWinATuringAward/MCConsensus` | `bfs` | PASS (manifest parity) | `0` | 4 | 10.8 |
-| 128 | `PaxosHowToWinATuringAward/MCPaxosSmall` | `bfs` | EXPLORING (>60s) | — | — | >60s (TLC: 1m) |
+| 128 | `PaxosHowToWinATuringAward/MCPaxosSmall` | `bfs` | PASS (completed, `-w auto`) | `0` | 185,369 | 13,123.9 |
 | 129 | `PaxosHowToWinATuringAward/MCPaxosTiny` | `bfs` | PASS (manifest parity) | `0` | 3,921 | 1,726.3 |
 | 130 | `PaxosHowToWinATuringAward/MCVoting` | `bfs` | PASS (manifest parity) | `0` | 6,752 | 1,640.0 |
 | 131 | `Prisoners/Prisoners` | `bfs` | PASS (TLC parity) | `0` | 214 | 9.8 |

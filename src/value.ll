@@ -586,12 +586,31 @@ oom:
   ret ptr null
 }
 
-; Ensure the MAP_SHARED record hash-consing pool is initialized (safe before fork).
-define internal ptr @rec_pool_ensure() {
+; Ensure the MAP_SHARED record hash-consing pool AND all static scalar pools
+; (@G_SMALL_INTS, @G_STR_VALS, @G_MODEL_VALS) are fully initialized before fork().
+define ptr @rec_pool_ensure() {
 entry:
   %pool0 = load ptr, ptr @G_REC_POOL, align 8
   %need_init = icmp eq ptr %pool0, null
-  br i1 %need_init, label %do_init, label %ret_ok
+  br i1 %need_init, label %preinit_ints, label %ret_ok
+
+preinit_ints:
+  %ii = phi i64 [ -16, %entry ], [ %ii_n, %preinit_ints ]
+  %iv = call ptr @val_make_int(ptr null, i64 %ii)
+  %ih = call i64 @val_hash(ptr %iv)
+  %ii_n = add i64 %ii, 1
+  %ii_more = icmp sle i64 %ii_n, 127
+  br i1 %ii_more, label %preinit_ints, label %preinit_syms
+
+preinit_syms:
+  %si = phi i32 [ 0, %preinit_ints ], [ %si_n, %preinit_syms ]
+  %sv = call ptr @val_make_str(ptr null, i32 %si)
+  %sh = call i64 @val_hash(ptr %sv)
+  %mv = call ptr @val_make_model(ptr null, i32 %si)
+  %mh = call i64 @val_hash(ptr %mv)
+  %si_n = add i32 %si, 1
+  %si_more = icmp slt i32 %si_n, 1024
+  br i1 %si_more, label %preinit_syms, label %do_init
 
 do_init:
   %new_pool = call ptr @sys_mmap_shared(i64 4194304)

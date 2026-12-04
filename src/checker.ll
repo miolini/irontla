@@ -161,6 +161,7 @@ declare ptr  @val_make_interval(ptr, i64, i64)
 declare ptr  @val_make_set(ptr, ptr, i64)
 declare ptr  @val_make_seq(ptr, ptr, i64)
 declare ptr  @val_make_record(ptr, ptr, i64)
+declare ptr  @rec_pool_ensure()
 declare ptr  @val_make_func(ptr, ptr, i64)
 declare void @val_print(ptr)
 declare void @val_print_fd(i32, ptr)
@@ -6574,6 +6575,7 @@ alloc_par_pool:
 
 init_parent_slab:
   store ptr %ppool, ptr %par_pool_p, align 8
+  %rec_pool_pre = call ptr @rec_pool_ensure()
   %pslab_rc = call i32 @checker_par_claim_slab(ptr %pctrl, ptr %ppool, ptr %parent_w_arena)
   %pslab_err = icmp slt i32 %pslab_rc, 0
   br i1 %pslab_err, label %err_oom_fp, label %buf_setup
