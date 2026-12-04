@@ -42,6 +42,7 @@ declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
+declare ptr  @gpu_mlir_last_reason()
 
 declare i32  @arena_init(ptr, i64)
 declare ptr  @arena_alloc(ptr, i64)
@@ -157,7 +158,8 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.str_arg_backend  = private unnamed_addr constant [10 x i8] c"--backend\00"
 @.msg_mlir_ok      = private unnamed_addr constant [28 x i8] c"Emitted MLIR GPU module to \00"
 @.err_mlir_unsup   = private unnamed_addr constant [72 x i8] c"Error: Spec cannot be lowered to MLIR GPU kernel (unsupported syntax).\0A\00"
-@.msg_gpu_fb       = private unnamed_addr constant [79 x i8] c"Note: Spec not eligible for GPU kernel; falling back to no_std CPU checker...\0A\00"
+@.msg_gpu_fb       = private unnamed_addr constant [41 x i8] c"Note: Spec not eligible for GPU kernel (\00"
+@.msg_gpu_fb2      = private unnamed_addr constant [42 x i8] c"); falling back to no_std CPU checker...\0A\00"
 @.msg_gpu_norun    = private unnamed_addr constant [82 x i8] c"Note: irontla-gpu-runner not found (build with 'make gpu'); falling back to CPU.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
@@ -2822,7 +2824,10 @@ do_gpu_run:
   br i1 %gm_eok, label %gpu_exec_prep, label %gpu_fallback_unsup
 
 gpu_fallback_unsup:
+  %gm_rsn = call ptr @gpu_mlir_last_reason()
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_fb)
+  call void @io_write_cstr(i32 2, ptr %gm_rsn)
+  call void @io_write_cstr(i32 2, ptr @.msg_gpu_fb2)
   call void @io_flush_all()
   br label %do_run_checker
 

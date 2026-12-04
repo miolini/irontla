@@ -2753,6 +2753,9 @@ cp_b:
 
 finish:
   %res = call ptr @arena_alloc(ptr %arena, i64 40)
+  %res_n = icmp eq ptr %res, null
+  br i1 %res_n, label %concat_oom, label %concat_init
+concat_init:
   %p_rt = getelementptr inbounds %Val, ptr %res, i32 0, i32 0
   store i32 5, ptr %p_rt, align 4
   %p_rl = getelementptr inbounds %Val, ptr %res, i32 0, i32 3
@@ -2760,6 +2763,8 @@ finish:
   %p_rd = getelementptr inbounds %Val, ptr %res, i32 0, i32 5
   store ptr %buf, ptr %p_rd, align 8
   ret ptr %res
+concat_oom:
+  ret ptr null
 }
 
 ; Append(seq, elem)
@@ -2770,12 +2775,20 @@ entry:
   %nlen = add i64 %len, 1
   %bytes = shl i64 %nlen, 3
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %buf_n = icmp eq ptr %buf, null
+  br i1 %buf_n, label %app_oom, label %chk_old
+
+chk_old:
   %has_old = icmp sgt i64 %len, 0
   br i1 %has_old, label %cp_old, label %put_new
 
 cp_old:
   %p_data = getelementptr inbounds %Val, ptr %seq, i32 0, i32 5
   %data = load ptr, ptr %p_data, align 8
+  %data_nn = icmp ne ptr %data, null
+  br i1 %data_nn, label %do_cp_old, label %put_new
+
+do_cp_old:
   %ob = shl i64 %len, 3
   call ptr @rt_memcpy(ptr %buf, ptr %data, i64 %ob)
   br label %put_new
@@ -2784,6 +2797,10 @@ put_new:
   %p_last = getelementptr inbounds ptr, ptr %buf, i64 %len
   store ptr %elem, ptr %p_last, align 8
   %res = call ptr @arena_alloc(ptr %arena, i64 40)
+  %res_n = icmp eq ptr %res, null
+  br i1 %res_n, label %app_oom, label %app_init
+
+app_init:
   %p_rt = getelementptr inbounds %Val, ptr %res, i32 0, i32 0
   store i32 5, ptr %p_rt, align 4
   %p_rl = getelementptr inbounds %Val, ptr %res, i32 0, i32 3
@@ -2791,6 +2808,9 @@ put_new:
   %p_rd = getelementptr inbounds %Val, ptr %res, i32 0, i32 5
   store ptr %buf, ptr %p_rd, align 8
   ret ptr %res
+
+app_oom:
+  ret ptr null
 }
 
 ; SubSeq(seq, m, n) (1-based inclusive)
@@ -4369,7 +4389,8 @@ arr_alloc:
 arr_copy_data:
   %p_adata = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   %adata = load ptr, ptr %p_adata, align 8
-  br label %arr_loop
+  %adata_null = icmp eq ptr %adata, null
+  br i1 %adata_null, label %copy_oom, label %arr_loop
 
 arr_loop:
   %ai = phi i64 [ 0, %arr_copy_data ], [ %ai_n, %arr_store_element ]
@@ -4430,7 +4451,8 @@ kv_alloc:
 kv_copy_data:
   %p_kdata = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   %kdata = load ptr, ptr %p_kdata, align 8
-  br label %kv_loop
+  %kdata_null = icmp eq ptr %kdata, null
+  br i1 %kdata_null, label %copy_oom, label %kv_loop
 
 kv_loop:
   %ki = phi i64 [ 0, %kv_copy_data ], [ %ki_n, %kv_store_entry ]

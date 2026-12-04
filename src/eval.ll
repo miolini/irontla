@@ -6672,6 +6672,16 @@ bi_app_v1:
   br i1 %e1_ap, label %ret_null, label %bi_app_do
 
 bi_app_do:
+  %p_apt = getelementptr inbounds %Val, ptr %v0_ap, i32 0, i32 0
+  %apt = load i32, ptr %p_apt, align 4
+  %ap_is_seq = icmp eq i32 %apt, 5
+  br i1 %ap_is_seq, label %bi_app_seq, label %bi_app_type_err
+
+bi_app_type_err:
+  %ap_terr = call ptr @eval_err(ptr @.str_err_type, i32 %line)
+  ret ptr %ap_terr
+
+bi_app_seq:
   %p_apl = getelementptr inbounds %Val, ptr %v0_ap, i32 0, i32 3
   %apl = load i64, ptr %p_apl, align 8
   %p_apd = getelementptr inbounds %Val, ptr %v0_ap, i32 0, i32 5
@@ -6683,7 +6693,9 @@ bi_app_do:
   br i1 %ap_oom, label %ret_null, label %bi_app_has_chk
 
 bi_app_has_chk:
-  %ap_has = icmp sgt i64 %apl, 0
+  %ap_has0 = icmp sgt i64 %apl, 0
+  %ap_has1 = icmp ne ptr %apd, null
+  %ap_has = and i1 %ap_has0, %ap_has1
   br i1 %ap_has, label %bi_app_cp, label %bi_app_end
 
 bi_app_cp:

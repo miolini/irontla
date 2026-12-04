@@ -2,6 +2,18 @@
 
 Updated December 4, 2026.
 
+## User Report Fixes: `Append` Type/Null Hardening & GPU 8–16 Slot Fallback Diagnostics (December 4, 2026)
+
+1. **`Append` / sequence memory-safety hardening (`src/eval.ll`, `src/value.ll`):**
+   - Verified `AppendCrash.tla` (`Cardinality(q) < 3 /\ q' = Append(q, 2)` on sequence `q = <<1>>`) already exits cleanly with `RC=75` (`Error: Type error in eval (line 6)`) at `d9c1fc0` (since commit `808d331`), and `Len(q) < 3 /\ q' = Append(q, 2)` passes 50/50 runs with `RC=0`.
+   - Added strict `VAL_SEQ` (`tag == 5`) validation in `bi_append` (returning clean `RC=75` type error instead of reading null `data` on non-sequences), OOM null checks in `@val_seq_append` / `@val_seq_concat`, and defensive null `data` guards in `@val_deep_copy_shared`.
+2. **GPU 8–16 state slots & explicit fallback diagnostics (`src/gpu_mlir.ll`, `src/main.ll`):**
+   - Root-caused the reported 7-slot vs 8-slot split: the GPU dense visited bitset is capped at `2^29 = 536,870,912` states (`64 MB` VRAM) and variables without explicit `TypeOK` / `Init` bounds default to span `16` (`16^7 = 268,435,456 <= 536,870,912 < 4,294,967,296 = 16^8`).
+   - Verified 8-slot (`0..3`) and 16-slot (`0..1`) bounded specs run natively on the Vulkan/MLIR GPU (`7.675 ms` and `6.762 ms` on Apple M2 Pro).
+   - Exported `@gpu_mlir_last_reason()` in `src/gpu_mlir.ll` and wired it into `src/main.ll` so `--gpu` fallback prints the exact limit hit (e.g., dense bitset product cap, >16 expanded slots, or `PROPERTY`/`CONSTRAINT`/`SYMMETRY`).
+   - Documented the dense bitset cap, default unbounded span (`16`), fixed-domain function slot expansion (1 slot/element), and `PROPERTY` CPU fallback in `README.md`.
+3. **Validation:** Added 3 new regression checks to `tests/test_upstream_fixes.sh` (`Append(non-seq, v)` `RC=75`, 16-slot bounded `--emit-mlir`, and 8-slot unbounded `--gpu` fallback diagnostic). All 6 `no_std` targets (`0` undefined libc/CRT symbols), `22/22` `make verify-ir`, `make test-runtime`, and all **10/10** regression suites PASS.
+
 ## Disk-Backed `2×32 GB` Parallel Pool (`-diskpool`) & Nested Record Hash-Consing: `183/192` Full Completions incl. `SlushLarge` (`244.3M` Distinct States) (December 4, 2026)
 
 1. **Sparse file-backed `2×32 GB` parallel BFS state pool (`-diskpool <path>`, `src/checker.ll`, `src/main.ll`):** Added `-diskpool <path>` backed by `@sys_open` + `@sys_ftruncate` + `@sys_mmap_file` (`64 GB` sparse file, `2×32 GB` ping-pong halves) and widened `par_front_states`/`par_out_states` to `67,108,864` slots (`512 MB` each), matching all `sys_munmap` sizes and adding concise worker OOM-reason diagnostics (`par_pool full`, `state_copy arena OOM`, `par_out_states full`).

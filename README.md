@@ -99,7 +99,8 @@ IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
 - **NVIDIA CUDA (`--gpu-backend nvptx`)**: lowers via `--convert-gpu-to-nvvm` -> `sm_80` PTX ISA.
 - **AMD ROCm (`--gpu-backend rocdl`)**: lowers via `--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU GCN ISA.
-- **100% `no_std` CPU Core Preserved**: `build/irontla` remains `0` undefined libc/CRT symbols across all 6 targets; CPU mode is still the default, and `--gpu` automatically falls back to the `no_std` CPU checker for dynamic/non-flat specs (e.g., `TwoPhase`).
+- **100% `no_std` CPU Core Preserved**: `build/irontla` remains `0` undefined libc/CRT symbols across all 6 targets; CPU mode is still the default, and `--gpu` automatically falls back to the `no_std` CPU checker with an explicit reason diagnostic whenever a spec is ineligible.
+- **GPU Eligibility & Limits**: Up to **16** expanded state slots (note: fixed-domain functions expand to 1 slot per domain element), dense visited bitset capped at **`536,870,912` states (`64 MB` VRAM)** — variables without explicit `TypeOK` / `Init` bounds (`x \in lo..hi`, `x \in {a, b}`, `x \in BOOLEAN`) default to span `16`, so 7 unbounded slots fit (`16^7 = 268M <= 536M`) while 8 unbounded slots exceed the cap (`16^8 = 4.29B`) unless bounded (8–16 bounded slots run natively on GPU). Specs with `PROPERTY`, `CONSTRAINT`, or `SYMMETRY` run on the `no_std` CPU checker.
 
 ### GPU vs CPU vs Java TLC Benchmarks (Apple M2 Pro, 19-Core GPU via MLIR -> SPIR-V -> MoltenVK)
 

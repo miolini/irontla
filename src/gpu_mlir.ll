@@ -32,6 +32,19 @@
 ; === END IRON_TLA_ABI_TYPES ===
 
 ; GPU MLIR Emitter context
+@g_gpu_fail_reason = internal global ptr @.gm_r_unsup, align 8
+@.gm_r_unsup   = private unnamed_addr constant [54 x i8] c"unsupported expression or operator in Init/Next/Inv\00\00\00"
+@.gm_r_nvars   = private unnamed_addr constant [41 x i8] c"state variables must be between 1 and 16\00"
+@.gm_r_feat    = private unnamed_addr constant [61 x i8] c"PROPERTY, CONSTRAINT, or SYMMETRY directives require CPU\00\00\00\00\00"
+@.gm_r_slots0  = private unnamed_addr constant [79 x i8] c"expanded state slots exceed 16 (functions use 1 slot/elem) or unsupported Init\00"
+@.gm_r_bitset  = private unnamed_addr constant [117 x i8] c"dense bitset product exceeds 536,870,912 (64 MB VRAM cap; add TypeOK bounds like x \5Cin lo..hi; unbounded span is 16)\00"
+@.gm_r_invs    = private unnamed_addr constant [37 x i8] c"more than 16 invariants or not found\00"
+
+define ptr @gpu_mlir_last_reason() {
+entry:
+  %r = load ptr, ptr @g_gpu_fail_reason, align 8
+  ret ptr %r
+}
 ;  0: out (%Buf)
 ;  1: mod (ptr)
 ;  2: cfg (ptr)
@@ -4207,6 +4220,7 @@ fail:
 ; =============================================================================
 define i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path) {
 entry:
+  store ptr @.gm_r_unsup, ptr @g_gpu_fail_reason, align 8
   %m_null = icmp eq ptr %mod, null
   %c_null = icmp eq ptr %cfg, null
   %o_null = icmp eq ptr %out_path, null
@@ -4221,7 +4235,11 @@ check_cfg:
   %nv_ok1 = icmp sgt i32 %nv, 0
   %nv_ok2 = icmp sle i32 %nv, 16
   %nv_ok = and i1 %nv_ok1, %nv_ok2
-  br i1 %nv_ok, label %check_features, label %ret_fail
+  br i1 %nv_ok, label %check_features, label %ret_fail_nvars
+
+ret_fail_nvars:
+  store ptr @.gm_r_nvars, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 
 check_features:
   ; Reject if temporal PROPERTY, CONSTRAINT, ACTION_CONSTRAINT, VIEW, SYMMETRY, or POSTCONDITION
@@ -4236,7 +4254,11 @@ check_features:
   %no_s = icmp eq i32 %sym_f, 0
   %f1 = and i1 %no_p, %no_c
   %f_ok = and i1 %f1, %no_s
-  br i1 %f_ok, label %init_ctx, label %ret_fail
+  br i1 %f_ok, label %init_ctx, label %ret_fail_feat
+
+ret_fail_feat:
+  store ptr @.gm_r_feat, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 
 init_ctx:
   %ctx = alloca %GpuCtx, align 8
@@ -4373,7 +4395,10 @@ collect_invs:
   %p_ninvs = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
   %ninvs = load i64, ptr %p_ninvs, align 8
   %inv_fits = icmp sle i64 %ninvs, 16
-  br i1 %inv_fits, label %inv_col_loop, label %ret_fail
+  br i1 %inv_fits, label %inv_col_loop, label %ret_fail_invs
+ret_fail_invs:
+  store ptr @.gm_r_invs, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 inv_col_loop:
   %ivi = phi i64 [ 0, %collect_invs ], [ %nivi, %inv_col_next ]
   %ivd = icmp sge i64 %ivi, %ninvs
@@ -4398,7 +4423,10 @@ inv_col_next:
 scan_all:
   %sl_rc = call i32 @gm_init_slots(ptr %ctx, ptr %init_node)
   %sl_ok = icmp eq i32 %sl_rc, 0
-  br i1 %sl_ok, label %scan_all2, label %ret_fail
+  br i1 %sl_ok, label %scan_all2, label %ret_fail_slots
+ret_fail_slots:
+  store ptr @.gm_r_slots0, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 scan_all2:
   %p_snv = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 4
   %snv = load i32, ptr %p_snv, align 4
@@ -4463,7 +4491,10 @@ bs_mul:
   %nprod = mul i64 %prod, %sp_v
   ; Cap bitset at 2^29 = 536,870,912 states (64 MB VRAM)
   %too_big = icmp sgt i64 %nprod, 536870912
-  br i1 %too_big, label %ret_fail, label %bs_next
+  br i1 %too_big, label %ret_fail_bitset, label %bs_next
+ret_fail_bitset:
+  store ptr @.gm_r_bitset, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 bs_next:
   %nbi = add i64 %bi, 1
   br label %bs_loop
