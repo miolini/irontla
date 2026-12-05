@@ -95,7 +95,7 @@ Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:16' "$tmp_dir/gpu8u.log"; then
+if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:5' "$tmp_dir/gpu8u.log" || ! rg -q 's2:16' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
   echo 'Unbounded 8-slot GPU fallback must report per-slot spans and dense bitset cap.' >&2
   exit 1
@@ -365,6 +365,140 @@ if [ -x ./build/irontla-gpu-runner ]; then
   if ! rg -q '4 distinct states found' "$tmp_dir/gpu20_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpu20_ok.log"; then
     cat "$tmp_dir/gpu20_ok.log"
     echo 'GpuSlots20 must pass on GPU with 4 distinct states.' >&2
+    exit 1
+  fi
+fi
+
+# 9. Four GPU gaps (041edb6 -> next): nested user-op calls with multi-slot func/set args,
+#    tuple-set indexing in Inv/Next + hybrid GPU+CPU liveness, arithmetic in set maps,
+#    and automatic span inference (boolean vars -> span 2, Inv v <= C -> 0..C+1).
+cat <<'EOF' > "$tmp_dir/GpuNestedOp.tla"
+---- MODULE GpuNestedOp ----
+EXTENDS Naturals, FiniteSets
+VARIABLES progress, watched, h
+Helper(p) == {k \in 1..2 : p[k] > 0}
+Other(p, w) == IF 1 \in w THEN p[1] ELSE p[2]
+ComputeHead(p, w) == IF Helper(p) = {} THEN 0 ELSE Other(p, w)
+TypeOK == progress \in [1..2 -> 0..2] /\ watched \in SUBSET (1..2) /\ h \in 0..2
+Init == progress = [k \in 1..2 |-> k - 1] /\ watched = {2} /\ h = ComputeHead(progress, watched)
+Step == \E k \in 1..2 : progress[k] < 2 /\ progress' = [progress EXCEPT ![k] = @ + 1] /\ watched' = watched \cup {k} /\ h' = ComputeHead(progress', watched')
+Next == Step \/ UNCHANGED <<progress, watched, h>>
+Inv == h = ComputeHead(progress, watched)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuNestedOp.cfg"
+INIT Init
+NEXT Next
+INVARIANT TypeOK
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuNestedOp.cfg" "$tmp_dir/GpuNestedOp.tla" > "$tmp_dir/gpunop_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE' "$tmp_dir/gpunop_rep.log"; then
+  cat "$tmp_dir/gpunop_rep.log"
+  echo 'GpuNestedOp must be GPU ELIGIBLE.' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuTupleSet.tla"
+---- MODULE GpuTupleSet ----
+EXTENDS Naturals, FiniteSets
+VARIABLES s, delivered
+vars == <<s, delivered>>
+TypeOK == s \in 0..2 /\ delivered \in SUBSET ((1..2) \X (1..2))
+Init == s = 0 /\ delivered = {}
+Add == s < 2 /\ s' = s + 1 /\ delivered' = delivered \cup {<<s + 1, s + 1>>}
+Drop == \E d \in delivered : d[1] = 2 /\ s' = s /\ delivered' = delivered \ {<<d[1], d[2]>>}
+Next == Add \/ Drop \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(Add)
+Inv == \A d \in delivered : d[1] = d[2]
+Live == <>(s = 2)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuTupleSet.cfg"
+SPECIFICATION Spec
+INVARIANT TypeOK
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuTupleSet.cfg" "$tmp_dir/GpuTupleSet.tla" > "$tmp_dir/gputup_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:3, delivered:16\)' "$tmp_dir/gputup_rep.log"; then
+  cat "$tmp_dir/gputup_rep.log"
+  echo 'GpuTupleSet must be GPU ELIGIBLE with delivered:16.' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuSetMapArith.tla"
+---- MODULE GpuSetMapArith ----
+EXTENDS Naturals, FiniteSets
+VARIABLES s, f
+Init == s = 0 /\ f = {i * 2 : i \in 1..3}
+Next == s < 3 /\ s' = s + 1 /\ f' = {i * 2 : i \in 1..3}
+Inv == s <= 3 /\ Cardinality({i * 2 : i \in 1..3}) = 3 /\ Cardinality(f) = 3 /\ (4 \in f)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSetMapArith.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuSetMapArith.cfg" "$tmp_dir/GpuSetMapArith.tla" > "$tmp_dir/gpusma_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:5, f:8\)' "$tmp_dir/gpusma_rep.log"; then
+  cat "$tmp_dir/gpusma_rep.log"
+  echo 'GpuSetMapArith must be GPU ELIGIBLE with s:5, f:8.' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuAutoSpan.tla"
+---- MODULE GpuAutoSpan ----
+EXTENDS Naturals
+VARIABLES s, b1, b2, b3, b4, b5, b6, b7, b8
+Init == s = 0 /\ b1 = FALSE /\ b2 = FALSE /\ b3 = FALSE /\ b4 = FALSE /\ b5 = FALSE /\ b6 = FALSE /\ b7 = FALSE /\ b8 = FALSE
+Next ==
+  \/ (s < 5 /\ s' = s + 1 /\ b1' = ~b1 /\ UNCHANGED <<b2, b3, b4, b5, b6, b7, b8>>)
+  \/ (b2' = TRUE /\ UNCHANGED <<s, b1, b3, b4, b5, b6, b7, b8>>)
+  \/ UNCHANGED <<s, b1, b2, b3, b4, b5, b6, b7, b8>>
+Inv == s <= 5
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuAutoSpan.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuAutoSpan.cfg" "$tmp_dir/GpuAutoSpan.tla" > "$tmp_dir/gpuas_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=9 \(s:7, b1:2, b2:2' "$tmp_dir/gpuas_rep.log"; then
+  cat "$tmp_dir/gpuas_rep.log"
+  echo 'GpuAutoSpan must auto-infer s:7 and boolean spans :2 without TypeOK/SPAN.' >&2
+  exit 1
+fi
+
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuNestedOp.cfg" "$tmp_dir/GpuNestedOp.tla" > "$tmp_dir/gpunop_ok.log" 2>&1
+  if ! rg -q '6 distinct states found' "$tmp_dir/gpunop_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpunop_ok.log"; then
+    cat "$tmp_dir/gpunop_ok.log"
+    echo 'GpuNestedOp must pass on GPU with 6 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuTupleSet.cfg" "$tmp_dir/GpuTupleSet.tla" > "$tmp_dir/gputup_ok.log" 2>&1
+  if ! rg -q '4 distinct states found' "$tmp_dir/gputup_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputup_ok.log"; then
+    cat "$tmp_dir/gputup_ok.log"
+    echo 'GpuTupleSet must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuSetMapArith.cfg" "$tmp_dir/GpuSetMapArith.tla" > "$tmp_dir/gpusma_ok.log" 2>&1
+  if ! rg -q '4 distinct states found' "$tmp_dir/gpusma_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusma_ok.log"; then
+    cat "$tmp_dir/gpusma_ok.log"
+    echo 'GpuSetMapArith must pass on GPU with 4 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuAutoSpan.cfg" "$tmp_dir/GpuAutoSpan.tla" > "$tmp_dir/gpuas_ok.log" 2>&1
+  if ! rg -q '12 distinct states found' "$tmp_dir/gpuas_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuas_ok.log"; then
+    cat "$tmp_dir/gpuas_ok.log"
+    echo 'GpuAutoSpan must pass on GPU with 12 distinct states.' >&2
     exit 1
   fi
 fi

@@ -2,6 +2,24 @@
 
 Updated December 5, 2026.
 
+## Full GPU Support Closure: Nested Operator Calls, Tuple-Set Indexing, Set-Map Scratch Isolation, & Automatic Span Inference (December 5, 2026)
+
+Implemented all 4 remaining user-reported GPU gaps 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`):
+
+1. **Nested user-defined operator calls with multi-slot function/record/set arguments (`src/gpu_mlir.ll`):**
+   - Added symbolic parameter aliasing (`@g_gpu_loc_alias_var[16]`, `@g_gpu_loc_alias_nxt[16]`, `@gm_has_multi_slots`, `@gm_resolve_var_alias`) so multi-slot fixed-domain functions and flat records can be passed as parameters through arbitrarily nested operator calls (`ComputeHead(p, w) == IF Helper(p) = {} THEN 0 ELSE Other(p, w)` in `Init`, `Next`, and `Inv`), resolving through `k_fapp`, `k_field`, and `gm_emit_func_eq`.
+   - Added `AST_CALL (40)` and `AST_LET (17)` support to `@gm_find_set_ref_slot` and `@gm_collect_const_set_into`, and routed `k_call_go` cleanup through `@gm_unbind_locals`.
+2. **Tuple-set bitmasks & tuple indexing in invariants, actions, and hybrid liveness (`src/gpu_mlir.ll`, `src/checker.ll`):**
+   - Added tuple-element tables (`@g_gpu_slot_set_tup_k[34]`, `@g_gpu_slot_set_tup_vals[2176]`, `@gm_slot_add_tup`, `@gm_emit_tup_bit`) and local tuple-binding arrays (`@g_gpu_loc_tup_k[16]`, `@g_gpu_loc_tup_regs[64]`).
+   - Added `BOP_CROSS (24)` (`A \X B`) and `AST_TUPLE (26)` element handling in `@gm_collect_const_set_into`, `@gm_emit_set_mask`, and `bc_in_setm` (`<<a, b>> \in delivered`), plus tuple-component binding in both `@gm_emit_quant_i1` (`\A d \in delivered : d[1] = d[2]`) and `@gm_emit_exists_bounds` (`\E d \in delivered : d[1] = 2`), muxed via `k_fapp`.
+   - Updated `@gpu_reconstruct_state` in `src/checker.ll` to decode tuple-set bitmasks back into `VAL_SET` of 1-based `VAL_SEQ` tuples for hybrid GPU BFS + GPU `@edges_kernel` + CPU liveness/fairness.
+3. **Arithmetic in set maps (`src/gpu_mlir.ll`):**
+   - Widened `@g_gpu_slot_set_cnt` (`[34 x i32]`) and `@g_gpu_slot_set_elems` (`[544 x i64]`) and isolated `k_smap_m`'s domain scratch to slot `33` so `{i * 2 : i \in 1..3}` inside `Cardinality(...)`, set equality, or `LET` never clobbers `ref_slot = 32`.
+4. **Automatic GPU span inference (`src/gpu_mlir.ll`):**
+   - Added Boolean RHS span inference (`v = TRUE/FALSE` -> `0..1`, span `2`) in `@gm_scan_ranges`.
+   - Added `@gm_scan_inv_bounds` scanning `.cfg` `INVARIANT`s (`v <= C` -> `0..C+1`, `v < C` -> `0..C`) for unbounded slots after slot initialization and range scanning (keeping a `+1` margin so `EC=12` invariant violations are still detected, while `.cfg SPAN` overrides retain highest priority).
+5. **Validation:** Added `GpuNestedOp` (`6` distinct), `GpuTupleSet` (tuple-set `\A`/`\E` + `PROPERTY` + `WF_vars`, `4` distinct), `GpuSetMapArith` (`4` distinct, `s:5, f:8`), and `GpuAutoSpan` (`12` distinct, `s:7, b1..b8:2` without `TypeOK`/`SPAN`) to `tests/test_upstream_fixes.sh`, plus verified `AutoSpanFail` (`EC=12` violation parity on GPU vs CPU). All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU Expressiveness & Scale Push: Boolean Value Exprs, `LET ... IN`, Set Maps, `SUBSET` Quantification, Operator Calls, Tuple Slots, & 32-Slot Cap (December 5, 2026)
 
 Implemented all 7 user-reported GPU blockers 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`, `gpu/irontla_gpu_runner.ll`):

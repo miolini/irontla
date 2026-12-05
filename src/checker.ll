@@ -80,9 +80,11 @@
 @g_gpu_last_nenums     = external global i32
 @g_gpu_last_enum_syms  = external global [64 x i32]
 @g_gpu_slot_is_set     = external global [32 x i32]
-@g_gpu_slot_set_cnt    = external global [33 x i32]
-@g_gpu_slot_set_elems  = external global [528 x i64]
+@g_gpu_slot_set_cnt    = external global [34 x i32]
+@g_gpu_slot_set_elems  = external global [544 x i64]
 @g_gpu_slot_set_is_enum = external global [32 x i32]
+@g_gpu_slot_set_tup_k  = external global [34 x i32]
+@g_gpu_slot_set_tup_vals = external global [2176 x i64]
 
 declare i32 @llvm.cttz.i32(i32, i1)
 declare ptr @rt_memset(ptr, i8, i64)
@@ -13122,7 +13124,7 @@ ds_empty:
 ds_decode:
   %ds_mp = getelementptr inbounds i64, ptr %slot_vals, i64 %dfi
   %ds_mask = load i64, ptr %ds_mp, align 8
-  %ds_cp = getelementptr inbounds [33 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 %dfi
+  %ds_cp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 %dfi
   %ds_cnt32 = load i32, ptr %ds_cp, align 4
   %ds_cnt = sext i32 %ds_cnt32 to i64
   %ds_enp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_set_is_enum, i64 0, i64 %dfi
@@ -13143,7 +13145,33 @@ ds_step:
   br i1 %ds_has, label %ds_add, label %ds_next
 ds_add:
   %ds_idx = add i64 %ds_base, %dsi
-  %ds_ep = getelementptr inbounds [528 x i64], ptr @g_gpu_slot_set_elems, i64 0, i64 %ds_idx
+  %ds_tkp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 %dfi
+  %ds_tk32 = load i32, ptr %ds_tkp, align 4
+  %ds_istup = icmp sgt i32 %ds_tk32, 0
+  br i1 %ds_istup, label %ds_mk_tup, label %ds_mk_sc
+ds_mk_tup:
+  %ds_tk = sext i32 %ds_tk32 to i64
+  %ds_tbase = shl i64 %ds_idx, 2
+  %ds_tels = alloca [4 x ptr], align 8
+  br label %ds_tl
+ds_tl:
+  %dtc = phi i64 [ 0, %ds_mk_tup ], [ %ndtc, %ds_ts ]
+  %dtd = icmp sge i64 %dtc, %ds_tk
+  br i1 %dtd, label %ds_tfin, label %ds_ts
+ds_ts:
+  %dti = add i64 %ds_tbase, %dtc
+  %dtvp = getelementptr inbounds [2176 x i64], ptr @g_gpu_slot_set_tup_vals, i64 0, i64 %dti
+  %dtv = load i64, ptr %dtvp, align 8
+  %dtvi = call ptr @val_make_int(ptr %arena, i64 %dtv)
+  %dtp = getelementptr inbounds [4 x ptr], ptr %ds_tels, i64 0, i64 %dtc
+  store ptr %dtvi, ptr %dtp, align 8
+  %ndtc = add i64 %dtc, 1
+  br label %ds_tl
+ds_tfin:
+  %ds_vseq = call ptr @val_make_seq(ptr %arena, ptr %ds_tels, i64 %ds_tk)
+  br label %ds_put
+ds_mk_sc:
+  %ds_ep = getelementptr inbounds [544 x i64], ptr @g_gpu_slot_set_elems, i64 0, i64 %ds_idx
   %ds_ev = load i64, ptr %ds_ep, align 8
   br i1 %ds_isen, label %ds_mk_str, label %ds_mk_int
 ds_mk_str:
@@ -13155,7 +13183,7 @@ ds_mk_int:
   %ds_vi = call ptr @val_make_int(ptr %arena, i64 %ds_ev)
   br label %ds_put
 ds_put:
-  %ds_val = phi ptr [ %ds_vs2, %ds_mk_str ], [ %ds_vi, %ds_mk_int ]
+  %ds_val = phi ptr [ %ds_vseq, %ds_tfin ], [ %ds_vs2, %ds_mk_str ], [ %ds_vi, %ds_mk_int ]
   %ds_dst = getelementptr inbounds [16 x ptr], ptr %ds_els, i64 0, i64 %dsk
   store ptr %ds_val, ptr %ds_dst, align 8
   %dsk1 = add i64 %dsk, 1
