@@ -1206,7 +1206,7 @@ alloc_bufs:
   %cb0 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %fa_sz,    i32 34, i32 %vis_host_fl, ptr %b_fa)
   %cb1 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %fb_sz,    i32 34, i32 %vis_host_fl, ptr %b_fb)
   %cb2 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %vis_sz,   i32 34, i32 %vis_host_fl, ptr %b_vis)
-  %cb3 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 64,        i32 34, i32 1, ptr %b_ctrl)
+  %cb3 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 256,       i32 34, i32 1, ptr %b_ctrl)
   %cb4 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 16,        i32 290, i32 1, ptr %b_ind)
   %cb_or1 = or i32 %cb0, %cb1
   %cb_or2 = or i32 %cb2, %cb3
@@ -1220,7 +1220,7 @@ init_ctrl:
   %ind_mp_p  = getelementptr inbounds %GpuBuf, ptr %b_ind,  i32 0, i32 3
   %ctrl_ptr  = load ptr, ptr %ctrl_mp_p, align 8
   %ind_ptr   = load ptr, ptr %ind_mp_p, align 8
-  call ptr @memset(ptr %ctrl_ptr, i32 0, i64 64)
+  call ptr @memset(ptr %ctrl_ptr, i32 0, i64 256)
   call ptr @memset(ptr %ind_ptr,  i32 0, i64 16)
 
   ; Create VkShaderModule
@@ -1454,7 +1454,7 @@ mk_dset:
   %d3_r = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 3, i32 2
   store ptr %h_ctrl, ptr %d3_b, align 8
   store i64 0, ptr %d3_o, align 8
-  store i64 64, ptr %d3_r, align 8
+  store i64 256, ptr %d3_r, align 8
   %d4_b = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 0
   %d4_o = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 1
   %d4_r = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 2

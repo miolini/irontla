@@ -300,4 +300,72 @@ if [ -x ./build/irontla-gpu-runner ]; then
     exit 1
   fi
 fi
+cat <<'EOF' > "$tmp_dir/GpuSevenFixes.tla"
+------------------------ MODULE GpuSevenFixes ------------------------
+EXTENDS Naturals, FiniteSets
+VARIABLES s, flag, flag2, mset, h, pair
+vars == <<s, flag, flag2, mset, h, pair>>
+Compute(a, b) == a + b
+TypeOK == s \in 0..4 /\ flag \in BOOLEAN /\ flag2 \in BOOLEAN /\ mset \in SUBSET (1..3) /\ h \in 0..8
+Init == s = 0 /\ flag = ((0 < 2) \/ (0 = 4)) /\ flag2 = ~(0 < 2) /\ mset = {i : i \in 1..3} /\ h = Compute(0, 2) /\ pair = <<0, 0>>
+Step ==
+  /\ s < 4
+  /\ (\E x \in SUBSET {1, 2} : 1 \in x)
+  /\ LET t == s + 1 IN
+       /\ s' = t
+       /\ flag' = ((s < 2) \/ (s = 4))
+       /\ flag2' = ~(s < 2)
+       /\ mset' = {i : i \in 1..3} \ {1}
+       /\ h' = Compute(t, 2)
+       /\ pair' = <<t, t>>
+Next == Step \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars
+Inv == pair[1] = pair[2] /\ h = Compute(s, 2) /\ (flag \/ flag2)
+======================================================================
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSevenFixes.cfg"
+SPECIFICATION Spec
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+SPANS
+  pair = 0..4
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuSevenFixes.cfg" "$tmp_dir/GpuSevenFixes.tla" > "$tmp_dir/gpu7_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=7' "$tmp_dir/gpu7_rep.log"; then
+  cat "$tmp_dir/gpu7_rep.log"
+  echo 'GpuSevenFixes (bool RHS + LET + set map + SUBSET quant + op call + tuple index) must be GPU ELIGIBLE.' >&2
+  exit 1
+fi
+cat <<'EOF' > "$tmp_dir/GpuSlots20.tla"
+---- MODULE GpuSlots20 ----
+EXTENDS Naturals
+VARIABLES s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20
+vars == <<s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20>>
+TypeOK == s1 \in 0..1 /\ s2 \in 0..1 /\ s3 \in 0..1 /\ s4 \in 0..1 /\ s5 \in 0..1 /\ s6 \in 0..1 /\ s7 \in 0..1 /\ s8 \in 0..1 /\ s9 \in 0..1 /\ s10 \in 0..1 /\ s11 \in 0..1 /\ s12 \in 0..1 /\ s13 \in 0..1 /\ s14 \in 0..1 /\ s15 \in 0..1 /\ s16 \in 0..1 /\ s17 \in 0..1 /\ s18 \in 0..1 /\ s19 \in 0..1 /\ s20 \in 0..1
+Init == s1 = 0 /\ s2 = 0 /\ s3 = 0 /\ s4 = 0 /\ s5 = 0 /\ s6 = 0 /\ s7 = 0 /\ s8 = 0 /\ s9 = 0 /\ s10 = 0 /\ s11 = 0 /\ s12 = 0 /\ s13 = 0 /\ s14 = 0 /\ s15 = 0 /\ s16 = 0 /\ s17 = 0 /\ s18 = 0 /\ s19 = 0 /\ s20 = 0
+Next == (s1 = 0 /\ s1' = 1 /\ UNCHANGED <<s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20>>) \/ (s20 = 0 /\ s20' = 1 /\ UNCHANGED <<s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19>>) \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars
+Inv == TypeOK
+====
+EOF
+"$bin" --gpu-report -config "$tmp_dir/Common.cfg" "$tmp_dir/GpuSlots20.tla" > "$tmp_dir/gpu20_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=20' "$tmp_dir/gpu20_rep.log"; then
+  cat "$tmp_dir/gpu20_rep.log"
+  echo '20-slot bounded spec must be GPU ELIGIBLE (32-slot cap).' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuSevenFixes.cfg" "$tmp_dir/GpuSevenFixes.tla" > "$tmp_dir/gpu7_ok.log" 2>&1
+  if ! rg -q '5 distinct states found' "$tmp_dir/gpu7_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpu7_ok.log"; then
+    cat "$tmp_dir/gpu7_ok.log"
+    echo 'GpuSevenFixes must pass on GPU with 5 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/GpuSlots20.tla" > "$tmp_dir/gpu20_ok.log" 2>&1
+  if ! rg -q '4 distinct states found' "$tmp_dir/gpu20_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpu20_ok.log"; then
+    cat "$tmp_dir/gpu20_ok.log"
+    echo 'GpuSlots20 must pass on GPU with 4 distinct states.' >&2
+    exit 1
+  fi
+fi
 echo 'Upstream fixes regressions passed.'

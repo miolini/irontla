@@ -2,6 +2,19 @@
 
 Updated December 5, 2026.
 
+## GPU Expressiveness & Scale Push: Boolean Value Exprs, `LET ... IN`, Set Maps, `SUBSET` Quantification, Operator Calls, Tuple Slots, & 32-Slot Cap (December 5, 2026)
+
+Implemented all 7 user-reported GPU blockers 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`, `gpu/irontla_gpu_runner.ll`):
+
+1. **Boolean operators in value expressions (`src/gpu_mlir.ll`):** Routed `~`, non-arithmetic binary operators (`/\`, `\/`, `=>`, `<=>`, comparisons, `\in`/`\notin`/`\subseteq`), `AST_AND_LIST`, `AST_OR_LIST`, and `AST_QUANT` in `@gm_emit_i32` through `@gm_emit_i1` + `arith.select(r_i1, 1, 0)`.
+2. **`LET ... IN` bindings (`src/gpu_mlir.ll`):** Added `@gm_bind_let_defs` / `@gm_unbind_locals` and wired `AST_LET (17)` into `@gm_emit_action_one`, `@gm_emit_i32`, `@gm_emit_i1`, `@gm_emit_set_mask`, and `@gm_scan_ranges` (supporting both scalar/bool and set-valued local definitions).
+3. **Set maps `{ e : x \in D }` (`src/gpu_mlir.ll`):** Added `AST_SET_MAP (25)` support in `@gm_is_set_expr`, `@gm_collect_const_set_into` (folding `e` over `D`), and `@gm_emit_set_mask`.
+4. **`SUBSET S` quantification (`src/gpu_mlir.ll`):** Added local set-slot tracking (`@g_gpu_loc_set_slot` + `@gm_find_local_idx`) and `SUBSET S` lowering in both `@gm_emit_quant_i1` (`\A`/`\E`) and `@gm_emit_exists_bounds` (`scf.for` over subset masks).
+5. **User-defined operator calls (`src/gpu_mlir.ll`):** Added `AST_CALL (40)` to `@gm_emit_set_mask` and set-valued argument binding to `@gm_bind_call_args`.
+6. **Fixed-length tuple/sequence state variables & indexing (`src/gpu_mlir.ll`):** Added `AST_TUPLE (26)` expansion in `@gm_find_var_func_dom` and assignment in `@gm_emit_action_one` (`ab_eq_tup`), enabling `pair = <<a, b>>` and `pair[i]` indexing in `Init`, `Next`, and `Inv`.
+7. **Doubled GPU expanded state-slot cap from 16 to 32 (`src/gpu_mlir.ll`, `src/checker.ll`, `gpu/irontla_gpu_runner.ll`):** Widened `%GpuCtx` state-slot arrays, `@g_gpu_last_*`, `@g_gpu_slot_*`, stack save arrays, and Vulkan `b_ctrl` (`256` bytes for 32-slot violation snapshots).
+8. **Validation:** Added `GpuSevenFixes` (items 1–6 combined: exact `14` gen / `5` distinct / depth `5` parity vs CPU) and `GpuSlots20` (20 bounded scalars: `5.581 ms` GPU kernel time, `4` distinct states) to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU `.cfg` Model-Value & String Constants, Range-Valued State Variables, & Complete `--gpu-report` Diagnostics (December 5, 2026)
 
 Resolved all 3 remaining cfg/value-level GPU blockers + reporting gap (100% pure `no_std` LLVM IR and MLIR):
