@@ -89,13 +89,13 @@ EXTENDS Naturals
 VARIABLES s1, s2, s3, s4, s5, s6, s7, s8
 vars == <<s1, s2, s3, s4, s5, s6, s7, s8>>
 Init == s1 = 0 /\ s2 = 0 /\ s3 = 0 /\ s4 = 0 /\ s5 = 0 /\ s6 = 0 /\ s7 = 0 /\ s8 = 0
-Next == (s1 < 3 /\ s1' = s1 + 1 /\ UNCHANGED <<s2, s3, s4, s5, s6, s7, s8>>) \/ UNCHANGED vars
+Next == (s1 < 3 /\ s1' = s1 + 1 /\ s2' = s2 + 1 /\ s3' = s3 + 1 /\ s4' = s4 + 1 /\ s5' = s5 + 1 /\ s6' = s6 + 1 /\ s7' = s7 + 1 /\ s8' = s8 + 1) \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
 Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:5' "$tmp_dir/gpu8u.log" || ! rg -q 's2:16' "$tmp_dir/gpu8u.log"; then
+if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:5' "$tmp_dir/gpu8u.log" || ! rg -q 's2:16\[default\]' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
   echo 'Unbounded 8-slot GPU fallback must report per-slot spans and dense bitset cap.' >&2
   exit 1
@@ -499,6 +499,100 @@ if [ -x ./build/irontla-gpu-runner ]; then
   if ! rg -q '12 distinct states found' "$tmp_dir/gpuas_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuas_ok.log"; then
     cat "$tmp_dir/gpuas_ok.log"
     echo 'GpuAutoSpan must pass on GPU with 12 distinct states.' >&2
+    exit 1
+  fi
+fi
+
+# 10. Tuple/set literals with state vars, full set-map arithmetic/tuple/membership,
+#     constant-only & quantified Inv span inference, and [default] span markers.
+cat <<'EOF' > "$tmp_dir/GpuTupVarEmpty.tla"
+---- MODULE GpuTupVarEmpty ----
+EXTENDS Naturals
+VARIABLES s, d
+Init == s = 0 /\ d = {}
+Step == s < 3 /\ s' = s + 1 /\ d' = d \cup {<<s, 1>>}
+Next == Step \/ UNCHANGED <<s, d>>
+Inv == s <= 3
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuTupVarEmpty.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:5, d:32\)' "$tmp_dir/gputve_rep.log"; then
+  cat "$tmp_dir/gputve_rep.log"
+  echo 'GpuTupVarEmpty must expand {<<s, 1>>} over s range and be GPU ELIGIBLE.' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuSetMapFull.tla"
+---- MODULE GpuSetMapFull ----
+EXTENDS Naturals
+VARIABLES s, f, g, h
+Init == s = 0 /\ f = {i * 2 : i \in {1, 3, 5}} /\ g = {<<i, i * 2>> : i \in 1..3} /\ h = 0
+Next == s < 2 /\ s' = s + 1 /\ h' \in {i * 2 : i \in 1..3} /\ UNCHANGED <<f, g>>
+Inv == (6 \in f) /\ (\A d \in g : d[2] = d[1] * 2) /\ s <= 2
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSetMapFull.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuSetMapFull.cfg" "$tmp_dir/GpuSetMapFull.tla" > "$tmp_dir/gpusmf_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(s:4, f:8, g:8, h:16\[default\]\)' "$tmp_dir/gpusmf_rep.log"; then
+  cat "$tmp_dir/gpusmf_rep.log"
+  echo 'GpuSetMapFull must be GPU ELIGIBLE with f:8, g:8, h:16[default].' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuSpanProbe.tla"
+---- MODULE GpuSpanProbe ----
+EXTENDS Naturals
+VARIABLES fixed, mode, arr, dyn_unb
+Init == fixed = 0 /\ mode = "idle" /\ arr = [k \in 1..2 |-> 0] /\ dyn_unb = 0
+Step ==
+  \/ (mode = "idle" /\ mode' = "run" /\ UNCHANGED <<fixed, arr, dyn_unb>>)
+  \/ (mode = "run" /\ mode' = "done" /\ arr' = [arr EXCEPT ![1] = IF @ < 3 THEN @ + 1 ELSE @] /\ dyn_unb' = (IF dyn_unb < 2 THEN dyn_unb + 1 ELSE dyn_unb) /\ UNCHANGED fixed)
+  \/ UNCHANGED <<fixed, mode, arr, dyn_unb>>
+Next == Step
+Inv == \A k \in 1..2 : arr[k] <= 3
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSpanProbe.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuSpanProbe.cfg" "$tmp_dir/GpuSpanProbe.tla" > "$tmp_dir/gpusp_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(fixed:1, mode:3, arr:5, arr:5, dyn_unb:16\[default\]\)' "$tmp_dir/gpusp_rep.log"; then
+  cat "$tmp_dir/gpusp_rep.log"
+  echo 'GpuSpanProbe must infer fixed:1, mode:3, arr:5, arr:5 and tag dyn_unb:16[default].' >&2
+  exit 1
+fi
+
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_ok.log" 2>&1
+  if ! rg -q '4 distinct states found' "$tmp_dir/gputve_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputve_ok.log"; then
+    cat "$tmp_dir/gputve_ok.log"
+    echo 'GpuTupVarEmpty must pass on GPU with 4 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuSetMapFull.cfg" "$tmp_dir/GpuSetMapFull.tla" > "$tmp_dir/gpusmf_ok.log" 2>&1
+  if ! rg -q '7 distinct states found' "$tmp_dir/gpusmf_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusmf_ok.log"; then
+    cat "$tmp_dir/gpusmf_ok.log"
+    echo 'GpuSetMapFull must pass on GPU with 7 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuSpanProbe.cfg" "$tmp_dir/GpuSpanProbe.tla" > "$tmp_dir/gpusp_ok.log" 2>&1
+  if ! rg -q '3 distinct states found' "$tmp_dir/gpusp_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusp_ok.log"; then
+    cat "$tmp_dir/gpusp_ok.log"
+    echo 'GpuSpanProbe must pass on GPU with 3 distinct states.' >&2
     exit 1
   fi
 fi

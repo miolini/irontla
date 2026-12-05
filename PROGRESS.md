@@ -2,6 +2,24 @@
 
 Updated December 5, 2026.
 
+## GPU State-Var Tuple/Set Literals, Full Set-Map Lowering, Sound Constant-Only & Quantified `INVARIANT` Span Inference, & `[default]` Report Tags (December 5, 2026)
+
+Implemented all remaining user-reported GPU gaps + span-inference request 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **State variables inside tuple/set literals (`d' = d \cup {<<s, 1>>}`, `d' = d \cup {s}`):**
+   - Added `@gm_expr_range` resolving constants, bounded scalar state variables, and affine `s +/- C` expressions into finite ranges `[lo..hi]`.
+   - Upgraded `ke_tup` and `ke_chk_id` in `@gm_collect_const_set_into` to expand state-variable tuple/set literals over their inferred ranges via odometer Cartesian-product enumeration (while preserving tight universes via `@g_gpu_slot_has_subset` whenever `TypeOK` already declares an explicit `SUBSET S` domain) in a post-range second scan pass right before `set_sp_loop`.
+2. **Complete `AST_SET_MAP` lowering (arithmetic, non-contiguous domains, tuple maps, & membership assignment):**
+   - Added `BOP_DIV (14)` and `BOP_MOD (15)` to `@gm_fold_int`.
+   - Upgraded `k_smap` in `@gm_collect_const_set_into` to collect any domain (ranges, non-contiguous `{1, 3, 5}`, set-valued state vars) via `gm_find_set_ref_slot` / scratch slot `33` and support both scalar and tuple (`{<<i, i * 2>> : i \in 1..3}`) element expressions.
+   - Upgraded `k_smap_m` in `@gm_emit_set_mask` to support tuple element expressions (`@gm_emit_tup_bit`), tuple-valued domains (`{d[1] : d \in delivered}`), and `@gm_unbind_locals` cleanup.
+   - Added `ab_in_setm` in `@gm_emit_action_one` supporting `v' \in <set_expr>` (e.g. `h' \in {i * 2 : i \in 1..3}`).
+3. **Sound constant-only & quantified `INVARIANT` span inference + `[default]` report tags:**
+   - Added `@gm_track_const_rhs` (`@g_gpu_slot_dyn`, `@g_gpu_slot_has_c`, `@g_gpu_slot_cmin`, `@g_gpu_slot_cmax`) inferring exact spans for unchanged variables (`x = 0` -> `span 1`) and constant-only enum/mode variables (`"idle"`/`"run"`/`"done"` -> `span 3`) while marking dynamic or `v' \in <dynamic>` slots as dynamic (`dyn = 1`).
+   - Extended `@gm_scan_inv_bounds` to handle reversed bounds (`C >= v`, `C > v`) and universally quantified function bounds (`\A k \in D : f[k] <= C`).
+   - Updated `@gm_sbuf_slots` to tag every fallback-defaulted slot as `var:16[default]` in both `--gpu-report` and dense-bitset overflow diagnostics.
+4. **Validation:** Added `GpuTupVarEmpty` (`d = {}`, `d' = d \cup {<<s, 1>>}`, `4` distinct), `GpuSetMapFull` (`{i * 2 : i \in {1, 3, 5}}`, `{<<i, i * 2>> : i \in 1..3}`, `h' \in {i * 2 : i \in 1..3}`, `7` distinct), and `GpuSpanProbe` (`fixed:1, mode:3, arr:5, arr:5, dyn_unb:16[default]`, `3` distinct) to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## Full GPU Support Closure: Nested Operator Calls, Tuple-Set Indexing, Set-Map Scratch Isolation, & Automatic Span Inference (December 5, 2026)
 
 Implemented all 4 remaining user-reported GPU gaps 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`):
