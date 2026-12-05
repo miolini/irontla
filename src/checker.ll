@@ -79,6 +79,10 @@
 @g_gpu_last_dlo        = external global [16 x i64]
 @g_gpu_last_nenums     = external global i32
 @g_gpu_last_enum_syms  = external global [64 x i32]
+@g_gpu_slot_is_set     = external global [16 x i32]
+@g_gpu_slot_set_cnt    = external global [17 x i32]
+@g_gpu_slot_set_elems  = external global [272 x i64]
+@g_gpu_slot_set_is_enum = external global [16 x i32]
 
 declare i32 @llvm.cttz.i32(i32, i1)
 declare ptr @rt_memset(ptr, i8, i64)
@@ -13087,7 +13091,80 @@ fdone:
   br label %vstore
 chk_seq:
   %is_seq = icmp eq i32 %tv_tag, 5
-  br i1 %is_seq, label %do_seq, label %do_sc
+  br i1 %is_seq, label %do_seq, label %chk_set
+chk_set:
+  %is_set = icmp eq i32 %tv_tag, 4
+  br i1 %is_set, label %do_set, label %do_sc
+do_set:
+  ; Find slot index for %vsym (fld=0) and decode bitmask into canonical VAL_SET
+  br label %ds_find
+ds_find:
+  %dfi = phi i64 [ 0, %do_set ], [ %ndfi, %ds_fnext ]
+  %dfd = icmp sge i64 %dfi, %snv
+  br i1 %dfd, label %ds_empty, label %ds_fstep
+ds_fstep:
+  %df_vp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %dfi
+  %df_vs = load i32, ptr %df_vp, align 4
+  %df_fp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %dfi
+  %df_fs = load i32, ptr %df_fp, align 4
+  %df_m1 = icmp eq i32 %df_vs, %vsym
+  %df_m2 = icmp eq i32 %df_fs, 0
+  %df_m = and i1 %df_m1, %df_m2
+  br i1 %df_m, label %ds_decode, label %ds_fnext
+ds_fnext:
+  %ndfi = add i64 %dfi, 1
+  br label %ds_find
+ds_empty:
+  %emp_s = call ptr @val_make_set(ptr %arena, ptr null, i64 0)
+  br label %vstore
+ds_decode:
+  %ds_mp = getelementptr inbounds i64, ptr %slot_vals, i64 %dfi
+  %ds_mask = load i64, ptr %ds_mp, align 8
+  %ds_cp = getelementptr inbounds [17 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 %dfi
+  %ds_cnt32 = load i32, ptr %ds_cp, align 4
+  %ds_cnt = sext i32 %ds_cnt32 to i64
+  %ds_enp = getelementptr inbounds [16 x i32], ptr @g_gpu_slot_set_is_enum, i64 0, i64 %dfi
+  %ds_env = load i32, ptr %ds_enp, align 4
+  %ds_isen = icmp ne i32 %ds_env, 0
+  %ds_base = shl i64 %dfi, 4
+  %ds_els = alloca [16 x ptr], align 8
+  br label %ds_loop
+ds_loop:
+  %dsi = phi i64 [ 0, %ds_decode ], [ %ndsi, %ds_next ]
+  %dsk = phi i64 [ 0, %ds_decode ], [ %ndsk, %ds_next ]
+  %dsd = icmp sge i64 %dsi, %ds_cnt
+  br i1 %dsd, label %ds_done, label %ds_step
+ds_step:
+  %ds_bit = shl i64 1, %dsi
+  %ds_and = and i64 %ds_mask, %ds_bit
+  %ds_has = icmp ne i64 %ds_and, 0
+  br i1 %ds_has, label %ds_add, label %ds_next
+ds_add:
+  %ds_idx = add i64 %ds_base, %dsi
+  %ds_ep = getelementptr inbounds [272 x i64], ptr @g_gpu_slot_set_elems, i64 0, i64 %ds_idx
+  %ds_ev = load i64, ptr %ds_ep, align 8
+  br i1 %ds_isen, label %ds_mk_str, label %ds_mk_int
+ds_mk_str:
+  %ds_sp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %ds_ev
+  %ds_sym = load i32, ptr %ds_sp, align 4
+  %ds_vs2 = call ptr @val_make_str(ptr %arena, i32 %ds_sym)
+  br label %ds_put
+ds_mk_int:
+  %ds_vi = call ptr @val_make_int(ptr %arena, i64 %ds_ev)
+  br label %ds_put
+ds_put:
+  %ds_val = phi ptr [ %ds_vs2, %ds_mk_str ], [ %ds_vi, %ds_mk_int ]
+  %ds_dst = getelementptr inbounds [16 x ptr], ptr %ds_els, i64 0, i64 %dsk
+  store ptr %ds_val, ptr %ds_dst, align 8
+  %dsk1 = add i64 %dsk, 1
+  br label %ds_next
+ds_next:
+  %ndsk = phi i64 [ %dsk, %ds_step ], [ %dsk1, %ds_put ]
+  %ndsi = add i64 %dsi, 1
+  br label %ds_loop
+ds_done:
+  %setval = call ptr @val_make_set(ptr %arena, ptr %ds_els, i64 %dsk)
+  br label %vstore
 do_seq:
   %p_slen = getelementptr inbounds %Val, ptr %tv, i32 0, i32 3
   %slen = load i64, ptr %p_slen, align 8
@@ -13117,7 +13194,7 @@ do_sc:
   %sval = call ptr @gpu_decode_scalar(ptr %arena, ptr %tv, i64 %scv)
   br label %vstore
 vstore:
-  %vout = phi ptr [ %rval, %rdone ], [ %fval, %fdone ], [ %sqval, %sdone ], [ %sval, %do_sc ]
+  %vout = phi ptr [ %rval, %rdone ], [ %fval, %fdone ], [ %sqval, %sdone ], [ %emp_s, %ds_empty ], [ %setval, %ds_done ], [ %sval, %do_sc ]
   %vslot = getelementptr inbounds ptr, ptr %vals, i64 %vi
   store ptr %vout, ptr %vslot, align 8
   %nvi = add i64 %vi, 1

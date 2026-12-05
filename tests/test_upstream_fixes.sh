@@ -194,4 +194,67 @@ if [ -x ./build/irontla-gpu-runner ]; then
     exit 1
   fi
 fi
+cat <<'EOF' > "$tmp_dir/GpuSetProto.tla"
+------------------------ MODULE GpuSetProto ------------------------
+EXTENDS Naturals, FiniteSets
+VARIABLES s, active, done, chosen, card_gt
+vars == <<s, active, done, chosen, card_gt>>
+Nodes == 1..4
+TypeOK == s \in 0..4 /\ active \in SUBSET Nodes /\ done \in SUBSET Nodes /\ chosen \in 0..4 /\ card_gt \in 0..4
+Init == s = 0 /\ active = {1} /\ done = {} /\ chosen = 1 /\ card_gt = 3
+Activate ==
+  /\ s < 4
+  /\ (\A k \in 1..3 : k <= s + 3)
+  /\ ({1} \subseteq (active \cup {1}))
+  /\ \E p \in {j \in Nodes : j > s} :
+       /\ p \notin active
+       /\ active' = active \cup {p}
+       /\ s' = s + 1
+       /\ chosen' = CASE s < 2 -> (CHOOSE q \in Nodes : q > s) [] OTHER -> 4
+       /\ card_gt' = Cardinality({j \in 1..3 : j > s})
+       /\ UNCHANGED done
+Complete == active /= {} /\ \E p \in active : active' = active \ {p} /\ done' = done \cup {p} /\ UNCHANGED <<s, chosen, card_gt>>
+Reset == active = {} /\ done /= {} /\ active' = {1} /\ done' = {} /\ s' = 0 /\ chosen' = 1 /\ card_gt' = 3
+Next == Activate \/ Complete \/ Reset \/ UNCHANGED vars
+FairSpec == Init /\ [][Next]_vars /\ WF_vars(Complete) /\ WF_vars(Reset)
+UnfairSpec == Init /\ [][Next]_vars
+Inv == TypeOK /\ (active \cap done) \subseteq Nodes /\ Cardinality(active) <= 4
+Live == [](done /= {} => <>(done = {}))
+====================================================================
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSetProtoFair.cfg"
+SPECIFICATION FairSpec
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+cat <<'EOF' > "$tmp_dir/GpuSetProtoUnfair.cfg"
+SPECIFICATION UnfairSpec
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuSetProtoFair.cfg" "$tmp_dir/GpuSetProto.tla" > "$tmp_dir/gpuset_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:5, active:16, done:16, chosen:5, card_gt:5\), bitset_states=32000\)' "$tmp_dir/gpuset_rep.log"; then
+  cat "$tmp_dir/gpuset_rep.log"
+  echo 'Set-valued state + \A guard + CASE/CHOOSE + Cardinality + state-dep filter must be GPU ELIGIBLE with tight 2^4 spans.' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -workers 2 -config "$tmp_dir/GpuSetProtoFair.cfg" "$tmp_dir/GpuSetProto.tla" > "$tmp_dir/gpuset_ok.log" 2>&1
+  if ! rg -q '238 distinct states found' "$tmp_dir/gpuset_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuset_ok.log"; then
+    cat "$tmp_dir/gpuset_ok.log"
+    echo 'GpuSetProto fair spec must pass on GPU with 238 distinct states.' >&2
+    exit 1
+  fi
+  set +e
+  "$bin" --gpu -workers 2 -config "$tmp_dir/GpuSetProtoUnfair.cfg" "$tmp_dir/GpuSetProto.tla" > "$tmp_dir/gpuset_fail.log" 2>&1
+  gsf_rc=$?
+  set -e
+  if [ "$gsf_rc" -ne 13 ]; then
+    cat "$tmp_dir/gpuset_fail.log"
+    echo "GpuSetProto unfair spec must exit 13, got $gsf_rc." >&2
+    exit 1
+  fi
+fi
 echo 'Upstream fixes regressions passed.'

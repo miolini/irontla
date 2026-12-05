@@ -2,6 +2,26 @@
 
 Updated December 5, 2026.
 
+## Non-Trivial Protocol GPU Support: Bitmask Set-Valued State, `\A` Guards, `CASE`/`CHOOSE`, `Cardinality`/Set Ops, & State-Dependent Set Filters (December 5, 2026)
+
+Implemented all 5 user-reported blockers for non-trivial protocol/cache/scheduler models on the MLIR/Vulkan GPU (100% pure `no_std` LLVM IR and MLIR):
+
+1. **Bitmask-lowered set-valued state variables (`src/gpu_mlir.ll`, `src/checker.ll`):**
+   - Automatically detects set-valued state variables from `v \in SUBSET S`, `v = {}` / `{e1, ...}`, `v' = v \cup ...` / `v \ ...`, and `v \subseteq S` during `@gm_scan_ranges`, builds a sorted canonical element universe (up to 16 elements per set variable, skipping local bound identifiers so bitset spans stay tight at `2^|U|`), and lowers set state slots to compact `i32` bitmasks.
+   - Added `@gm_emit_set_mask` + `@gm_emit_elem_bit` lowering `{}`, `{e1, ...}`, `{j \in D : P(j)}`, `lo..hi`, `\cup`, `\cap`, `\`, `IF/THEN/ELSE`, `CASE`, and set-valued state variables (including cross-universe bit remapping).
+   - Updated `@gpu_reconstruct_state` in `src/checker.ll` to decode GPU set bitmasks back into canonical `VAL_SET` values (`VAL_INT` / `VAL_STR` elements) for hybrid GPU BFS + GPU `@edges_kernel` + CPU liveness/fairness.
+2. **`\A` / `\E` over arbitrary finite sets in action guards & invariants (`src/gpu_mlir.ll`):**
+   - Extended `@gm_emit_quant_i1` to lower `\A` and `\E` over non-contiguous `{...}`, state-dependent `{j \in D : P(j)}`, set-valued state variables, and set expressions via `@gm_emit_set_mask`.
+3. **`CASE` and `CHOOSE` (`src/gpu_mlir.ll`):**
+   - Added `AST_CASE` (`kind = 15`) in `@gm_emit_i32`, `@gm_emit_i1`, and `@gm_emit_set_mask` via reverse `arith.select` folding (`OTHER` fallback).
+   - Added `AST_CHOOSE` (`kind = 21`) in `@gm_emit_i32` over constant ranges, enum sets, set filters, and set-valued state variables (deterministic smallest matching element).
+4. **`Cardinality(S)` & set operators (`src/gpu_mlir.ll`):**
+   - Added built-in `Cardinality(S)` lowering in `@gm_emit_i32` via `@gm_emit_set_mask` + portable 32-bit SWAR popcount (`@gm_emit_popcount_i32`, pure `arith` ops for SPIR-V/NVPTX/ROCDL).
+   - Added `\subseteq`, set `=`/`/=`, `x \in S`/`x \notin S`, and `v \in SUBSET S` in `@gm_emit_i1`, plus `v \in SUBSET S` assignment loops in `@gm_emit_action_one`.
+5. **State-dependent set comprehensions `{j \in D : P(j)}` inside actions (`src/gpu_mlir.ll`):**
+   - Extended `@gm_emit_exists_bounds` to lower `\E p \in {j \in D : P(j)} : Body` and `\E p \in v : Body` via `@gm_emit_set_mask` + per-element `scf.if`.
+6. **Validation:** Added `GpuSetProto` (combining all 5 features + `PROPERTY` + `WF_vars`) to `tests/test_upstream_fixes.sh`, verifying tight `2^4 = 16` bitmask spans (`bitset_states=32000`), exact CPU parity (`826` gen / `238` distinct / depth `10`), `RC=0` fair and `RC=13` unfair with set-valued lasso trace. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU Performance Push: GPU-Side Liveness Edge Extraction (`@edges_kernel`), In-Kernel `CONSTRAINT`, & `128 MB` (`2^30`) Dense Bitset Cap (December 5, 2026)
 
 Moved additional model-checking compute from CPU onto the Vulkan/MLIR GPU when `--gpu` is enabled (100% pure `no_std` LLVM IR and MLIR):
