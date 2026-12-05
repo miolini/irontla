@@ -90,6 +90,7 @@
 ; -----------------------------------------------------------------------------
 ; External POSIX & Vulkan 1.1+ Declarations
 ; -----------------------------------------------------------------------------
+declare i32  @llvm.cttz.i32(i32, i1)
 declare ptr  @malloc(i64)
 declare ptr  @calloc(i64, i64)
 declare void @free(ptr)
@@ -225,6 +226,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_ep2           = private unnamed_addr constant [16 x i8] c"prepare_next_ab\00"
 @.s_ep3           = private unnamed_addr constant [12 x i8] c"bfs_step_ba\00"
 @.s_ep4           = private unnamed_addr constant [16 x i8] c"prepare_next_ba\00"
+@.s_ep_edges      = private unnamed_addr constant [13 x i8] c"edges_kernel\00"
 @.s_flag_be       = private unnamed_addr constant [10 x i8] c"--backend\00"
 @.s_flag_be_eq    = private unnamed_addr constant [11 x i8] c"--backend=\00"
 @.s_flag_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
@@ -1190,11 +1192,19 @@ alloc_bufs:
   %b_ctrl = alloca %GpuBuf, align 8
   %b_ind  = alloca %GpuBuf, align 8
   ; STORAGE_BUFFER | TRANSFER_DST = 0x20 | 0x2 = 34; + INDIRECT_BUFFER (0x100) = 290
-  %cb0 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %front_sz, i32 34, i32 0, ptr %b_fa)
-  %cb1 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %front_sz, i32 34, i32 0, ptr %b_fb)
   %exp_vis_p = load ptr, ptr @g_export_vis_path, align 8
   %want_exp_vis = icmp ne ptr %exp_vis_p, null
   %vis_host_fl = select i1 %want_exp_vis, i32 1, i32 0
+  ; When exporting visited for hybrid GPU+CPU liveness, host-map b_fa (>=16 MB for reachable u_bidx)
+  ; and b_fb (>=64 MB for up to 8M GPU-extracted (u,v) edges) so @edges_kernel runs with zero extra bindings.
+  %fa_min = icmp slt i64 %front_sz, 16777216
+  %fa_exp_sz = select i1 %fa_min, i64 16777216, i64 %front_sz
+  %fa_sz = select i1 %want_exp_vis, i64 %fa_exp_sz, i64 %front_sz
+  %fb_min = icmp slt i64 %front_sz, 67108864
+  %fb_exp_sz = select i1 %fb_min, i64 67108864, i64 %front_sz
+  %fb_sz = select i1 %want_exp_vis, i64 %fb_exp_sz, i64 %front_sz
+  %cb0 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %fa_sz,    i32 34, i32 %vis_host_fl, ptr %b_fa)
+  %cb1 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %fb_sz,    i32 34, i32 %vis_host_fl, ptr %b_fb)
   %cb2 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %vis_sz,   i32 34, i32 %vis_host_fl, ptr %b_vis)
   %cb3 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 64,        i32 34, i32 1, ptr %b_ctrl)
   %cb4 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 16,        i32 290, i32 1, ptr %b_ind)
@@ -1426,13 +1436,13 @@ mk_dset:
   %d0_r = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 0, i32 2
   store ptr %h_fa, ptr %d0_b, align 8
   store i64 0, ptr %d0_o, align 8
-  store i64 %front_sz, ptr %d0_r, align 8
+  store i64 %fa_sz, ptr %d0_r, align 8
   %d1_b = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 0
   %d1_o = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 1
   %d1_r = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 2
   store ptr %h_fb, ptr %d1_b, align 8
   store i64 0, ptr %d1_o, align 8
-  store i64 %front_sz, ptr %d1_r, align 8
+  store i64 %fb_sz, ptr %d1_r, align 8
   %d2_b = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 0
   %d2_o = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 1
   %d2_r = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 2
@@ -1482,8 +1492,10 @@ wd_upd:
   %cp_ci = alloca %VkCommandPoolCreateInfo, align 8
   call ptr @memset(ptr %cp_ci, i32 0, i64 24)
   %cpci_st = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 0
+  %cpci_fl = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 2
   %cpci_qf = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 3
   store i32 39, ptr %cpci_st, align 4    ; VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+  store i32 2, ptr %cpci_fl, align 4     ; VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
   store i32 %cqf, ptr %cpci_qf, align 4
   %cpool_p = alloca ptr, align 8
   call i32 @vkCreateCommandPool(ptr %dev, ptr %cp_ci, ptr null, ptr %cpool_p)
@@ -1696,31 +1708,155 @@ out_0:
   br i1 %do_ev, label %out_0_export, label %out_0_print
 
 out_0_export:
+  ; Run optional GPU @edges_kernel to extract the full (u_bidx, v_bidx) transition graph on GPU
+  %b_vis_mp = getelementptr inbounds %GpuBuf, ptr %b_vis, i32 0, i32 3
+  %b_fa_mp  = getelementptr inbounds %GpuBuf, ptr %b_fa,  i32 0, i32 3
+  %b_fb_mp  = getelementptr inbounds %GpuBuf, ptr %b_fb,  i32 0, i32 3
+  %vis_ptr  = load ptr, ptr %b_vis_mp, align 8
+  %fa_ptr   = load ptr, ptr %b_fa_mp,  align 8
+  %fb_ptr   = load ptr, ptr %b_fb_mp,  align 8
+  %n_edges_p = alloca i64, align 8
+  store i64 0, ptr %n_edges_p, align 8
+  %e_p0 = icmp ne ptr %vis_ptr, null
+  %e_p1 = icmp ne ptr %fa_ptr, null
+  %e_p2 = icmp ne ptr %fb_ptr, null
+  %e_p01 = and i1 %e_p0, %e_p1
+  %e_pok = and i1 %e_p01, %e_p2
+  br i1 %e_pok, label %edge_compact_init, label %edge_write_open
+
+edge_compact_init:
+  %max_u = lshr i64 %fa_sz, 2
+  %max_e = lshr i64 %fb_sz, 3
+  br label %edge_cw_loop
+
+edge_cw_loop:
+  %ecw = phi i64 [ 0, %edge_compact_init ], [ %ecw_n, %edge_cw_next ]
+  %ecu = phi i64 [ 0, %edge_compact_init ], [ %ecu_after, %edge_cw_next ]
+  %ecw_more = icmp slt i64 %ecw, %m_vw
+  br i1 %ecw_more, label %edge_cw_body, label %edge_compact_done
+
+edge_cw_body:
+  %ewp = getelementptr inbounds i32, ptr %vis_ptr, i64 %ecw
+  %ew0 = load i32, ptr %ewp, align 4
+  %ew_nz = icmp ne i32 %ew0, 0
+  br i1 %ew_nz, label %edge_cb_loop, label %edge_cw_next
+
+edge_cb_loop:
+  %ew = phi i32 [ %ew0, %edge_cw_body ], [ %ew_n, %edge_cb_store ]
+  %ecu_b = phi i64 [ %ecu, %edge_cw_body ], [ %ecu_bn, %edge_cb_store ]
+  %ew_done = icmp eq i32 %ew, 0
+  br i1 %ew_done, label %edge_cw_next, label %edge_cb_chk
+
+edge_cb_chk:
+  %ecu_ok = icmp ult i64 %ecu_b, %max_u
+  br i1 %ecu_ok, label %edge_cb_store, label %edge_write_open
+
+edge_cb_store:
+  %ebit = call i32 @llvm.cttz.i32(i32 %ew, i1 true)
+  %ecw32 = trunc i64 %ecw to i32
+  %ebase = shl i32 %ecw32, 5
+  %ubidx = or i32 %ebase, %ebit
+  %fa_dst = getelementptr inbounds i32, ptr %fa_ptr, i64 %ecu_b
+  store i32 %ubidx, ptr %fa_dst, align 4
+  %ecu_bn = add i64 %ecu_b, 1
+  %ew_m1 = sub i32 %ew, 1
+  %ew_n = and i32 %ew, %ew_m1
+  br label %edge_cb_loop
+
+edge_cw_next:
+  %ecu_after = phi i64 [ %ecu, %edge_cw_body ], [ %ecu_b, %edge_cb_loop ]
+  %ecw_n = add i64 %ecw, 1
+  br label %edge_cw_loop
+
+edge_compact_done:
+  %has_u = icmp sgt i64 %ecu, 0
+  br i1 %has_u, label %edge_mk_pipe, label %edge_write_open
+
+edge_mk_pipe:
+  %ecpci = alloca %VkComputePipelineCreateInfo, align 8
+  call ptr @memset(ptr %ecpci, i32 0, i64 96)
+  %ecp_st = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 0
+  %ecs_st = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 3, i32 0
+  %ecs_sg = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 3, i32 3
+  %ecs_md = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 3, i32 4
+  %ecs_nm = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 3, i32 5
+  %ecp_pl = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %ecpci, i32 0, i32 4
+  store i32 29, ptr %ecp_st, align 4
+  store i32 18, ptr %ecs_st, align 4
+  store i32 32, ptr %ecs_sg, align 4
+  store ptr %smod, ptr %ecs_md, align 8
+  store ptr @.s_ep_edges, ptr %ecs_nm, align 8
+  store ptr %playout, ptr %ecp_pl, align 8
+  %pipe_e_p = alloca ptr, align 8
+  store ptr null, ptr %pipe_e_p, align 8
+  %r_ecp = call i32 @vkCreateComputePipelines(ptr %dev, ptr %pcache, i32 1, ptr %ecpci, ptr null, ptr %pipe_e_p)
+  %ok_ecp = icmp eq i32 %r_ecp, 0
+  br i1 %ok_ecp, label %edge_dispatch, label %edge_write_open
+
+edge_dispatch:
+  %pipe_e = load ptr, ptr %pipe_e_p, align 8
+  %ecu32 = trunc i64 %ecu to i32
+  %maxe32 = trunc i64 %max_e to i32
+  %p_c1 = getelementptr inbounds i32, ptr %ctrl_ptr, i64 1
+  %p_c14 = getelementptr inbounds i32, ptr %ctrl_ptr, i64 14
+  %p_c15 = getelementptr inbounds i32, ptr %ctrl_ptr, i64 15
+  store volatile i32 %ecu32, ptr %ctrl_ptr, align 4
+  store volatile i32 %maxe32, ptr %p_c1, align 4
+  store volatile i32 0, ptr %p_c14, align 4
+  store volatile i32 0, ptr %p_c15, align 4
+  call i32 @vkBeginCommandBuffer(ptr %cb1_h, ptr %cbbi)
+  call void @vkCmdBindDescriptorSets(ptr %cb1_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
+  call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe_e)
+  %ewg0 = add i64 %ecu, 1023
+  %ewg1 = lshr i64 %ewg0, 10
+  %ewg32 = trunc i64 %ewg1 to i32
+  call void @vkCmdDispatch(ptr %cb1_h, i32 %ewg32, i32 1, i32 1)
+  call i32 @vkEndCommandBuffer(ptr %cb1_h)
+  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si1, ptr null)
+  call i32 @vkQueueWaitIdle(ptr %queue)
+  %ne32 = load volatile i32, ptr %p_c14, align 4
+  %eovf = load volatile i32, ptr %p_c15, align 4
+  %ne64 = zext i32 %ne32 to i64
+  %e_no_ovf = icmp eq i32 %eovf, 0
+  %e_in_cap = icmp ule i64 %ne64, %max_e
+  %e_valid = and i1 %e_no_ovf, %e_in_cap
+  %ne_fin = select i1 %e_valid, i64 %ne64, i64 0
+  store i64 %ne_fin, ptr %n_edges_p, align 8
+  call void @vkDestroyPipeline(ptr %dev, ptr %pipe_e, ptr null)
+  br label %edge_write_open
+
+edge_write_open:
   %ev_fp = call ptr @fopen(ptr %ev_path, ptr @.s_wb_ev)
   %ev_fok = icmp ne ptr %ev_fp, null
   br i1 %ev_fok, label %out_0_ewr, label %out_perf
 
 out_0_ewr:
-  %ev_hdr = alloca [5 x i64], align 8
-  %eh0 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 0
-  %eh1 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 1
-  %eh2 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 2
-  %eh3 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 3
-  %eh4 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 4
+  %n_edges = load i64, ptr %n_edges_p, align 8
+  %ev_hdr = alloca [6 x i64], align 8
+  %eh0 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 0
+  %eh1 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 1
+  %eh2 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 2
+  %eh3 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 3
+  %eh4 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 4
+  %eh5 = getelementptr inbounds [6 x i64], ptr %ev_hdr, i64 0, i64 5
   %depth64 = zext i32 %depth to i64
   store i64 5283933728219288369, ptr %eh0, align 8
   store i64 %distinct, ptr %eh1, align 8
   store i64 %generated, ptr %eh2, align 8
   store i64 %depth64, ptr %eh3, align 8
   store i64 %m_vw, ptr %eh4, align 8
-  call i64 @fwrite(ptr %ev_hdr, i64 8, i64 5, ptr %ev_fp)
-  %b_vis_mp = getelementptr inbounds %GpuBuf, ptr %b_vis, i32 0, i32 3
-  %vis_ptr = load ptr, ptr %b_vis_mp, align 8
+  store i64 %n_edges, ptr %eh5, align 8
+  call i64 @fwrite(ptr %ev_hdr, i64 8, i64 6, ptr %ev_fp)
   %vp_ok = icmp ne ptr %vis_ptr, null
   br i1 %vp_ok, label %out_0_ewr2, label %out_0_ecl
 
 out_0_ewr2:
   call i64 @fwrite(ptr %vis_ptr, i64 4, i64 %m_vw, ptr %ev_fp)
+  %has_edg = icmp sgt i64 %n_edges, 0
+  br i1 %has_edg, label %out_0_ewr3, label %out_0_ecl
+
+out_0_ewr3:
+  call i64 @fwrite(ptr %fb_ptr, i64 8, i64 %n_edges, ptr %ev_fp)
   br label %out_0_ecl
 
 out_0_ecl:
@@ -1734,7 +1870,7 @@ out_0_print:
   br label %out_perf
 
 out_perf:
-  %exit_rc = phi i32 [ 152, %out_ovf ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %out_0_export ], [ 0, %out_0_ecl ]
+  %exit_rc = phi i32 [ 152, %out_ovf ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %edge_write_open ], [ 0, %out_0_ecl ]
   %ms_pos = fcmp ogt double %gpu_ms, 0.000000e+00
   %gen_d = uitofp i64 %generated to double
   %secs = fdiv double %gpu_ms, 1.000000e+03

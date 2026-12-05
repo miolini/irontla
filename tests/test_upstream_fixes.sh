@@ -95,7 +95,7 @@ Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'dense bitset product > 536,870,912' "$tmp_dir/gpu8u.log" || ! rg -q 's1:16' "$tmp_dir/gpu8u.log"; then
+if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:16' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
   echo 'Unbounded 8-slot GPU fallback must report per-slot spans and dense bitset cap.' >&2
   exit 1
@@ -143,12 +143,41 @@ if ! rg -q 'GPU Report: ELIGIBLE \(slots=4' "$tmp_dir/gpurep.log"; then
   exit 1
 fi
 "$bin" --emit-mlir "$tmp_dir/gpufull.mlir" -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpufull.log" 2>&1
-if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpufull.mlir"; then
+if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpufull.mlir" || ! rg -q 'gpu\.func @edges_kernel' "$tmp_dir/gpufull.mlir"; then
   cat "$tmp_dir/gpufull.log"
-  echo 'Combined SPANS + stutter + multi-E + func eq + PROPERTY spec must lower to MLIR GPU.' >&2
+  echo 'Combined SPANS + stutter + multi-E + func eq + PROPERTY spec must lower to MLIR GPU with @edges_kernel.' >&2
+  exit 1
+fi
+cat <<'EOF' > "$tmp_dir/GpuConstr.tla"
+---------------------------- MODULE GpuConstr ----------------------------
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == (x < 9 /\ x' = x + 1 /\ y' = y) \/ (y < 9 /\ y' = y + 1 /\ x' = x)
+Bound == x + y <= 5
+Inv == x + y <= 5
+==========================================================================
+EOF
+cat <<'EOF' > "$tmp_dir/GpuConstr.cfg"
+INIT Init
+NEXT Next
+CONSTRAINT Bound
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --emit-mlir "$tmp_dir/gpuconstr.mlir" -config "$tmp_dir/GpuConstr.cfg" "$tmp_dir/GpuConstr.tla" > "$tmp_dir/gpuconstr.log" 2>&1
+if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpuconstr.mlir"; then
+  cat "$tmp_dir/gpuconstr.log"
+  echo 'CONSTRAINT spec must lower to MLIR GPU.' >&2
   exit 1
 fi
 if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuConstr.cfg" "$tmp_dir/GpuConstr.tla" > "$tmp_dir/gpuconstr_run.log" 2>&1
+  if ! rg -q '21 distinct states found' "$tmp_dir/gpuconstr_run.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuconstr_run.log"; then
+    cat "$tmp_dir/gpuconstr_run.log"
+    echo 'GPU CONSTRAINT spec must pass on GPU with 21 distinct states.' >&2
+    exit 1
+  fi
   "$bin" --gpu -workers 2 -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpulive_ok.log" 2>&1
   if ! rg -q '21 distinct states found' "$tmp_dir/gpulive_ok.log"; then
     cat "$tmp_dir/gpulive_ok.log"

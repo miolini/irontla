@@ -52,15 +52,21 @@
 @g_gpu_last_dlo        = global [16 x i64] zeroinitializer, align 8
 @g_gpu_last_nenums     = global i32 0, align 4
 @g_gpu_last_enum_syms  = global [64 x i32] zeroinitializer, align 4
+@g_gpu_nconstrs        = internal global i32 0, align 4
+@g_gpu_constr_nodes    = internal global [16 x ptr] zeroinitializer, align 8
+@g_gpu_u_bidx_reg      = internal global i64 -1, align 8
+@.g_nm_edges           = private unnamed_addr constant [13 x i8] c"edges_kernel\00"
+@.g_ld_ctrl            = private unnamed_addr constant [22 x i8] c" = memref.load %ctrl[\00"
+@.g_edge_post          = private unnamed_addr constant [142 x i8] c"      scf.yield %g_end : i32\0A        } else {\0A          scf.yield %c0_g : i32\0A        }\0A        scf.yield %g_acc : i32\0A      }\0A\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"
 @.gm_r_unsup   = private unnamed_addr constant [54 x i8] c"unsupported expression or operator in Init/Next/Inv\00\00\00"
 @.gm_r_nvars   = private unnamed_addr constant [41 x i8] c"state variables must be between 1 and 16\00"
-@.gm_r_feat    = private unnamed_addr constant [61 x i8] c"CONSTRAINT or SYMMETRY directives require CPU\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"
+@.gm_r_feat    = private unnamed_addr constant [61 x i8] c"SYMMETRY directive requires CPU\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"
 @.gm_r_slots0  = private unnamed_addr constant [79 x i8] c"expanded state slots exceed 16 (functions use 1 slot/elem) or unsupported Init\00"
-@.gm_r_bitset  = private unnamed_addr constant [117 x i8] c"dense bitset product exceeds 536,870,912 (64 MB VRAM cap; add TypeOK bounds like x \5Cin lo..hi; unbounded span is 16)\00"
+@.gm_r_bitset  = private unnamed_addr constant [120 x i8] c"dense bitset product exceeds 1,073,741,824 (128 MB VRAM cap; add TypeOK bounds like x \5Cin lo..hi; unbounded span is 16)\00"
 @.gm_r_invs    = private unnamed_addr constant [37 x i8] c"more than 16 invariants or not found\00"
 @.gm_d_unsup   = private unnamed_addr constant [13 x i8] c"unsupported \00"
 @.gm_d_atline  = private unnamed_addr constant [10 x i8] c" at line \00"
-@.gm_d_bs1     = private unnamed_addr constant [58 x i8] c"dense bitset product > 536,870,912 (64 MB VRAM); slots: \00\00"
+@.gm_d_bs1     = private unnamed_addr constant [62 x i8] c"dense bitset product > 1,073,741,824 (128 MB VRAM); slots: \00\00\00"
 @.gm_d_bs2     = private unnamed_addr constant [55 x i8] c" (add TypeOK x \5Cin lo..hi or .cfg SPAN x = lo..hi)\00\00\00\00\00"
 @.gm_d_ok1     = private unnamed_addr constant [7 x i8]  c"slots=\00"
 @.gm_d_ok2     = private unnamed_addr constant [3 x i8]  c" (\00"
@@ -3108,7 +3114,7 @@ entry:
 chk_loop:
   %ci = phi i64 [ 0, %entry ], [ %nci, %chk_ok ]
   %cdone = icmp sge i64 %ci, %nv64
-  br i1 %cdone, label %build_idx, label %chk_step
+  br i1 %cdone, label %chk_constrs, label %chk_step
 chk_step:
   %nrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %ci
   %nr = load i64, ptr %nrp, align 8
@@ -3118,7 +3124,40 @@ chk_ok:
   %nci = add i64 %ci, 1
   br label %chk_loop
 
+chk_constrs:
+  %ncn32 = load i32, ptr @g_gpu_nconstrs, align 4
+  %has_cn = icmp sgt i32 %ncn32, 0
+  br i1 %has_cn, label %eval_constrs, label %build_idx
+eval_constrs:
+  %ncn64 = sext i32 %ncn32 to i64
+  %r_cok0 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  br label %cn_loop
+cn_loop:
+  %cni = phi i64 [ 0, %eval_constrs ], [ %ncni, %cn_and ]
+  %r_cok = phi i64 [ %r_cok0, %eval_constrs ], [ %r_cok2, %cn_and ]
+  %cnd = icmp sge i64 %cni, %ncn64
+  br i1 %cnd, label %cn_wrap, label %cn_step
+cn_step:
+  %cnp = getelementptr inbounds [16 x ptr], ptr @g_gpu_constr_nodes, i64 0, i64 %cni
+  %cnn = load ptr, ptr %cnp, align 8
+  %r_cnv = call i64 @gm_emit_i1(ptr %ctx, ptr %cnn, i32 1)
+  %cn_ok = icmp sge i64 %r_cnv, 0
+  br i1 %cn_ok, label %cn_and, label %fail
+cn_and:
+  %r_cok2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_cok, i64 %r_cnv, ptr @.g_t_i1)
+  %ncni = add i64 %cni, 1
+  br label %cn_loop
+cn_wrap:
+  %r_cn_res = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %r_cn_res)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_cok)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2)
+  br label %build_idx
+
 build_idx:
+  %cn_res_v = phi i64 [ -1, %chk_constrs ], [ %r_cn_res, %cn_wrap ]
   %r_acc0 = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
   %r_ok0  = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
   %p_bip = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 35
@@ -3179,6 +3218,67 @@ idx_next:
   br label %idx_loop
 
 do_bitset:
+  %p_em_eb = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 10
+  %em_eb = load i32, ptr %p_em_eb, align 4
+  %is_edge_em = icmp eq i32 %em_eb, 3
+  br i1 %is_edge_em, label %do_edge_emit, label %do_bitset_bfs
+
+do_edge_emit:
+  ; Edge extraction mode (em == 3): emit (u_bidx, v_bidx) into front_b[2*e], front_b[2*e+1]
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ok)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %re_c1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
+  %re_i14 = call i64 @gm_emit_const_idx(ptr %ctx, i64 14)
+  %re_i1 = call i64 @gm_emit_const_idx(ptr %ctx, i64 1)
+  %re_i15 = call i64 @gm_emit_const_idx(ptr %ctx, i64 15)
+  %re_slot = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %re_slot)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_add1)
+  call void @gm_put_reg(ptr %ctx, i64 %re_c1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %re_i14)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
+  %re_max = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %re_max)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %re_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
+  %re_fits = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %re_slot, i64 %re_max, ptr @.g_t_i32)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %re_fits)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %re_e2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_shl, i64 %re_slot, i64 %re_c1, ptr @.g_t_i32)
+  %re_e2x = call i64 @gm_emit_i32_to_idx(ptr %ctx, i64 %re_e2)
+  %re_e2p1 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %re_e2, i64 %re_c1, ptr @.g_t_i32)
+  %re_e2p1x = call i64 @gm_emit_i32_to_idx(ptr %ctx, i64 %re_e2p1)
+  %re_ub = load i64, ptr @g_gpu_u_bidx_reg, align 8
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_fa)
+  call void @gm_put_i64(ptr %ctx, i64 %re_ub)
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_to_fb)
+  call void @gm_put_reg(ptr %ctx, i64 %re_e2x)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_fa)
+  call void @gm_put_i64(ptr %ctx, i64 %r_acc)
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_to_fb)
+  call void @gm_put_reg(ptr %ctx, i64 %re_e2p1x)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
+  %re_ov = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %re_ov)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_max1)
+  call void @gm_put_reg(ptr %ctx, i64 %re_c1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %re_i15)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  br label %commit_ret_gen
+
+do_bitset_bfs:
   ; scf.if %r_ok { ... } else { ctrl[9] = 1 }
   call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
   call void @gm_put_i64(ptr %ctx, i64 %r_ok)
@@ -3227,7 +3327,7 @@ do_bitset:
   %ni64 = sext i32 %ninvs to i64
   br label %inv_loop
 inv_loop:
-  %ivi = phi i64 [ 0, %do_bitset ], [ %nivi, %inv_ok ]
+  %ivi = phi i64 [ 0, %do_bitset_bfs ], [ %nivi, %inv_ok ]
   %ivdone = icmp sge i64 %ivi, %ni64
   br i1 %ivdone, label %push_front, label %inv_step
 inv_step:
@@ -3393,10 +3493,24 @@ st_done:
   call void @gm_put_reg(ptr %ctx, i64 %r_ci9b)
   call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
   call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  br label %commit_ret_gen
 
-  ; return gen_in + 1
+commit_ret_gen:
+  ; return gen_in + 1 (closing scf.if for CONSTRAINT if active)
   %r_g1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
   %r_gout = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %gen_in, i64 %r_g1, ptr @.g_t_i32)
+  br i1 %has_cn, label %close_cn_if, label %ret_gout
+close_cn_if:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %r_gout)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %gen_in)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  ret i64 %cn_res_v
+ret_gout:
   ret i64 %r_gout
 
 fail:
@@ -4841,6 +4955,129 @@ fail:
 }
 
 ; =============================================================================
+; Emit GPU Edge-Extraction Kernel (@edges_kernel, mode = 3)
+; Input: front_a[0..N-1] = reachable bit indices, ctrl[0] = N, ctrl[1] = max_edges
+; Output: front_b[2*e], front_b[2*e+1] = (u_bidx, v_bidx), ctrl[14] = num_edges, ctrl[15] = overflow
+; =============================================================================
+define internal i32 @gm_emit_edges_kernel(ptr %ctx, ptr %next_node) {
+entry:
+  %p_em = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 10
+  store i32 3, ptr %p_em, align 4
+  %p_nr = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 3
+  store i64 0, ptr %p_nr, align 8
+
+  call void @gm_put_str(ptr %ctx, ptr @.g_fn_sig1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_nm_edges)
+  call void @gm_put_str(ptr %ctx, ptr @.g_fn_sig2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_wg256)
+  call void @gm_put_str(ptr %ctx, ptr @.g_fn_sig3)
+  call void @gm_put_str(ptr %ctx, ptr @.g_bfs_pre)
+
+  ; Load u_bidx = front_a[%gid]
+  %r_u = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %r_u)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_fa)
+  call void @gm_put_str(ptr %ctx, ptr @.g_gid_str)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
+  store i64 %r_u, ptr @g_gpu_u_bidx_reg, align 8
+
+  %p_nv = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 4
+  %nv = load i32, ptr %p_nv, align 4
+  %nv64 = sext i32 %nv to i64
+  %p_bip = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 35
+  %bip = load i32, ptr %p_bip, align 4
+  %is_bip = icmp ne i32 %bip, 0
+  br i1 %is_bip, label %dec_bp, label %dec_mr
+
+dec_bp:
+  br label %bp_loop
+bp_loop:
+  %bi = phi i64 [ 0, %dec_bp ], [ %nbi, %bp_next ]
+  %bd = icmp sge i64 %bi, %nv64
+  br i1 %bd, label %run_e_next, label %bp_step
+bp_step:
+  %b_shp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 31, i64 %bi
+  %b_sh = load i64, ptr %b_shp, align 8
+  %b_mkp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 32, i64 %bi
+  %b_mk = load i64, ptr %b_mkp, align 8
+  %b_mnp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 19, i64 %bi
+  %b_mn = load i64, ptr %b_mnp, align 8
+  %b_hsh = icmp sgt i64 %b_sh, 0
+  br i1 %b_hsh, label %bp_sh, label %bp_mk
+bp_sh:
+  %r_bsh = call i64 @gm_emit_const_i32(ptr %ctx, i64 %b_sh)
+  %r_bs1 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_shr, i64 %r_u, i64 %r_bsh, ptr @.g_t_i32)
+  br label %bp_mk
+bp_mk:
+  %r_b0 = phi i64 [ %r_u, %bp_step ], [ %r_bs1, %bp_sh ]
+  %r_bmk = call i64 @gm_emit_const_i32(ptr %ctx, i64 %b_mk)
+  %r_b1 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_b0, i64 %r_bmk, ptr @.g_t_i32)
+  %b_hmn = icmp ne i64 %b_mn, 0
+  br i1 %b_hmn, label %bp_add, label %bp_next
+bp_add:
+  %r_bmn = call i64 @gm_emit_const_i32(ptr %ctx, i64 %b_mn)
+  %r_b2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %r_b1, i64 %r_bmn, ptr @.g_t_i32)
+  br label %bp_next
+bp_next:
+  %r_bv = phi i64 [ %r_b1, %bp_mk ], [ %r_b2, %bp_add ]
+  %b_crp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 22, i64 %bi
+  store i64 %r_bv, ptr %b_crp, align 8
+  %b_nrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %bi
+  store i64 -1, ptr %b_nrp, align 8
+  %nbi = add i64 %bi, 1
+  br label %bp_loop
+
+dec_mr:
+  %nv_m1 = sub i64 %nv64, 1
+  br label %mr_loop
+mr_loop:
+  %mi = phi i64 [ %nv_m1, %dec_mr ], [ %nmi, %mr_next ]
+  %r_rem = phi i64 [ %r_u, %dec_mr ], [ %nr_rem, %mr_next ]
+  %md = icmp slt i64 %mi, 0
+  br i1 %md, label %run_e_next, label %mr_step
+mr_step:
+  %m_spp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 20, i64 %mi
+  %m_sp = load i64, ptr %m_spp, align 8
+  %m_mnp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 19, i64 %mi
+  %m_mn = load i64, ptr %m_mnp, align 8
+  %r_msp = call i64 @gm_emit_const_i32(ptr %ctx, i64 %m_sp)
+  %r_moff = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %r_rem, i64 %r_msp, ptr @.g_t_i32)
+  %nr_rem = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_div, i64 %r_rem, i64 %r_msp, ptr @.g_t_i32)
+  %m_hmn = icmp ne i64 %m_mn, 0
+  br i1 %m_hmn, label %mr_add, label %mr_next
+mr_add:
+  %r_mmn = call i64 @gm_emit_const_i32(ptr %ctx, i64 %m_mn)
+  %r_mv2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %r_moff, i64 %r_mmn, ptr @.g_t_i32)
+  br label %mr_next
+mr_next:
+  %r_mv = phi i64 [ %r_moff, %mr_step ], [ %r_mv2, %mr_add ]
+  %m_crp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 22, i64 %mi
+  store i64 %r_mv, ptr %m_crp, align 8
+  %m_nrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %mi
+  store i64 -1, ptr %m_nrp, align 8
+  %nmi = sub i64 %mi, 1
+  br label %mr_loop
+
+run_e_next:
+  %r_egend = call i64 @gm_emit_action_one(ptr %ctx, ptr %next_node, ptr null, i64 0, i64 0, i32 0, i64 -10)
+  %ok_en = icmp sge i64 %r_egend, 0
+  br i1 %ok_en, label %e_fin, label %e_fail
+
+e_fin:
+  call void @gm_put_str(ptr %ctx, ptr @.g_gzero)
+  call void @gm_put_str(ptr %ctx, ptr @.g_gend_eq)
+  call void @gm_put_reg(ptr %ctx, i64 %r_egend)
+  call void @gm_put_str(ptr %ctx, ptr @.g_gend_z)
+  call void @gm_put_str(ptr %ctx, ptr @.g_edge_post)
+  call void @gm_put_str(ptr %ctx, ptr @.g_fn_end)
+  ret i32 0
+
+e_fail:
+  ret i32 -1
+}
+
+; =============================================================================
 ; Exported Entry: i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path)
 ; =============================================================================
 define i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path) {
@@ -4868,14 +5105,10 @@ ret_fail_nvars:
   br label %ret_fail
 
 check_features:
-  ; Reject if CONSTRAINT or SYMMETRY (PROPERTY is supported via hybrid GPU BFS + CPU liveness/fairness)
-  %p_ncon = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
-  %ncon = load i64, ptr %p_ncon, align 8
+  ; Reject only SYMMETRY (PROPERTY uses hybrid GPU+CPU liveness; CONSTRAINT executes on GPU)
   %p_sym = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 14
   %sym_f = load i32, ptr %p_sym, align 4
-  %no_c = icmp eq i64 %ncon, 0
-  %no_s = icmp eq i32 %sym_f, 0
-  %f_ok = and i1 %no_c, %no_s
+  %f_ok = icmp eq i32 %sym_f, 0
   br i1 %f_ok, label %init_ctx, label %ret_fail_feat
 
 ret_fail_feat:
@@ -5043,6 +5276,37 @@ inv_col_next:
   br label %inv_col_loop
 
 scan_all:
+  ; Collect .cfg CONSTRAINT operator bodies for GPU evaluation
+  store i32 0, ptr @g_gpu_nconstrs, align 4
+  %p_cons_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 10
+  %cons_a = load ptr, ptr %p_cons_a, align 8
+  %p_ncons = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
+  %ncons = load i64, ptr %p_ncons, align 8
+  %cn_fits = icmp sle i64 %ncons, 16
+  br i1 %cn_fits, label %cn_col_loop, label %ret_fail
+cn_col_loop:
+  %cni_c = phi i64 [ 0, %scan_all ], [ %ncni_c, %cn_col_next ]
+  %cnd_c = icmp sge i64 %cni_c, %ncons
+  br i1 %cnd_c, label %cn_col_done, label %cn_col_step
+cn_col_step:
+  %cnsp = getelementptr inbounds i32, ptr %cons_a, i64 %cni_c
+  %cnsym = load i32, ptr %cnsp, align 4
+  %cnop = call ptr @module_find_op(ptr %mod, i32 %cnsym)
+  %cnh = icmp ne ptr %cnop, null
+  br i1 %cnh, label %cn_col_put, label %ret_fail
+cn_col_put:
+  %p_cnb = getelementptr inbounds %AstNode, ptr %cnop, i32 0, i32 5
+  %cnb = load ptr, ptr %p_cnb, align 8
+  %cndp = getelementptr inbounds [16 x ptr], ptr @g_gpu_constr_nodes, i64 0, i64 %cni_c
+  store ptr %cnb, ptr %cndp, align 8
+  call void @gm_scan_ranges(ptr %ctx, ptr %cnb, i32 0)
+  br label %cn_col_next
+cn_col_next:
+  %ncni_c = add i64 %cni_c, 1
+  br label %cn_col_loop
+cn_col_done:
+  %ncons32 = trunc i64 %ncons to i32
+  store i32 %ncons32, ptr @g_gpu_nconstrs, align 4
   %sl_rc = call i32 @gm_init_slots(ptr %ctx, ptr %init_node)
   %sl_ok = icmp eq i32 %sl_rc, 0
   br i1 %sl_ok, label %scan_all2, label %ret_fail_slots
@@ -5154,8 +5418,8 @@ bs_use:
 bs_mul:
   %sp_v = phi i64 [ %def_sp, %bs_def ], [ %span_u, %bs_use ]
   %nprod = mul i64 %prod, %sp_v
-  ; Cap bitset at 2^29 = 536,870,912 states (64 MB VRAM)
-  %too_big = icmp sgt i64 %nprod, 536870912
+  ; Cap bitset at 2^30 = 1,073,741,824 states (128 MB VRAM; safely fits signed i32)
+  %too_big = icmp sgt i64 %nprod, 1073741824
   br i1 %too_big, label %ret_fail_bitset, label %bs_next
 ret_fail_bitset:
   %bs_p1 = call i64 @gm_sbuf_cstr(ptr @g_gpu_fail_buf, i64 0, ptr @.gm_d_bs1)
@@ -5413,6 +5677,16 @@ emit_pba:
   call void @gm_put_str(ptr %ctx, ptr @.g_fn_sig3)
   call void @gm_put_str(ptr %ctx, ptr @.g_prep_body)
   call void @gm_put_str(ptr %ctx, ptr @.g_fn_end)
+  ; 6. Emit @edges_kernel when PROPERTY liveness is configured (moves edge extraction onto GPU!)
+  %p_ek_np = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
+  %ek_np = load i64, ptr %p_ek_np, align 8
+  %want_ek = icmp sgt i64 %ek_np, 0
+  br i1 %want_ek, label %emit_ek, label %emit_mod_end
+emit_ek:
+  %r_ek = call i32 @gm_emit_edges_kernel(ptr %ctx, ptr %next_node)
+  %ok_ek = icmp eq i32 %r_ek, 0
+  br i1 %ok_ek, label %emit_mod_end, label %fail_free
+emit_mod_end:
   call void @gm_put_str(ptr %ctx, ptr @.g_mod_end)
 
   ; Write emitted MLIR to %out_path via raw syscalls (O_WRONLY | O_CREAT | O_TRUNC = 0x601 on Darwin/Linux -> use 1537? Wait: check codegen.ll flags!)

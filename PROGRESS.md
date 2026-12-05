@@ -2,6 +2,24 @@
 
 Updated December 5, 2026.
 
+## GPU Performance Push: GPU-Side Liveness Edge Extraction (`@edges_kernel`), In-Kernel `CONSTRAINT`, & `128 MB` (`2^30`) Dense Bitset Cap (December 5, 2026)
+
+Moved additional model-checking compute from CPU onto the Vulkan/MLIR GPU when `--gpu` is enabled (100% pure `no_std` LLVM IR and MLIR):
+
+1. **GPU-side transition-graph edge extraction (`@edges_kernel`, `src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`, `src/checker.ll`):**
+   - When `.cfg` declares temporal `PROPERTY` checks, `src/gpu_mlir.ll` now emits a dedicated `@edges_kernel` compute shader (`emit_mode = 3`) reusing existing `front_a` (compacted reachable `u_bidx` list) and `front_b` (output `(u_bidx, v_bidx)` pairs, `>= 64 MB` = up to `8M` edges) with zero extra Vulkan descriptor bindings.
+   - `gpu/irontla_gpu_runner.ll` compacts set bits from `b_vis` into host-visible `b_fa`, dispatches `@edges_kernel` over `(N + 1023) / 1024` workgroups, and exports the 6×`i64` header `{ magic, distinct, generated, depth, visited_words, num_edges }` + `b_vis` + `num_edges` edge pairs.
+   - `@checker_run_gpu_liveness` in `src/checker.ll` maps GPU-extracted `(u_bidx, v_bidx)` pairs directly to `(u_id, v_id)` in O(E) via `bit_to_id[]`, completely skipping CPU `Next` re-evaluation (`@checker_graph_pass_par`) whenever `num_edges > 0` (with automatic CPU fallback on overflow).
+   - **Measured benchmark (`LiveHuge`, 786,432 distinct states, 3,784,705 edges, depth 95, `INVARIANT` + `PROPERTY` + `WF_vars`, Apple M2 Pro):**
+     - `--gpu -workers 4` (warm): **`19.707 ms` GPU kernel (`192.05M states/s`)**, **`0.72s` total wall / `0.65s` CPU user** (`RC=0`, exact parity).
+     - CPU `-workers 4`: `1.18s` wall / `3.01s` CPU user (**`1.64×` faster wall, `4.63×` less CPU work**).
+     - CPU `-workers 1`: `1.72s` wall / `1.67s` CPU user (**`2.39×` faster wall**).
+2. **In-kernel GPU `CONSTRAINT` evaluation (`src/gpu_mlir.ll`):**
+   - Lifted the `CONSTRAINT` restriction in `check_features` (only `SYMMETRY` now forces CPU) and evaluate `.cfg` `CONSTRAINT` predicates inside `@gm_emit_commit_state` before committing new states or edges. Verified exact parity (`21` distinct / `31` generated / depth `6`) on `GpuConstr`.
+3. **Doubled GPU dense bitset cap (`src/gpu_mlir.ll`):**
+   - Lifted the dense visited bitset cap from `536,870,912` (`2^29`, `64 MB`) to **`1,073,741,824` (`2^30`, `128 MB` VRAM)** while staying safely within signed `i32` indexing.
+4. **Validation:** Updated `tests/test_upstream_fixes.sh` with the `1,073,741,824` cap check, `@edges_kernel` MLIR emission check, and GPU `CONSTRAINT` parity test. All **6/6** `no_std` targets built with **`0` undefined libc/CRT symbols**, `make gpu` built cleanly, `make test-runtime` passed (`150001`), `make verify-ir` passed **`22/22`**, and all **10/10** regression suites PASS.
+
 ## Real-Application GPU Support: Hybrid GPU BFS + CPU Liveness/Fairness, `.cfg SPANS`, `--gpu-report`, Stutter, Multi-Bound `\E`, & Function Equality (December 5, 2026)
 
 Implemented all 5 user-requested GPU capabilities + `--gpu-report` 100% in pure `no_std` LLVM IR and MLIR:

@@ -13138,21 +13138,23 @@ err_io:
   ret i32 151
 
 rd_hdr:
-  %hdr = alloca [5 x i64], align 8
-  %hr = call i64 @sys_read(i32 %fd, ptr %hdr, i64 40)
-  %h_ok = icmp eq i64 %hr, 40
+  %hdr = alloca [6 x i64], align 8
+  %hr = call i64 @sys_read(i32 %fd, ptr %hdr, i64 48)
+  %h_ok = icmp eq i64 %hr, 48
   br i1 %h_ok, label %chk_magic, label %err_close
 chk_magic:
-  %h0p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 0
-  %h1p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 1
-  %h2p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 2
-  %h3p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 3
-  %h4p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 4
+  %h0p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 0
+  %h1p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 1
+  %h2p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 2
+  %h3p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 3
+  %h4p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 4
+  %h5p = getelementptr inbounds [6 x i64], ptr %hdr, i64 0, i64 5
   %magic = load i64, ptr %h0p, align 8
   %gpu_dist = load i64, ptr %h1p, align 8
   %gpu_gen = load i64, ptr %h2p, align 8
   %gpu_depth = load i64, ptr %h3p, align 8
   %vis_words = load i64, ptr %h4p, align 8
+  %gpu_edges = load i64, ptr %h5p, align 8
   %m_ok = icmp eq i64 %magic, 5283933728219288369
   %vw_ok = icmp sgt i64 %vis_words, 0
   %hdr_ok = and i1 %m_ok, %vw_ok
@@ -13170,14 +13172,43 @@ rd_vis:
 rd_vis_loop:
   %roff = phi i64 [ 0, %rd_vis ], [ %nroff, %rd_vis_step ]
   %rdone = icmp sge i64 %roff, %vis_bytes
-  br i1 %rdone, label %rd_vis_done, label %rd_vis_step
+  br i1 %rdone, label %rd_edges_chk, label %rd_vis_step
 rd_vis_step:
   %rrem = sub i64 %vis_bytes, %roff
   %rptr = getelementptr inbounds i8, ptr %vis_buf, i64 %roff
   %got = call i64 @sys_read(i32 %fd, ptr %rptr, i64 %rrem)
   %gok = icmp sgt i64 %got, 0
   %nroff = add i64 %roff, %got
-  br i1 %gok, label %rd_vis_loop, label %rd_vis_done
+  br i1 %gok, label %rd_vis_loop, label %rd_edges_chk
+
+rd_edges_chk:
+  %ebuf_p = alloca ptr, align 8
+  %ebytes_p = alloca i64, align 8
+  store ptr null, ptr %ebuf_p, align 8
+  store i64 0, ptr %ebytes_p, align 8
+  %has_ge = icmp sgt i64 %gpu_edges, 0
+  br i1 %has_ge, label %rd_edges_alloc, label %rd_vis_done
+rd_edges_alloc:
+  %ebytes = shl i64 %gpu_edges, 3
+  %ebuf0 = call ptr @sys_mmap(ptr null, i64 %ebytes, i32 3, i32 4098, i32 -1, i64 0)
+  %eb_nn = icmp ne ptr %ebuf0, null
+  br i1 %eb_nn, label %rd_edges_go, label %rd_vis_done
+rd_edges_go:
+  store ptr %ebuf0, ptr %ebuf_p, align 8
+  store i64 %ebytes, ptr %ebytes_p, align 8
+  br label %rd_edges_loop
+rd_edges_loop:
+  %eoff = phi i64 [ 0, %rd_edges_go ], [ %neoff, %rd_edges_step ]
+  %edone = icmp sge i64 %eoff, %ebytes
+  br i1 %edone, label %rd_vis_done, label %rd_edges_step
+rd_edges_step:
+  %erem = sub i64 %ebytes, %eoff
+  %eptr = getelementptr inbounds i8, ptr %ebuf0, i64 %eoff
+  %egot = call i64 @sys_read(i32 %fd, ptr %eptr, i64 %erem)
+  %egok = icmp sgt i64 %egot, 0
+  %neoff = add i64 %eoff, %egot
+  br i1 %egok, label %rd_edges_loop, label %rd_vis_done
+
 rd_vis_done:
   call i32 @sys_close(i32 %fd)
 
@@ -13291,10 +13322,20 @@ decode_gpu_prep:
   %slot_vals = alloca [16 x i64], align 8
   %dist_p = alloca i64, align 8
   store i64 %icnt, ptr %dist_p, align 8
+  ; Allocate bit_to_id[vis_words * 32] (stores state_idx + 1) when GPU edges are present
+  %ebuf_chk = load ptr, ptr %ebuf_p, align 8
+  %use_gpu_e = icmp ne ptr %ebuf_chk, null
+  %b2i_bytes = shl i64 %vis_words, 7
+  %b2i_p = alloca ptr, align 8
+  store ptr null, ptr %b2i_p, align 8
+  br i1 %use_gpu_e, label %alloc_b2i, label %wloop
+alloc_b2i:
+  %b2i_m = call ptr @sys_mmap(ptr null, i64 %b2i_bytes, i32 3, i32 4098, i32 -1, i64 0)
+  store ptr %b2i_m, ptr %b2i_p, align 8
   br label %wloop
 
 wloop:
-  %wi = phi i64 [ 0, %decode_gpu_prep ], [ %nwi, %wnext ]
+  %wi = phi i64 [ 0, %decode_gpu_prep ], [ 0, %alloc_b2i ], [ %nwi, %wnext ]
   %wdone = icmp sge i64 %wi, %vis_words
   br i1 %wdone, label %decode_done, label %wstep
 wstep:
@@ -13359,13 +13400,33 @@ dec_fp:
   %nfp = call i64 @state_fp(ptr %nst)
   %ex = call i64 @fpidx_get(ptr %fpidx_map, i64 %nfp)
   %is_new = icmp slt i64 %ex, 0
-  br i1 %is_new, label %dec_put, label %bnext
+  br i1 %is_new, label %dec_put, label %dec_map_ex
+dec_map_ex:
+  %b2i_ex = load ptr, ptr %b2i_p, align 8
+  %has_b2i_ex = icmp ne ptr %b2i_ex, null
+  br i1 %has_b2i_ex, label %dec_map_ex_st, label %bnext
+dec_map_ex_st:
+  %ex1 = add i64 %ex, 1
+  %ex1_32 = trunc i64 %ex1 to i32
+  %b2i_ep = getelementptr inbounds i32, ptr %b2i_ex, i64 %bidx
+  store i32 %ex1_32, ptr %b2i_ep, align 4
+  br label %bnext
 dec_put:
   %cd = load i64, ptr %dist_p, align 8
   %p_nfp = getelementptr inbounds %State, ptr %nst, i32 0, i32 3
   store i64 %nfp, ptr %p_nfp, align 8
   call void @fpidx_put(ptr %fpidx_map, i64 %nfp, i64 %cd)
   call i32 @buf_push_ptr(ptr %states_buf, ptr %nst)
+  %b2i_nw = load ptr, ptr %b2i_p, align 8
+  %has_b2i_nw = icmp ne ptr %b2i_nw, null
+  br i1 %has_b2i_nw, label %dec_put_b2i, label %dec_put_inc
+dec_put_b2i:
+  %cd_p1 = add i64 %cd, 1
+  %cd_p1_32 = trunc i64 %cd_p1 to i32
+  %b2i_np = getelementptr inbounds i32, ptr %b2i_nw, i64 %bidx
+  store i32 %cd_p1_32, ptr %b2i_np, align 4
+  br label %dec_put_inc
+dec_put_inc:
   %cd1 = add i64 %cd, 1
   store i64 %cd1, ptr %dist_p, align 8
   br label %bnext
@@ -13381,6 +13442,75 @@ wnext:
 decode_done:
   call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
   %fin_dist = load i64, ptr %dist_p, align 8
+  %ebuf_fin = load ptr, ptr %ebuf_p, align 8
+  %ebytes_fin = load i64, ptr %ebytes_p, align 8
+  %b2i_fin = load ptr, ptr %b2i_p, align 8
+  %has_ge_ok1 = icmp ne ptr %ebuf_fin, null
+  %has_ge_ok2 = icmp ne ptr %b2i_fin, null
+  %fast_gpu_edges = and i1 %has_ge_ok1, %has_ge_ok2
+  br i1 %fast_gpu_edges, label %load_gpu_edges, label %fallback_cpu_edges
+
+load_gpu_edges:
+  ; Zero CPU Next evaluation: map GPU-extracted (u_bidx, v_bidx) -> (u_id, v_id) in O(E)!
+  %uid_slot = alloca i32, align 4
+  %vid_slot = alloca i32, align 4
+  %max_bidx = shl i64 %vis_words, 5
+  br label %ge_loop
+ge_loop:
+  %gei = phi i64 [ 0, %load_gpu_edges ], [ %ngei, %ge_next ]
+  %ged = icmp sge i64 %gei, %gpu_edges
+  br i1 %ged, label %ge_done, label %ge_step
+ge_step:
+  %ge2 = shl i64 %gei, 1
+  %ge2p1 = or i64 %ge2, 1
+  %gup = getelementptr inbounds i32, ptr %ebuf_fin, i64 %ge2
+  %gvp = getelementptr inbounds i32, ptr %ebuf_fin, i64 %ge2p1
+  %gub32 = load i32, ptr %gup, align 4
+  %gvb32 = load i32, ptr %gvp, align 4
+  %gub = zext i32 %gub32 to i64
+  %gvb = zext i32 %gvb32 to i64
+  %gub_ok = icmp ult i64 %gub, %max_bidx
+  %gvb_ok = icmp ult i64 %gvb, %max_bidx
+  %gb_ok = and i1 %gub_ok, %gvb_ok
+  br i1 %gb_ok, label %ge_map, label %ge_next
+ge_map:
+  %u1p = getelementptr inbounds i32, ptr %b2i_fin, i64 %gub
+  %v1p = getelementptr inbounds i32, ptr %b2i_fin, i64 %gvb
+  %u1 = load i32, ptr %u1p, align 4
+  %v1 = load i32, ptr %v1p, align 4
+  %u1_ok = icmp sgt i32 %u1, 0
+  %v1_ok = icmp sgt i32 %v1, 0
+  %uv_ok = and i1 %u1_ok, %v1_ok
+  br i1 %uv_ok, label %ge_push, label %ge_next
+ge_push:
+  %uid = sub i32 %u1, 1
+  %vid = sub i32 %v1, 1
+  store i32 %uid, ptr %uid_slot, align 4
+  store i32 %vid, ptr %vid_slot, align 4
+  call i32 @buf_push_bytes(ptr %edge_u_buf, ptr %uid_slot, i64 4)
+  call i32 @buf_push_bytes(ptr %edge_v_buf, ptr %vid_slot, i64 4)
+  br label %ge_next
+ge_next:
+  %ngei = add i64 %gei, 1
+  br label %ge_loop
+ge_done:
+  call i32 @sys_munmap(ptr %ebuf_fin, i64 %ebytes_fin)
+  call i32 @sys_munmap(ptr %b2i_fin, i64 %b2i_bytes)
+  br label %run_live
+
+fallback_cpu_edges:
+  %fb_he = icmp ne ptr %ebuf_fin, null
+  br i1 %fb_he, label %fb_ue, label %fb_chk_b
+fb_ue:
+  call i32 @sys_munmap(ptr %ebuf_fin, i64 %ebytes_fin)
+  br label %fb_chk_b
+fb_chk_b:
+  %fb_hb = icmp ne ptr %b2i_fin, null
+  br i1 %fb_hb, label %fb_ub, label %fb_run_gp
+fb_ub:
+  call i32 @sys_munmap(ptr %b2i_fin, i64 %b2i_bytes)
+  br label %fb_run_gp
+fb_run_gp:
   %gw = load i32, ptr @g_workers, align 4
   %gp_rc = call i32 @checker_graph_pass_par(ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr null, ptr %next_node, ptr %states_buf, i64 %fin_dist, ptr %fpidx_map, ptr %edge_u_buf, ptr %edge_v_buf, i32 %gw)
   %gp_err = icmp ne i32 %gp_rc, 0
