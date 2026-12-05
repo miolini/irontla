@@ -13093,7 +13093,9 @@ chk_seq:
   %is_seq = icmp eq i32 %tv_tag, 5
   br i1 %is_seq, label %do_seq, label %chk_set
 chk_set:
-  %is_set = icmp eq i32 %tv_tag, 4
+  %is_set1 = icmp eq i32 %tv_tag, 4
+  %is_set2 = icmp eq i32 %tv_tag, 8
+  %is_set = or i1 %is_set1, %is_set2
   br i1 %is_set, label %do_set, label %do_sc
 do_set:
   ; Find slot index for %vsym (fld=0) and decode bitmask into canonical VAL_SET

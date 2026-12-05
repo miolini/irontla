@@ -2,6 +2,19 @@
 
 Updated December 5, 2026.
 
+## GPU `.cfg` Model-Value & String Constants, Range-Valued State Variables, & Complete `--gpu-report` Diagnostics (December 5, 2026)
+
+Resolved all 3 remaining cfg/value-level GPU blockers + reporting gap (100% pure `no_std` LLVM IR and MLIR):
+
+1. **Model-value & string `.cfg` `CONSTANT`s (`src/gpu_mlir.ll`):**
+   - Added `fold_c_elem` fallback in `fold_c_loop` calling `@gm_fold_elem(ctx, crhs, cval_p)` so `CONSTANT K = k` (model value), `CONSTANT K = "k"` (string), and Boolean `.cfg` constants fold into the GPU enum table (`enum_syms[]`, preserving original names for traces and hybrid liveness).
+2. **Range expressions as stored state values (`src/gpu_mlir.ll`, `src/checker.ll`):**
+   - Added `BOP_DOTDOT (17)` to `@gm_is_set_expr` so `Init == f = 1..N` and `f' = 1..s` lower automatically as bitmask set-valued state variables (while keeping `x \in lo..hi` membership checks in `bc_in` on the fast `x >= lo && x <= hi` path for arbitrarily large ranges).
+   - Fixed `@gpu_reconstruct_state` in `src/checker.ll` to recognize `VAL_INTERVAL` (`tag == 8`) alongside `VAL_SET` (`tag == 4`) so `Init == rem = 1..N` reconstructs with exact fingerprint parity during hybrid GPU+CPU liveness.
+3. **`--gpu-report` source diagnostics (`src/gpu_mlir.ll`):**
+   - Wired `@gm_record_fail(crhs)` into `fold_c_loop` failures and added specific construct labels (`CASE`, `CHOOSE`, `string literal`, `model value`, `identifier`) with `at line N` to `@gm_record_fail`.
+4. **Validation:** Added `GpuCfgValRange` (combining model-value `K_IDLE`/`K_ACTIVE`, string `S_PLAY`/`S_STOP`, stored range `rem = 1..N`, `Cardinality`, `PROPERTY`, and `WF_vars`) to `tests/test_upstream_fixes.sh`, verifying exact CPU parity (`36` gen / `15` distinct / depth `7`, `RC=0`). All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## Non-Trivial Protocol GPU Support: Bitmask Set-Valued State, `\A` Guards, `CASE`/`CHOOSE`, `Cardinality`/Set Ops, & State-Dependent Set Filters (December 5, 2026)
 
 Implemented all 5 user-reported blockers for non-trivial protocol/cache/scheduler models on the MLIR/Vulkan GPU (100% pure `no_std` LLVM IR and MLIR):

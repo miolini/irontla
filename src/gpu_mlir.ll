@@ -91,6 +91,11 @@
 @.gm_k_fapp    = private unnamed_addr constant [21 x i8] c"function application\00"
 @.gm_k_exc     = private unnamed_addr constant [7 x i8]  c"EXCEPT\00"
 @.gm_k_call    = private unnamed_addr constant [14 x i8] c"operator call\00"
+@.gm_k_case    = private unnamed_addr constant [5 x i8]  c"CASE\00"
+@.gm_k_choose  = private unnamed_addr constant [7 x i8]  c"CHOOSE\00"
+@.gm_k_str     = private unnamed_addr constant [15 x i8] c"string literal\00"
+@.gm_k_mval    = private unnamed_addr constant [12 x i8] c"model value\00"
+@.gm_k_ident   = private unnamed_addr constant [11 x i8] c"identifier\00"
 @.gm_k_expr    = private unnamed_addr constant [11 x i8] c"expression\00"
 
 define ptr @gpu_mlir_last_reason() {
@@ -191,10 +196,15 @@ fmt:
   %ln32 = load i32, ptr %p_ln, align 4
   %ln64 = sext i32 %ln32 to i64
   switch i32 %k, label %k_def [
+    i32 3,  label %k_3
+    i32 4,  label %k_4
+    i32 7,  label %k_7
     i32 11, label %k_11
     i32 14, label %k_14
+    i32 15, label %k_15
     i32 18, label %k_18
     i32 20, label %k_20
+    i32 21, label %k_21
     i32 23, label %k_23
     i32 24, label %k_24
     i32 25, label %k_25
@@ -205,10 +215,15 @@ fmt:
     i32 37, label %k_37
     i32 40, label %k_40
   ]
+k_3:  br label %k_join
+k_4:  br label %k_join
+k_7:  br label %k_join
 k_11: br label %k_join
 k_14: br label %k_join
+k_15: br label %k_join
 k_18: br label %k_join
 k_20: br label %k_join
+k_21: br label %k_join
 k_23: br label %k_join
 k_24: br label %k_join
 k_25: br label %k_join
@@ -220,7 +235,7 @@ k_37: br label %k_join
 k_40: br label %k_join
 k_def: br label %k_join
 k_join:
-  %kname = phi ptr [ @.gm_k_bin, %k_11 ], [ @.gm_k_if, %k_14 ], [ @.gm_k_unch, %k_18 ], [ @.gm_k_quant, %k_20 ], [ @.gm_k_set, %k_23 ], [ @.gm_k_sflt, %k_24 ], [ @.gm_k_smap, %k_25 ], [ @.gm_k_seq, %k_26 ], [ @.gm_k_rec, %k_32 ], [ @.gm_k_fdef, %k_34 ], [ @.gm_k_fapp, %k_36 ], [ @.gm_k_exc, %k_37 ], [ @.gm_k_call, %k_40 ], [ @.gm_k_expr, %k_def ]
+  %kname = phi ptr [ @.gm_k_str, %k_3 ], [ @.gm_k_ident, %k_4 ], [ @.gm_k_mval, %k_7 ], [ @.gm_k_bin, %k_11 ], [ @.gm_k_if, %k_14 ], [ @.gm_k_case, %k_15 ], [ @.gm_k_unch, %k_18 ], [ @.gm_k_quant, %k_20 ], [ @.gm_k_choose, %k_21 ], [ @.gm_k_set, %k_23 ], [ @.gm_k_sflt, %k_24 ], [ @.gm_k_smap, %k_25 ], [ @.gm_k_seq, %k_26 ], [ @.gm_k_rec, %k_32 ], [ @.gm_k_fdef, %k_34 ], [ @.gm_k_fapp, %k_36 ], [ @.gm_k_exc, %k_37 ], [ @.gm_k_call, %k_40 ], [ @.gm_k_expr, %k_def ]
   %p1 = call i64 @gm_sbuf_cstr(ptr @g_gpu_fail_buf, i64 0, ptr @.gm_d_unsup)
   %p2 = call i64 @gm_sbuf_cstr(ptr @g_gpu_fail_buf, i64 %p1, ptr %kname)
   %has_ln = icmp sgt i64 %ln64, 0
@@ -2036,11 +2051,13 @@ k_id_op3:
 k_bin:
   %pbo = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %bo = load i32, ptr %pbo, align 4
+  %b0 = icmp eq i32 %bo, 17
   %b1 = icmp eq i32 %bo, 21
   %b2 = icmp eq i32 %bo, 22
   %b3 = icmp eq i32 %bo, 23
-  %b12 = or i1 %b1, %b2
-  %b123 = or i1 %b12, %b3
+  %b01 = or i1 %b0, %b1
+  %b23 = or i1 %b2, %b3
+  %b123 = or i1 %b01, %b23
   ret i1 %b123
 k_if:
   %pit = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
@@ -4068,7 +4085,15 @@ bc_in_sub_ret:
   ret i64 %r_subok
 
 bc_in_chk_setm:
-  ; 1c. x \in S where S is a set-valued var, set filter, or \cup/\cap/\ expr
+  ; 1c. x \in S where S is a set-valued var, set filter, or \cup/\cap/\ expr (skip lo..hi so large ranges stay fast)
+  %r_is_dd_chk = icmp eq i32 %rk, 11
+  br i1 %r_is_dd_chk, label %bc_in_chk_dd17, label %bc_in_chk_setm2
+bc_in_chk_dd17:
+  %p_rbo17 = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 1
+  %rbo17 = load i32, ptr %p_rbo17, align 4
+  %is_dd17 = icmp eq i32 %rbo17, 17
+  br i1 %is_dd17, label %bc_in_chk_fs2, label %bc_in_chk_setm2
+bc_in_chk_setm2:
   %r_is_setm = call i1 @gm_is_set_expr(ptr %ctx, ptr %brn, i32 0)
   br i1 %r_is_setm, label %bc_in_setm, label %bc_in_chk_fs2
 bc_in_setm:
@@ -6634,7 +6659,15 @@ fold_c_set:
   %cshi_p = alloca i64, align 8
   %cs_ok = call i32 @gm_resolve_dom(ptr %ctx, ptr %crhs, ptr %cslo_p, ptr %cshi_p, i32 0)
   %cs_b = icmp ne i32 %cs_ok, 0
-  br i1 %cs_b, label %fold_cs_store, label %ret_fail
+  br i1 %cs_b, label %fold_cs_store, label %fold_c_elem
+fold_c_elem:
+  ; Model-value (CONSTANT K = k), string (CONSTANT K = "k"), or boolean cfg constants
+  %fe_ok = call i32 @gm_fold_elem(ptr %ctx, ptr %crhs, ptr %cval_p)
+  %fe_b = icmp ne i32 %fe_ok, 0
+  br i1 %fe_b, label %fold_c_store, label %fold_c_fail
+fold_c_fail:
+  call void @gm_record_fail(ptr %crhs)
+  br label %ret_fail
 fold_cs_store:
   %p_ncs = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 38
   %ncs = load i32, ptr %p_ncs, align 4

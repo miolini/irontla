@@ -257,4 +257,47 @@ if [ -x ./build/irontla-gpu-runner ]; then
     exit 1
   fi
 fi
+cat <<'EOF' > "$tmp_dir/GpuCfgValRange.tla"
+------------------------ MODULE GpuCfgValRange ------------------------
+EXTENDS Naturals, FiniteSets
+CONSTANTS N, K_IDLE, K_ACTIVE, S_PLAY, S_STOP
+VARIABLES s, mode, label, rem
+vars == <<s, mode, label, rem>>
+TypeOK == s \in 0..N /\ mode \in {K_IDLE, K_ACTIVE} /\ label \in {S_PLAY, S_STOP} /\ rem \in SUBSET (1..N)
+Init == s = 0 /\ mode = K_IDLE /\ label = S_STOP /\ rem = 1..N
+Activate == mode = K_IDLE /\ rem /= {} /\ \E p \in rem : rem' = rem \ {p} /\ s' = s + 1 /\ mode' = K_ACTIVE /\ label' = S_PLAY
+Finish == mode = K_ACTIVE /\ mode' = K_IDLE /\ label' = S_STOP /\ UNCHANGED <<s, rem>>
+Reset == mode = K_IDLE /\ rem = {} /\ rem' = 1..N /\ s' = 0 /\ UNCHANGED <<mode, label>>
+Next == Activate \/ Finish \/ Reset \/ UNCHANGED vars
+FairSpec == Init /\ [][Next]_vars /\ WF_vars(Finish) /\ WF_vars(Reset)
+Inv == TypeOK /\ Cardinality(rem) + s = N
+Live == [](mode = K_ACTIVE => <>(mode = K_IDLE))
+=======================================================================
+EOF
+cat <<'EOF' > "$tmp_dir/GpuCfgValRange.cfg"
+SPECIFICATION FairSpec
+CONSTANTS
+  N = 3
+  K_IDLE = idle
+  K_ACTIVE = active
+  S_PLAY = "playing"
+  S_STOP = "stopped"
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuCfgValRange.cfg" "$tmp_dir/GpuCfgValRange.tla" > "$tmp_dir/gpucvr_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(s:4, mode:2, label:2, rem:8\), bitset_states=128\)' "$tmp_dir/gpucvr_rep.log"; then
+  cat "$tmp_dir/gpucvr_rep.log"
+  echo 'Model-value + string cfg constants + range state var must be GPU ELIGIBLE.' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -workers 2 -config "$tmp_dir/GpuCfgValRange.cfg" "$tmp_dir/GpuCfgValRange.tla" > "$tmp_dir/gpucvr_ok.log" 2>&1
+  if ! rg -q '15 distinct states found' "$tmp_dir/gpucvr_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpucvr_ok.log"; then
+    cat "$tmp_dir/gpucvr_ok.log"
+    echo 'GpuCfgValRange must pass on GPU with exact 15 distinct states.' >&2
+    exit 1
+  fi
+fi
 echo 'Upstream fixes regressions passed.'
