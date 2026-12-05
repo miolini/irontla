@@ -95,9 +95,74 @@ Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'dense bitset product exceeds 536,870,912' "$tmp_dir/gpu8u.log"; then
+if ! rg -q 'dense bitset product > 536,870,912' "$tmp_dir/gpu8u.log" || ! rg -q 's1:16' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
-  echo 'Unbounded 8-slot GPU fallback must explain the dense bitset product cap.' >&2
+  echo 'Unbounded 8-slot GPU fallback must report per-slot spans and dense bitset cap.' >&2
   exit 1
+fi
+cat <<'EOF' > "$tmp_dir/GpuFullApp.tla"
+---------------------------- MODULE GpuFullApp ----------------------------
+EXTENDS Naturals
+VARIABLES s, f, playing
+vars == <<s, f, playing>>
+Init == s = 0 /\ f = [x \in {1, 2} |-> 0] /\ playing = 0
+Step(e, p) == s' = p /\ f' = [f EXCEPT ![e] = p] /\ playing' = 1
+Stop == playing = 1 /\ playing' = 0 /\ s' = s /\ f' = f
+NoOp == s' = s /\ f' = f /\ playing' = playing
+Next == (\E e, p \in {1, 2} : Step(e, p)) \/ Stop \/ NoOp
+SpecFair == Init /\ [][Next]_vars /\ WF_vars(Step(1, 1))
+SpecUnfair == Init /\ [][Next]_vars
+Inv == ~(f = [x \in {1, 2} |-> 3])
+Live == [](s > 0 => <>(playing = 1))
+===========================================================================
+EOF
+cat <<'EOF' > "$tmp_dir/GpuFullAppFair.cfg"
+SPECIFICATION SpecFair
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+SPANS
+  s = 0..2
+  f = 0..2
+  playing = 0..1
+EOF
+cat <<'EOF' > "$tmp_dir/GpuFullAppUnfair.cfg"
+SPECIFICATION SpecUnfair
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+SPANS
+  s = 0..2
+  f = 0..2
+  playing = 0..1
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpurep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=4' "$tmp_dir/gpurep.log"; then
+  cat "$tmp_dir/gpurep.log"
+  echo '--gpu-report must report ELIGIBLE for combined SPANS + stutter + multi-E + func eq + PROPERTY spec.' >&2
+  exit 1
+fi
+"$bin" --emit-mlir "$tmp_dir/gpufull.mlir" -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpufull.log" 2>&1
+if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpufull.mlir"; then
+  cat "$tmp_dir/gpufull.log"
+  echo 'Combined SPANS + stutter + multi-E + func eq + PROPERTY spec must lower to MLIR GPU.' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -workers 2 -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpulive_ok.log" 2>&1
+  if ! rg -q '21 distinct states found' "$tmp_dir/gpulive_ok.log"; then
+    cat "$tmp_dir/gpulive_ok.log"
+    echo 'Hybrid GPU BFS + CPU liveness fair spec must pass with 21 distinct states.' >&2
+    exit 1
+  fi
+  set +e
+  "$bin" --gpu -workers 2 -config "$tmp_dir/GpuFullAppUnfair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpulive_fail.log" 2>&1
+  glf_rc=$?
+  set -e
+  if [ "$glf_rc" -ne 13 ]; then
+    cat "$tmp_dir/gpulive_fail.log"
+    echo "Hybrid GPU BFS + CPU liveness unfair spec must exit 13, got $glf_rc." >&2
+    exit 1
+  fi
 fi
 echo 'Upstream fixes regressions passed.'

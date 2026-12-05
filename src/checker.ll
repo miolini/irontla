@@ -68,6 +68,21 @@
 @g_tool          = internal global i32 0, align 4
 @g_dump_dot_path = internal global ptr null, align 8
 @g_dump_json_path = internal global ptr null, align 8
+@g_gpu_last_nvars      = external global i32
+@g_gpu_last_bit_packed = external global i32
+@g_gpu_last_var_sym    = external global [16 x i32]
+@g_gpu_last_fld_sym    = external global [16 x i32]
+@g_gpu_last_min        = external global [16 x i64]
+@g_gpu_last_span       = external global [16 x i64]
+@g_gpu_last_shift      = external global [16 x i64]
+@g_gpu_last_mask       = external global [16 x i64]
+@g_gpu_last_dlo        = external global [16 x i64]
+@g_gpu_last_nenums     = external global i32
+@g_gpu_last_enum_syms  = external global [64 x i32]
+
+declare i32 @llvm.cttz.i32(i32, i1)
+declare ptr @rt_memset(ptr, i8, i64)
+
 @g_diskfp_path   = internal global ptr null, align 8
 @g_diskpool_path = internal global ptr null, align 8
 
@@ -12834,5 +12849,594 @@ fail_unmap:
   ret i32 75
 
 ret_unsup:
+  ret i32 75
+}
+
+; =============================================================================
+; Hybrid GPU BFS + CPU Liveness / Fairness (@checker_run_gpu_liveness)
+; Reads GPU visited bitset exported by irontla-gpu-runner (--export-visited),
+; decodes reachable states using Init state as exact %Val type template,
+; builds edges in parallel via @checker_graph_pass_par, and runs full Tarjan
+; SCC + WF/SF fairness + nested LTL verification via @checker_check_liveness.
+; =============================================================================
+define internal ptr @gpu_decode_scalar(ptr %arena, ptr %tmpl, i64 %val) {
+entry:
+  %t_nn = icmp ne ptr %tmpl, null
+  br i1 %t_nn, label %sw, label %mk_int
+sw:
+  %tag = load i32, ptr %tmpl, align 4
+  switch i32 %tag, label %mk_int [
+    i32 0, label %mk_bool
+    i32 2, label %mk_str
+    i32 3, label %mk_model
+  ]
+mk_bool:
+  %rb = call ptr @val_make_bool(ptr %arena, i64 %val)
+  ret ptr %rb
+mk_str:
+  %ok_s = icmp ult i64 %val, 64
+  br i1 %ok_s, label %do_str, label %mk_int
+do_str:
+  %sp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %val
+  %ssym = load i32, ptr %sp, align 4
+  %rs = call ptr @val_make_str(ptr %arena, i32 %ssym)
+  ret ptr %rs
+mk_model:
+  %ok_m = icmp ult i64 %val, 64
+  br i1 %ok_m, label %do_model, label %mk_int
+do_model:
+  %mp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %val
+  %msym = load i32, ptr %mp, align 4
+  %rm = call ptr @val_make_model(ptr %arena, i32 %msym)
+  ret ptr %rm
+mk_int:
+  %ri = call ptr @val_make_int(ptr %arena, i64 %val)
+  ret ptr %ri
+}
+
+define internal i64 @gpu_find_slot_val(i32 %vsym, i32 %fsym, ptr %slot_vals, i64 %snv) {
+entry:
+  br label %lp
+lp:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %snv
+  br i1 %done, label %nf, label %step
+step:
+  %vp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %i
+  %vs = load i32, ptr %vp, align 4
+  %fp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %i
+  %fs = load i32, ptr %fp, align 4
+  %m1 = icmp eq i32 %vs, %vsym
+  %m2 = icmp eq i32 %fs, %fsym
+  %m = and i1 %m1, %m2
+  br i1 %m, label %hit, label %next
+hit:
+  %svp = getelementptr inbounds [16 x i64], ptr %slot_vals, i64 0, i64 %i
+  %sv = load i64, ptr %svp, align 8
+  ret i64 %sv
+next:
+  %ni = add i64 %i, 1
+  br label %lp
+nf:
+  ret i64 0
+}
+
+define internal i64 @gpu_find_func_slot_val(i32 %vsym, i64 %dom_val, ptr %slot_vals, i64 %snv) {
+entry:
+  br label %lp
+lp:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %snv
+  br i1 %done, label %nf, label %step
+step:
+  %vp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %i
+  %vs = load i32, ptr %vp, align 4
+  %fp = getelementptr inbounds [16 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %i
+  %fs = load i32, ptr %fp, align 4
+  %m1 = icmp eq i32 %vs, %vsym
+  %m2 = icmp slt i32 %fs, 0
+  %m = and i1 %m1, %m2
+  br i1 %m, label %chk_dv, label %next
+chk_dv:
+  %neg = sub i32 0, %fs
+  %k32 = sub i32 %neg, 1
+  %k64 = sext i32 %k32 to i64
+  %dlp = getelementptr inbounds [16 x i64], ptr @g_gpu_last_dlo, i64 0, i64 %i
+  %dlo = load i64, ptr %dlp, align 8
+  %dv = add i64 %dlo, %k64
+  %dm = icmp eq i64 %dv, %dom_val
+  br i1 %dm, label %hit, label %next
+hit:
+  %svp = getelementptr inbounds [16 x i64], ptr %slot_vals, i64 0, i64 %i
+  %sv = load i64, ptr %svp, align 8
+  ret i64 %sv
+next:
+  %ni = add i64 %i, 1
+  br label %lp
+nf:
+  ret i64 0
+}
+
+define internal i64 @gpu_key_to_dom_val(ptr %kval) {
+entry:
+  %tag = load i32, ptr %kval, align 4
+  %p_a = getelementptr inbounds %Val, ptr %kval, i32 0, i32 3
+  %a = load i64, ptr %p_a, align 8
+  %is_int = icmp eq i32 %tag, 1
+  br i1 %is_int, label %ret_a, label %find_enum
+ret_a:
+  ret i64 %a
+find_enum:
+  %a32 = trunc i64 %a to i32
+  %ne32 = load i32, ptr @g_gpu_last_nenums, align 4
+  %ne = sext i32 %ne32 to i64
+  br label %el
+el:
+  %i = phi i64 [ 0, %find_enum ], [ %ni, %en ]
+  %done = icmp sge i64 %i, %ne
+  br i1 %done, label %ret_a, label %es
+es:
+  %ep = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %i
+  %ev = load i32, ptr %ep, align 4
+  %eq = icmp eq i32 %ev, %a32
+  br i1 %eq, label %hit, label %en
+hit:
+  ret i64 %i
+en:
+  %ni = add i64 %i, 1
+  br label %el
+}
+
+define internal ptr @gpu_reconstruct_state(ptr %arena, ptr %mod, ptr %tmpl_st, ptr %slot_vals, i64 %snv) {
+entry:
+  %p_nv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
+  %nv32 = load i32, ptr %p_nv, align 4
+  %nv = sext i32 %nv32 to i64
+  %p_vs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
+  %vsyms = load ptr, ptr %p_vs, align 8
+  %tvals = load ptr, ptr %tmpl_st, align 8
+  %st = call ptr @arena_alloc(ptr %arena, i64 32)
+  %st_n = icmp eq ptr %st, null
+  br i1 %st_n, label %fail, label %alloc_v
+alloc_v:
+  %vbytes = shl i64 %nv, 3
+  %vals = call ptr @arena_alloc(ptr %arena, i64 %vbytes)
+  %v_n = icmp eq ptr %vals, null
+  br i1 %v_n, label %fail, label %init_st
+init_st:
+  store ptr %vals, ptr %st, align 8
+  %p_snv = getelementptr inbounds %State, ptr %st, i32 0, i32 1
+  store i32 %nv32, ptr %p_snv, align 4
+  %p_sdp = getelementptr inbounds %State, ptr %st, i32 0, i32 2
+  store i32 1, ptr %p_sdp, align 4
+  %p_spr = getelementptr inbounds %State, ptr %st, i32 0, i32 4
+  store i64 -1, ptr %p_spr, align 8
+  br label %vloop
+vloop:
+  %vi = phi i64 [ 0, %init_st ], [ %nvi, %vstore ]
+  %vd = icmp sge i64 %vi, %nv
+  br i1 %vd, label %vdone, label %vstep
+vstep:
+  %vsp = getelementptr inbounds i32, ptr %vsyms, i64 %vi
+  %vsym = load i32, ptr %vsp, align 4
+  %tvp = getelementptr inbounds ptr, ptr %tvals, i64 %vi
+  %tv = load ptr, ptr %tvp, align 8
+  %tv_tag = load i32, ptr %tv, align 4
+  %is_rec = icmp eq i32 %tv_tag, 6
+  br i1 %is_rec, label %do_rec, label %chk_fn
+do_rec:
+  %p_rlen = getelementptr inbounds %Val, ptr %tv, i32 0, i32 3
+  %rlen = load i64, ptr %p_rlen, align 8
+  %p_rdata = getelementptr inbounds %Val, ptr %tv, i32 0, i32 5
+  %rdata = load ptr, ptr %p_rdata, align 8
+  %rkvs = alloca [16 x %KVEntry], align 8
+  br label %rloop
+rloop:
+  %ri = phi i64 [ 0, %do_rec ], [ %nri, %rstep ]
+  %rd = icmp sge i64 %ri, %rlen
+  br i1 %rd, label %rdone, label %rstep
+rstep:
+  %rk_p = getelementptr inbounds %KVEntry, ptr %rdata, i64 %ri, i32 0
+  %rv_p = getelementptr inbounds %KVEntry, ptr %rdata, i64 %ri, i32 1
+  %rk = load ptr, ptr %rk_p, align 8
+  %rv_t = load ptr, ptr %rv_p, align 8
+  %p_rka = getelementptr inbounds %Val, ptr %rk, i32 0, i32 3
+  %rka = load i64, ptr %p_rka, align 8
+  %rka32 = trunc i64 %rka to i32
+  %rsv = call i64 @gpu_find_slot_val(i32 %vsym, i32 %rka32, ptr %slot_vals, i64 %snv)
+  %rdv = call ptr @gpu_decode_scalar(ptr %arena, ptr %rv_t, i64 %rsv)
+  %dk_p = getelementptr inbounds [16 x %KVEntry], ptr %rkvs, i64 0, i64 %ri, i32 0
+  %dv_p = getelementptr inbounds [16 x %KVEntry], ptr %rkvs, i64 0, i64 %ri, i32 1
+  store ptr %rk, ptr %dk_p, align 8
+  store ptr %rdv, ptr %dv_p, align 8
+  %nri = add i64 %ri, 1
+  br label %rloop
+rdone:
+  %rval = call ptr @val_make_record(ptr %arena, ptr %rkvs, i64 %rlen)
+  br label %vstore
+chk_fn:
+  %is_fn = icmp eq i32 %tv_tag, 7
+  br i1 %is_fn, label %do_fn, label %chk_seq
+do_fn:
+  %p_flen = getelementptr inbounds %Val, ptr %tv, i32 0, i32 3
+  %flen = load i64, ptr %p_flen, align 8
+  %p_fdata = getelementptr inbounds %Val, ptr %tv, i32 0, i32 5
+  %fdata = load ptr, ptr %p_fdata, align 8
+  %fkvs = alloca [16 x %KVEntry], align 8
+  br label %floop
+floop:
+  %fi = phi i64 [ 0, %do_fn ], [ %nfi, %fstep ]
+  %fd = icmp sge i64 %fi, %flen
+  br i1 %fd, label %fdone, label %fstep
+fstep:
+  %fk_p = getelementptr inbounds %KVEntry, ptr %fdata, i64 %fi, i32 0
+  %fv_p = getelementptr inbounds %KVEntry, ptr %fdata, i64 %fi, i32 1
+  %fk = load ptr, ptr %fk_p, align 8
+  %fv_t = load ptr, ptr %fv_p, align 8
+  %domv = call i64 @gpu_key_to_dom_val(ptr %fk)
+  %fsv = call i64 @gpu_find_func_slot_val(i32 %vsym, i64 %domv, ptr %slot_vals, i64 %snv)
+  %fdv = call ptr @gpu_decode_scalar(ptr %arena, ptr %fv_t, i64 %fsv)
+  %dfk_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 0
+  %dfv_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 1
+  store ptr %fk, ptr %dfk_p, align 8
+  store ptr %fdv, ptr %dfv_p, align 8
+  %nfi = add i64 %fi, 1
+  br label %floop
+fdone:
+  %fval = call ptr @val_make_func(ptr %arena, ptr %fkvs, i64 %flen)
+  br label %vstore
+chk_seq:
+  %is_seq = icmp eq i32 %tv_tag, 5
+  br i1 %is_seq, label %do_seq, label %do_sc
+do_seq:
+  %p_slen = getelementptr inbounds %Val, ptr %tv, i32 0, i32 3
+  %slen = load i64, ptr %p_slen, align 8
+  %p_sdata = getelementptr inbounds %Val, ptr %tv, i32 0, i32 5
+  %sdata = load ptr, ptr %p_sdata, align 8
+  %sels = alloca [16 x ptr], align 8
+  br label %sloop
+sloop:
+  %si = phi i64 [ 0, %do_seq ], [ %nsi, %sstep ]
+  %sd = icmp sge i64 %si, %slen
+  br i1 %sd, label %sdone, label %sstep
+sstep:
+  %st_p = getelementptr inbounds ptr, ptr %sdata, i64 %si
+  %st_t = load ptr, ptr %st_p, align 8
+  %sdom = add i64 %si, 1
+  %ssv = call i64 @gpu_find_func_slot_val(i32 %vsym, i64 %sdom, ptr %slot_vals, i64 %snv)
+  %sdv = call ptr @gpu_decode_scalar(ptr %arena, ptr %st_t, i64 %ssv)
+  %ds_p = getelementptr inbounds [16 x ptr], ptr %sels, i64 0, i64 %si
+  store ptr %sdv, ptr %ds_p, align 8
+  %nsi = add i64 %si, 1
+  br label %sloop
+sdone:
+  %sqval = call ptr @val_make_seq(ptr %arena, ptr %sels, i64 %slen)
+  br label %vstore
+do_sc:
+  %scv = call i64 @gpu_find_slot_val(i32 %vsym, i32 0, ptr %slot_vals, i64 %snv)
+  %sval = call ptr @gpu_decode_scalar(ptr %arena, ptr %tv, i64 %scv)
+  br label %vstore
+vstore:
+  %vout = phi ptr [ %rval, %rdone ], [ %fval, %fdone ], [ %sqval, %sdone ], [ %sval, %do_sc ]
+  %vslot = getelementptr inbounds ptr, ptr %vals, i64 %vi
+  store ptr %vout, ptr %vslot, align 8
+  %nvi = add i64 %vi, 1
+  br label %vloop
+vdone:
+  ret ptr %st
+fail:
+  ret ptr null
+}
+
+define i32 @checker_run_gpu_liveness(ptr %state_arena, ptr %mod, ptr %cfg, ptr %vis_path) {
+entry:
+  %t0_ms = call i64 @sys_time_ms()
+  %fd = call i32 @sys_open(ptr %vis_path, i32 0, i32 0)
+  %fd_bad = icmp slt i32 %fd, 0
+  br i1 %fd_bad, label %err_io, label %rd_hdr
+err_io:
+  ret i32 151
+
+rd_hdr:
+  %hdr = alloca [5 x i64], align 8
+  %hr = call i64 @sys_read(i32 %fd, ptr %hdr, i64 40)
+  %h_ok = icmp eq i64 %hr, 40
+  br i1 %h_ok, label %chk_magic, label %err_close
+chk_magic:
+  %h0p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 0
+  %h1p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 1
+  %h2p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 2
+  %h3p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 3
+  %h4p = getelementptr inbounds [5 x i64], ptr %hdr, i64 0, i64 4
+  %magic = load i64, ptr %h0p, align 8
+  %gpu_dist = load i64, ptr %h1p, align 8
+  %gpu_gen = load i64, ptr %h2p, align 8
+  %gpu_depth = load i64, ptr %h3p, align 8
+  %vis_words = load i64, ptr %h4p, align 8
+  %m_ok = icmp eq i64 %magic, 5283933728219288369
+  %vw_ok = icmp sgt i64 %vis_words, 0
+  %hdr_ok = and i1 %m_ok, %vw_ok
+  br i1 %hdr_ok, label %rd_vis, label %err_close
+
+err_close:
+  call i32 @sys_close(i32 %fd)
+  ret i32 151
+
+rd_vis:
+  %vis_bytes = shl i64 %vis_words, 2
+  %vis_buf = call ptr @sys_mmap(ptr null, i64 %vis_bytes, i32 3, i32 4098, i32 -1, i64 0)
+  %vb_null = icmp eq ptr %vis_buf, null
+  br i1 %vb_null, label %err_close, label %rd_vis_loop
+rd_vis_loop:
+  %roff = phi i64 [ 0, %rd_vis ], [ %nroff, %rd_vis_step ]
+  %rdone = icmp sge i64 %roff, %vis_bytes
+  br i1 %rdone, label %rd_vis_done, label %rd_vis_step
+rd_vis_step:
+  %rrem = sub i64 %vis_bytes, %roff
+  %rptr = getelementptr inbounds i8, ptr %vis_buf, i64 %roff
+  %got = call i64 @sys_read(i32 %fd, ptr %rptr, i64 %rrem)
+  %gok = icmp sgt i64 %got, 0
+  %nroff = add i64 %roff, %got
+  br i1 %gok, label %rd_vis_loop, label %rd_vis_done
+rd_vis_done:
+  call i32 @sys_close(i32 %fd)
+
+  %scratch_arena = alloca %Arena, align 8
+  %sc_rc = call i32 @arena_init(ptr %scratch_arena, i64 134217728)
+  %sc_err = icmp slt i32 %sc_rc, 0
+  br i1 %sc_err, label %unmap_vis_oom, label %resolve_spec
+
+unmap_vis_oom:
+  call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
+  ret i32 152
+
+resolve_spec:
+  %init_node_p = alloca ptr, align 8
+  %next_node_p = alloca ptr, align 8
+  store ptr null, ptr %init_node_p, align 8
+  store ptr null, ptr %next_node_p, align 8
+  %p_spec_sym = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  %spec_sym = load i32, ptr %p_spec_sym, align 4
+  %has_spec = icmp ne i32 %spec_sym, 0
+  br i1 %has_spec, label %use_spec, label %use_in
+use_spec:
+  %src = call i32 @eval_resolve_spec(ptr %mod, i32 %spec_sym, ptr %init_node_p, ptr %next_node_p)
+  %sok = icmp eq i32 %src, 0
+  br i1 %sok, label %have_spec, label %cleanup_75
+use_in:
+  %p_is = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 0
+  %p_ns = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 1
+  %isym = load i32, ptr %p_is, align 4
+  %nsym = load i32, ptr %p_ns, align 4
+  %iop = call ptr @module_find_op(ptr %mod, i32 %isym)
+  %nop = call ptr @module_find_op(ptr %mod, i32 %nsym)
+  %ok1 = icmp ne ptr %iop, null
+  %ok2 = icmp ne ptr %nop, null
+  %ok12 = and i1 %ok1, %ok2
+  br i1 %ok12, label %st_in, label %cleanup_75
+st_in:
+  %p_ib = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 5
+  %p_nb = getelementptr inbounds %AstNode, ptr %nop, i32 0, i32 5
+  %ib = load ptr, ptr %p_ib, align 8
+  %nb = load ptr, ptr %p_nb, align 8
+  store ptr %ib, ptr %init_node_p, align 8
+  store ptr %nb, ptr %next_node_p, align 8
+  br label %have_spec
+
+have_spec:
+  %init_node = load ptr, ptr %init_node_p, align 8
+  %next_node = load ptr, ptr %next_node_p, align 8
+  %states_buf = alloca %Buf, align 8
+  %edge_u_buf = alloca %Buf, align 8
+  %edge_v_buf = alloca %Buf, align 8
+  %fpidx_map  = alloca %FpIdxMap, align 8
+  call i32 @buf_init(ptr %states_buf, i64 65536)
+  call i32 @buf_init(ptr %edge_u_buf, i64 65536)
+  call i32 @buf_init(ptr %edge_v_buf, i64 65536)
+  %cap0 = mul i64 %gpu_dist, 2
+  %cap1 = icmp slt i64 %cap0, 4096
+  %cap_use = select i1 %cap1, i64 4096, i64 %cap0
+  call i32 @fpidx_init(ptr %fpidx_map, i64 %cap_use)
+
+  ; Evaluate Init on CPU to get exact initial states (depth=0) and %Val type template
+  %init_list = alloca %StateList, align 8
+  call ptr @rt_memset(ptr %init_list, i8 0, i64 24)
+  %i_rc = call i32 @eval_init(ptr %scratch_arena, ptr %mod, ptr %init_node, ptr %init_list)
+  %i_ok = icmp eq i32 %i_rc, 0
+  br i1 %i_ok, label %init_add_prep, label %cleanup_all_75
+
+init_add_prep:
+  %il_items = load ptr, ptr %init_list, align 8
+  %p_il_len = getelementptr inbounds %StateList, ptr %init_list, i32 0, i32 1
+  %il_len = load i64, ptr %p_il_len, align 8
+  %has_i0 = icmp sgt i64 %il_len, 0
+  br i1 %has_i0, label %init_add_loop, label %cleanup_all_75
+
+init_add_loop:
+  %ii = phi i64 [ 0, %init_add_prep ], [ %nii, %init_add_next ]
+  %icnt = phi i64 [ 0, %init_add_prep ], [ %nicnt, %init_add_next ]
+  %idone = icmp sge i64 %ii, %il_len
+  br i1 %idone, label %decode_gpu_prep, label %init_add_step
+init_add_step:
+  %isp = getelementptr inbounds ptr, ptr %il_items, i64 %ii
+  %ist = load ptr, ptr %isp, align 8
+  %ifp = call i64 @state_fp(ptr %ist)
+  %iex = call i64 @fpidx_get(ptr %fpidx_map, i64 %ifp)
+  %inew = icmp slt i64 %iex, 0
+  br i1 %inew, label %init_add_put, label %init_add_next
+init_add_put:
+  %icp = call ptr @state_deep_copy(ptr %state_arena, ptr %ist)
+  %p_ifp = getelementptr inbounds %State, ptr %icp, i32 0, i32 3
+  %p_id = getelementptr inbounds %State, ptr %icp, i32 0, i32 2
+  %p_ipr = getelementptr inbounds %State, ptr %icp, i32 0, i32 4
+  store i64 %ifp, ptr %p_ifp, align 8
+  store i32 0, ptr %p_id, align 4
+  store i64 -1, ptr %p_ipr, align 8
+  call void @fpidx_put(ptr %fpidx_map, i64 %ifp, i64 %icnt)
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %icp)
+  %icnt1 = add i64 %icnt, 1
+  br label %init_add_next
+init_add_next:
+  %nicnt = phi i64 [ %icnt, %init_add_step ], [ %icnt1, %init_add_put ]
+  %nii = add i64 %ii, 1
+  br label %init_add_loop
+
+decode_gpu_prep:
+  %sb_d0 = load ptr, ptr %states_buf, align 8
+  %tmpl_st = load ptr, ptr %sb_d0, align 8
+  %snv32 = load i32, ptr @g_gpu_last_nvars, align 4
+  %snv = sext i32 %snv32 to i64
+  %is_bp32 = load i32, ptr @g_gpu_last_bit_packed, align 4
+  %is_bp = icmp ne i32 %is_bp32, 0
+  %slot_vals = alloca [16 x i64], align 8
+  %dist_p = alloca i64, align 8
+  store i64 %icnt, ptr %dist_p, align 8
+  br label %wloop
+
+wloop:
+  %wi = phi i64 [ 0, %decode_gpu_prep ], [ %nwi, %wnext ]
+  %wdone = icmp sge i64 %wi, %vis_words
+  br i1 %wdone, label %decode_done, label %wstep
+wstep:
+  %wp = getelementptr inbounds i32, ptr %vis_buf, i64 %wi
+  %w0 = load i32, ptr %wp, align 4
+  %wnz = icmp ne i32 %w0, 0
+  br i1 %wnz, label %bloop, label %wnext
+bloop:
+  %w = phi i32 [ %w0, %wstep ], [ %w_clr, %bnext ]
+  %tz32 = call i32 @llvm.cttz.i32(i32 %w, i1 true)
+  %tz64 = zext i32 %tz32 to i64
+  %wsh = shl i64 %wi, 5
+  %bidx = or i64 %wsh, %tz64
+  br i1 %is_bp, label %dec_bp, label %dec_mr
+dec_bp:
+  br label %bp_l
+bp_l:
+  %bk = phi i64 [ 0, %dec_bp ], [ %nbk, %bp_s ]
+  %bd = icmp sge i64 %bk, %snv
+  br i1 %bd, label %dec_build, label %bp_s
+bp_s:
+  %sh_p = getelementptr inbounds [16 x i64], ptr @g_gpu_last_shift, i64 0, i64 %bk
+  %mk_p = getelementptr inbounds [16 x i64], ptr @g_gpu_last_mask, i64 0, i64 %bk
+  %mn_p = getelementptr inbounds [16 x i64], ptr @g_gpu_last_min, i64 0, i64 %bk
+  %shv = load i64, ptr %sh_p, align 8
+  %mkv = load i64, ptr %mk_p, align 8
+  %mnv = load i64, ptr %mn_p, align 8
+  %bs1 = lshr i64 %bidx, %shv
+  %bs2 = and i64 %bs1, %mkv
+  %bsv = add i64 %bs2, %mnv
+  %bs_out = getelementptr inbounds [16 x i64], ptr %slot_vals, i64 0, i64 %bk
+  store i64 %bsv, ptr %bs_out, align 8
+  %nbk = add i64 %bk, 1
+  br label %bp_l
+
+dec_mr:
+  %snv_m1 = sub i64 %snv, 1
+  br label %mr_l
+mr_l:
+  %mk = phi i64 [ %snv_m1, %dec_mr ], [ %nmk, %mr_s ]
+  %mrem = phi i64 [ %bidx, %dec_mr ], [ %nmrem, %mr_s ]
+  %md = icmp slt i64 %mk, 0
+  br i1 %md, label %dec_build, label %mr_s
+mr_s:
+  %sp_p = getelementptr inbounds [16 x i64], ptr @g_gpu_last_span, i64 0, i64 %mk
+  %mn_p2 = getelementptr inbounds [16 x i64], ptr @g_gpu_last_min, i64 0, i64 %mk
+  %spv = load i64, ptr %sp_p, align 8
+  %mnv2 = load i64, ptr %mn_p2, align 8
+  %mmod = urem i64 %mrem, %spv
+  %nmrem = udiv i64 %mrem, %spv
+  %msv = add i64 %mmod, %mnv2
+  %ms_out = getelementptr inbounds [16 x i64], ptr %slot_vals, i64 0, i64 %mk
+  store i64 %msv, ptr %ms_out, align 8
+  %nmk = sub i64 %mk, 1
+  br label %mr_l
+
+dec_build:
+  %nst = call ptr @gpu_reconstruct_state(ptr %state_arena, ptr %mod, ptr %tmpl_st, ptr %slot_vals, i64 %snv)
+  %nst_nn = icmp ne ptr %nst, null
+  br i1 %nst_nn, label %dec_fp, label %bnext
+dec_fp:
+  %nfp = call i64 @state_fp(ptr %nst)
+  %ex = call i64 @fpidx_get(ptr %fpidx_map, i64 %nfp)
+  %is_new = icmp slt i64 %ex, 0
+  br i1 %is_new, label %dec_put, label %bnext
+dec_put:
+  %cd = load i64, ptr %dist_p, align 8
+  %p_nfp = getelementptr inbounds %State, ptr %nst, i32 0, i32 3
+  store i64 %nfp, ptr %p_nfp, align 8
+  call void @fpidx_put(ptr %fpidx_map, i64 %nfp, i64 %cd)
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %nst)
+  %cd1 = add i64 %cd, 1
+  store i64 %cd1, ptr %dist_p, align 8
+  br label %bnext
+bnext:
+  %wm1 = sub i32 %w, 1
+  %w_clr = and i32 %w, %wm1
+  %wmore = icmp ne i32 %w_clr, 0
+  br i1 %wmore, label %bloop, label %wnext
+wnext:
+  %nwi = add i64 %wi, 1
+  br label %wloop
+
+decode_done:
+  call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
+  %fin_dist = load i64, ptr %dist_p, align 8
+  %gw = load i32, ptr @g_workers, align 4
+  %gp_rc = call i32 @checker_graph_pass_par(ptr %scratch_arena, ptr %state_arena, ptr %mod, ptr %cfg, ptr null, ptr %next_node, ptr %states_buf, i64 %fin_dist, ptr %fpidx_map, ptr %edge_u_buf, ptr %edge_v_buf, i32 %gw)
+  %gp_err = icmp ne i32 %gp_rc, 0
+  br i1 %gp_err, label %gp_fail, label %run_live
+
+gp_fail:
+  call void @fpidx_free(ptr %fpidx_map)
+  call void @buf_free(ptr %edge_u_buf)
+  call void @buf_free(ptr %edge_v_buf)
+  call void @buf_free(ptr %states_buf)
+  call void @arena_destroy(ptr %scratch_arena)
+  ret i32 %gp_rc
+
+run_live:
+  call void @fpidx_free(ptr %fpidx_map)
+  call void @arena_reset(ptr %scratch_arena)
+  %sb_fin = load ptr, ptr %states_buf, align 8
+  %eu_fin = load ptr, ptr %edge_u_buf, align 8
+  %ev_fin = load ptr, ptr %edge_v_buf, align 8
+  %p_eub = getelementptr inbounds %Buf, ptr %edge_u_buf, i32 0, i32 1
+  %eu_bytes = load i64, ptr %p_eub, align 8
+  %num_edges = ashr i64 %eu_bytes, 2
+  %live_rc = call i32 @checker_check_liveness(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr null, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges, ptr %edge_u_buf, ptr %edge_v_buf)
+  %is_ok = icmp eq i32 %live_rc, 0
+  br i1 %is_ok, label %live_ok, label %live_fail
+
+live_ok:
+  call void @checker_tool_start(i64 2193, i64 0)
+  call void @io_write_cstr(i32 1, ptr @.str_completed)
+  call void @checker_tool_end(i64 2193)
+  call void @checker_print_stats(i64 %gpu_gen, i64 %fin_dist, i64 0, i64 %gpu_depth)
+  call void @checker_tool_start(i64 2186, i64 0)
+  call void @checker_print_finished_time(i64 %t0_ms)
+  call void @checker_tool_end(i64 2186)
+  br label %done_all
+
+live_fail:
+  call void @checker_print_stats(i64 %gpu_gen, i64 %fin_dist, i64 0, i64 %gpu_depth)
+  br label %done_all
+
+done_all:
+  call void @buf_free(ptr %edge_u_buf)
+  call void @buf_free(ptr %edge_v_buf)
+  call void @buf_free(ptr %states_buf)
+  call void @arena_destroy(ptr %scratch_arena)
+  call void @io_flush_all()
+  ret i32 %live_rc
+
+cleanup_all_75:
+  call void @fpidx_free(ptr %fpidx_map)
+  call void @buf_free(ptr %edge_u_buf)
+  call void @buf_free(ptr %edge_v_buf)
+  call void @buf_free(ptr %states_buf)
+  br label %cleanup_75
+cleanup_75:
+  call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
+  call void @arena_destroy(ptr %scratch_arena)
   ret i32 75
 }

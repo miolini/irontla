@@ -43,6 +43,7 @@ declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
 declare ptr  @gpu_mlir_last_reason()
+declare ptr  @gpu_mlir_last_summary()
 
 declare i32  @arena_init(ptr, i64)
 declare ptr  @arena_alloc(ptr, i64)
@@ -99,6 +100,7 @@ declare void @checker_set_gen_spec_te(i32)
 declare void @checker_set_disktrace(ptr)
 declare i32  @tlatex_render(ptr, ptr, i64, ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
+declare i32  @checker_run_gpu_liveness(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 
 ; -----------------------------------------------------------------------------
@@ -123,6 +125,10 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_noTrace       = private unnamed_addr constant [9 x i8] c"-noTrace\00"
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
+@.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
+@.msg_gpurep_ok1   = private unnamed_addr constant [23 x i8] c"GPU Report: ELIGIBLE (\00"
+@.msg_gpurep_no1   = private unnamed_addr constant [25 x i8] c"GPU Report: INELIGIBLE (\00"
+@.msg_gpurep_end   = private unnamed_addr constant [3 x i8]  c")\0A\00"
 @.fl_emit_mlir     = private unnamed_addr constant [12 x i8] c"--emit-mlir\00"
 @.fl_gpu_backend   = private unnamed_addr constant [14 x i8] c"--gpu-backend\00"
 @.fl_gpu_backend_eq = private unnamed_addr constant [15 x i8] c"--gpu-backend=\00"
@@ -153,6 +159,8 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.str_def_next     = private unnamed_addr constant [5 x i8] c"Next\00"
 @.str_gpu_def_be   = private unnamed_addr constant [7 x i8] c"vulkan\00"
 @.str_gpu_tmp_mlir = private unnamed_addr constant [27 x i8] c"/tmp/irontla_gpu_spec.mlir\00"
+@.str_gpu_tmp_vis  = private unnamed_addr constant [25 x i8] c"/tmp/irontla_gpu_vis.bin\00"
+@.str_arg_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
 @.str_gpu_runner   = private unnamed_addr constant [19 x i8] c"irontla-gpu-runner\00"
 @.str_gpu_runner_fb = private unnamed_addr constant [27 x i8] c"./build/irontla-gpu-runner\00"
 @.str_arg_backend  = private unnamed_addr constant [10 x i8] c"--backend\00"
@@ -1209,6 +1217,7 @@ entry:
   %aot_path_p   = alloca ptr, align 8
   %emit_mlir_p  = alloca ptr, align 8
   %gpu_mode_p   = alloca i32, align 4
+  %gpu_rep_p    = alloca i32, align 4
   %gpu_be_p     = alloca ptr, align 8
   %subcmd_p     = alloca i32, align 4 ; 0=tlc, 1=sany, 2=pcal, 3=repl
   %simulate_p   = alloca i32, align 4
@@ -1254,6 +1263,7 @@ entry:
   store ptr null, ptr %aot_path_p, align 8
   store ptr null, ptr %emit_mlir_p, align 8
   store i32 0, ptr %gpu_mode_p, align 4
+  store i32 0, ptr %gpu_rep_p, align 4
   store ptr @.str_gpu_def_be, ptr %gpu_be_p, align 8
   store i32 0, ptr %subcmd_p, align 4
   store i32 0, ptr %simulate_p, align 4
@@ -1511,7 +1521,17 @@ chk_aot:
 
 chk_gpu:
   %is_gpu = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu)
-  br i1 %is_gpu, label %do_gpu, label %chk_emit_mlir
+  br i1 %is_gpu, label %do_gpu, label %chk_gpu_rep
+
+chk_gpu_rep:
+  %is_grep = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_report)
+  br i1 %is_grep, label %do_gpu_rep_flag, label %chk_emit_mlir
+
+do_gpu_rep_flag:
+  store i32 1, ptr %gpu_rep_p, align 4
+  %idx_gr1 = add i32 %idx, 1
+  store i32 %idx_gr1, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_gpu:
   store i32 1, ptr %gpu_mode_p, align 4
@@ -2814,6 +2834,36 @@ do_smt_run:
   ret i32 %smt_rc
 
 chk_gpu_only:
+  %grep_v = load i32, ptr %gpu_rep_p, align 4
+  %is_grep_m = icmp ne i32 %grep_v, 0
+  br i1 %is_grep_m, label %do_gpu_report, label %chk_gpu_mode
+
+do_gpu_report:
+  %gr_rc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %gr_ok = icmp eq i32 %gr_rc, 0
+  br i1 %gr_ok, label %do_gpu_rep_ok, label %do_gpu_rep_no
+
+do_gpu_rep_ok:
+  %gr_sum = call ptr @gpu_mlir_last_summary()
+  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_ok1)
+  call void @io_write_cstr(i32 1, ptr %gr_sum)
+  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_end)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 0
+
+do_gpu_rep_no:
+  %gr_rsn = call ptr @gpu_mlir_last_reason()
+  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_no1)
+  call void @io_write_cstr(i32 1, ptr %gr_rsn)
+  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_end)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 1
+
+chk_gpu_mode:
   %gm_v = load i32, ptr %gpu_mode_p, align 4
   %is_gm = icmp ne i32 %gm_v, 0
   br i1 %is_gm, label %do_gpu_run, label %do_run_checker
@@ -2841,17 +2891,26 @@ gpu_exec_prep:
   %exe_dlen = load i64, ptr %exe_dlen_p, align 8
   %runner_p = call ptr @str_concat2(ptr %perm_arena, ptr %exe_dir, i64 %exe_dlen, ptr @.str_gpu_runner, i64 18)
   %gpu_be = load ptr, ptr %gpu_be_p, align 8
-  %c_argv = alloca [5 x ptr], align 8
-  %ca0 = getelementptr inbounds [5 x ptr], ptr %c_argv, i64 0, i64 0
-  %ca1 = getelementptr inbounds [5 x ptr], ptr %c_argv, i64 0, i64 1
-  %ca2 = getelementptr inbounds [5 x ptr], ptr %c_argv, i64 0, i64 2
-  %ca3 = getelementptr inbounds [5 x ptr], ptr %c_argv, i64 0, i64 3
-  %ca4 = getelementptr inbounds [5 x ptr], ptr %c_argv, i64 0, i64 4
+  %p_g_nprops = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
+  %g_nprops = load i64, ptr %p_g_nprops, align 8
+  %g_has_props = icmp sgt i64 %g_nprops, 0
+  %c_argv = alloca [7 x ptr], align 8
+  %ca0 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 0
+  %ca1 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 1
+  %ca2 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 2
+  %ca3 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 3
+  %ca4 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 4
+  %ca5 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 5
+  %ca6 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 6
   store ptr %runner_p, ptr %ca0, align 8
   store ptr @.str_gpu_tmp_mlir, ptr %ca1, align 8
   store ptr @.str_arg_backend, ptr %ca2, align 8
   store ptr %gpu_be, ptr %ca3, align 8
-  store ptr null, ptr %ca4, align 8
+  %ca4_v = select i1 %g_has_props, ptr @.str_arg_expv, ptr null
+  %ca5_v = select i1 %g_has_props, ptr @.str_gpu_tmp_vis, ptr null
+  store ptr %ca4_v, ptr %ca4, align 8
+  store ptr %ca5_v, ptr %ca5, align 8
+  store ptr null, ptr %ca6, align 8
   call void @io_flush_all()
   %gpid = call i32 @sys_fork()
   %g_is_child = icmp eq i32 %gpid, 0
@@ -2886,6 +2945,20 @@ gpu_fallback_norun:
   br label %do_run_checker
 
 gpu_done:
+  %g_ok_zero = icmp eq i32 %g_ec, 0
+  %g_do_live = and i1 %g_ok_zero, %g_has_props
+  br i1 %g_do_live, label %gpu_run_live, label %gpu_ret_ec
+
+gpu_run_live:
+  %gw_fin = load i32, ptr %workers_p, align 4
+  call void @checker_set_workers(i32 %gw_fin)
+  %gl_rc = call i32 @checker_run_gpu_liveness(ptr %state_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_vis)
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 %gl_rc
+
+gpu_ret_ec:
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)
   call void @io_flush_all()

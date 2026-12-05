@@ -128,6 +128,13 @@ declare i32  @intern_str(ptr, i64)
 @.cfg_ALIAS      = private unnamed_addr constant [5 x i8]  c"ALIAS"
 @.cfg_POST       = private unnamed_addr constant [13 x i8] c"POSTCONDITION"
 @.cfg_POSTS      = private unnamed_addr constant [14 x i8] c"POSTCONDITIONS"
+@.cfg_SPAN       = private unnamed_addr constant [4 x i8]  c"SPAN"
+@.cfg_SPANS      = private unnamed_addr constant [5 x i8]  c"SPANS"
+
+@g_cfg_span_cnt  = global i32 0, align 4
+@g_cfg_span_sym  = global [32 x i32] zeroinitializer, align 4
+@g_cfg_span_lo   = global [32 x i64] zeroinitializer, align 8
+@g_cfg_span_hi   = global [32 x i64] zeroinitializer, align 8
 
 ; =============================================================================
 ; Token access & column stack helpers
@@ -3660,8 +3667,14 @@ c10_post:
   %d10c = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_POST, i64 13)
   %d10d = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_POSTS, i64 14)
   %d10cd = or i1 %d10c, %d10d
-  br i1 %d10cd, label %r15, label %none
+  br i1 %d10cd, label %r15, label %c10_span
 r15: ret i32 15
+c10_span:
+  %d16a = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_SPAN, i64 4)
+  %d16b = call i1 @ps_text_eq(ptr %ps, i64 0, ptr @.cfg_SPANS, i64 5)
+  %d16 = or i1 %d16a, %d16b
+  br i1 %d16, label %r16, label %none
+r16: ret i32 16
 
 none:
   ret i32 0
@@ -3857,6 +3870,7 @@ dispatch:
     i32 13, label %d_view
     i32 14, label %d_alias
     i32 15, label %d_post
+    i32 16, label %d_span
   ]
 
 d_spec:
@@ -4073,6 +4087,75 @@ cst_push:
   store ptr %cval, ptr %p_sc0, align 8
   call i32 @buf_push_ptr(ptr %cst_buf, ptr %sub)
   br label %cst_l
+
+d_span:
+  call void @ps_adv(ptr %ps)
+  br label %spn_l
+spn_l:
+  %spk = call i32 @ps_kind(ptr %ps, i64 0)
+  %sp_id = icmp eq i32 %spk, 10
+  br i1 %sp_id, label %spn_chk, label %loop
+spn_chk:
+  %spd = call i32 @cfg_directive_kind(ptr %ps)
+  %sp_nd = icmp eq i32 %spd, 0
+  br i1 %sp_nd, label %spn_item, label %loop
+spn_item:
+  %sp_sym = call i32 @ps_sym(ptr %ps, i64 0)
+  call void @ps_adv(ptr %ps)
+  %sp_eq = call i1 @ps_expect(ptr %ps, i32 86)
+  br i1 %sp_eq, label %spn_lo, label %bad_dir
+spn_lo:
+  %sp_lk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %sp_lneg = icmp eq i32 %sp_lk0, 93
+  br i1 %sp_lneg, label %spn_lo_neg, label %spn_lo_pos
+spn_lo_neg:
+  call void @ps_adv(ptr %ps)
+  %sp_lv0 = call i64 @ps_int(ptr %ps, i64 0)
+  %sp_lok0 = call i1 @ps_expect(ptr %ps, i32 11)
+  br i1 %sp_lok0, label %spn_lo_n2, label %bad_dir
+spn_lo_n2:
+  %sp_lvn = sub i64 0, %sp_lv0
+  br label %spn_dd
+spn_lo_pos:
+  %sp_lvp = call i64 @ps_int(ptr %ps, i64 0)
+  %sp_lok1 = call i1 @ps_expect(ptr %ps, i32 11)
+  br i1 %sp_lok1, label %spn_dd, label %bad_dir
+spn_dd:
+  %sp_lo = phi i64 [ %sp_lvn, %spn_lo_n2 ], [ %sp_lvp, %spn_lo_pos ]
+  %sp_ddok = call i1 @ps_expect(ptr %ps, i32 98)
+  br i1 %sp_ddok, label %spn_hi, label %bad_dir
+spn_hi:
+  %sp_hk0 = call i32 @ps_kind(ptr %ps, i64 0)
+  %sp_hneg = icmp eq i32 %sp_hk0, 93
+  br i1 %sp_hneg, label %spn_hi_neg, label %spn_hi_pos
+spn_hi_neg:
+  call void @ps_adv(ptr %ps)
+  %sp_hv0 = call i64 @ps_int(ptr %ps, i64 0)
+  %sp_hok0 = call i1 @ps_expect(ptr %ps, i32 11)
+  br i1 %sp_hok0, label %spn_hi_n2, label %bad_dir
+spn_hi_n2:
+  %sp_hvn = sub i64 0, %sp_hv0
+  br label %spn_store
+spn_hi_pos:
+  %sp_hvp = call i64 @ps_int(ptr %ps, i64 0)
+  %sp_hok1 = call i1 @ps_expect(ptr %ps, i32 11)
+  br i1 %sp_hok1, label %spn_store, label %bad_dir
+spn_store:
+  %sp_hi = phi i64 [ %sp_hvn, %spn_hi_n2 ], [ %sp_hvp, %spn_hi_pos ]
+  %sp_cnt = load i32, ptr @g_cfg_span_cnt, align 4
+  %sp_fits = icmp slt i32 %sp_cnt, 32
+  br i1 %sp_fits, label %spn_put, label %spn_l
+spn_put:
+  %sp_c64 = sext i32 %sp_cnt to i64
+  %sp_ps = getelementptr inbounds [32 x i32], ptr @g_cfg_span_sym, i64 0, i64 %sp_c64
+  %sp_pl = getelementptr inbounds [32 x i64], ptr @g_cfg_span_lo, i64 0, i64 %sp_c64
+  %sp_ph = getelementptr inbounds [32 x i64], ptr @g_cfg_span_hi, i64 0, i64 %sp_c64
+  store i32 %sp_sym, ptr %sp_ps, align 4
+  store i64 %sp_lo, ptr %sp_pl, align 8
+  store i64 %sp_hi, ptr %sp_ph, align 8
+  %sp_cnt1 = add i32 %sp_cnt, 1
+  store i32 %sp_cnt1, ptr @g_cfg_span_cnt, align 4
+  br label %spn_l
 
 bad_dir:
   call void @ps_error(ptr %ps, ptr @.err_cfg)

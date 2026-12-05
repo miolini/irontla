@@ -99,8 +99,9 @@ IronTLA includes a portable **MLIR GPU backend** (`src/gpu_mlir.ll` + optional `
 - **SPIR-V / Vulkan / MoltenVK (`--gpu-backend vulkan|spirv`)**: `spirv-val` verified; executes natively on Apple Silicon (MoltenVK), NVIDIA, AMD, and Intel Vulkan 1.1+ GPUs with batched `vkCmdDispatchIndirect` multi-level BFS (zero host-GPU sync per level), persistent `VkPipelineCache`, and content-addressed `.spv` caching.
 - **NVIDIA CUDA (`--gpu-backend nvptx`)**: lowers via `--convert-gpu-to-nvvm` -> `sm_80` PTX ISA.
 - **AMD ROCm (`--gpu-backend rocdl`)**: lowers via `--convert-gpu-to-rocdl` -> `gfx90a` AMDGPU GCN ISA.
-- **100% `no_std` CPU Core Preserved**: `build/irontla` remains `0` undefined libc/CRT symbols across all 6 targets; CPU mode is still the default, and `--gpu` automatically falls back to the `no_std` CPU checker with an explicit reason diagnostic whenever a spec is ineligible.
-- **GPU Eligibility & Limits**: Up to **16** expanded state slots (note: fixed-domain functions expand to 1 slot per domain element), dense visited bitset capped at **`536,870,912` states (`64 MB` VRAM)** — variables without explicit `TypeOK` / `Init` bounds (`x \in lo..hi`, `x \in {a, b}`, `x \in BOOLEAN`) default to span `16`, so 7 unbounded slots fit (`16^7 = 268M <= 536M`) while 8 unbounded slots exceed the cap (`16^8 = 4.29B`) unless bounded (8–16 bounded slots run natively on GPU). Specs with `PROPERTY`, `CONSTRAINT`, or `SYMMETRY` run on the `no_std` CPU checker.
+- **100% `no_std` CPU Core Preserved**: `build/irontla` remains `0` undefined libc/CRT symbols across all 6 targets; CPU mode is still the default, and `--gpu` automatically falls back to the `no_std` CPU checker with an exact reason + source-line diagnostic whenever a spec is ineligible.
+- **Hybrid GPU BFS + CPU Liveness / Fairness (`PROPERTY`)**: Specs with temporal `PROPERTY` directives and `WF`/`SF` fairness now run full safety/deadlock BFS on the GPU, export the compact visited bitset (`--export-visited`), reconstruct typed states on the CPU, build transition edges in parallel (`@checker_graph_pass_par`), and run Tarjan SCC + fairness + nested LTL verification (`RC=0` / `RC=13` with TLC lasso traces).
+- **GPU Eligibility, `SPAN`s & `--gpu-report`**: Up to **16** expanded state slots (fixed-domain functions expand to 1 slot per domain element), dense visited bitset capped at **`536,870,912` states (`64 MB` VRAM)**. Unbounded variables default to span `16`, and you can bound spans via `TypeOK` (`x \in lo..hi`) or directly in `.cfg` with `SPAN x = lo..hi` / `SPANS`. Supports pure-stutter `f' = f`, shared-domain & non-contiguous multi-bound `\E`, and function equality `f = [x \in D |-> expr]` / `f = g`. Run `irontla --gpu-report -config Spec.cfg Spec.tla` to inspect exact slot spans, bitset product, or the exact blocking construct and source line. Specs with `CONSTRAINT` or `SYMMETRY` run on the `no_std` CPU checker.
 
 ### GPU vs CPU vs Java TLC Benchmarks (Apple M2 Pro, 19-Core GPU via MLIR -> SPIR-V -> MoltenVK)
 
@@ -235,6 +236,7 @@ make test-runtime TARGET=x86_64-darwin
 ./build/irontla -noTrace -config MySpec.cfg MySpec.tla
 ./build/irontla --aot /tmp/myspec_aot.ll -config MySpec.cfg MySpec.tla
 ./build/irontla --gpu -config MySpec.cfg MySpec.tla
+./build/irontla --gpu-report -config MySpec.cfg MySpec.tla
 ./build/irontla --emit-mlir /tmp/myspec.mlir -config MySpec.cfg MySpec.tla
 ```
 

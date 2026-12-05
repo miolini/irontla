@@ -227,6 +227,9 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_ep4           = private unnamed_addr constant [16 x i8] c"prepare_next_ba\00"
 @.s_flag_be       = private unnamed_addr constant [10 x i8] c"--backend\00"
 @.s_flag_be_eq    = private unnamed_addr constant [11 x i8] c"--backend=\00"
+@.s_flag_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
+@.s_wb_ev         = private unnamed_addr constant [3 x i8]  c"wb\00"
+@g_export_vis_path = internal global ptr null, align 8
 @.s_flag_smt      = private unnamed_addr constant [6 x i8]  c"--smt\00"
 @.s_smt_entry     = private unnamed_addr constant [10 x i8] c"smt_solve\00"
 @.s_smt_log       = private unnamed_addr constant [77 x i8] c"IronTLA GPU SMT (Vulkan/MLIR): %d threads on %s in %.2f ms (witness=%s)\0A\00\00\00\00\00"
@@ -1189,7 +1192,10 @@ alloc_bufs:
   ; STORAGE_BUFFER | TRANSFER_DST = 0x20 | 0x2 = 34; + INDIRECT_BUFFER (0x100) = 290
   %cb0 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %front_sz, i32 34, i32 0, ptr %b_fa)
   %cb1 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %front_sz, i32 34, i32 0, ptr %b_fb)
-  %cb2 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %vis_sz,   i32 34, i32 0, ptr %b_vis)
+  %exp_vis_p = load ptr, ptr @g_export_vis_path, align 8
+  %want_exp_vis = icmp ne ptr %exp_vis_p, null
+  %vis_host_fl = select i1 %want_exp_vis, i32 1, i32 0
+  %cb2 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %vis_sz,   i32 34, i32 %vis_host_fl, ptr %b_vis)
   %cb3 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 64,        i32 34, i32 1, ptr %b_ctrl)
   %cb4 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 16,        i32 290, i32 1, ptr %b_ind)
   %cb_or1 = or i32 %cb0, %cb1
@@ -1685,13 +1691,50 @@ out_11:
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   br label %out_perf
 out_0:
+  %ev_path = load ptr, ptr @g_export_vis_path, align 8
+  %do_ev = icmp ne ptr %ev_path, null
+  br i1 %do_ev, label %out_0_export, label %out_0_print
+
+out_0_export:
+  %ev_fp = call ptr @fopen(ptr %ev_path, ptr @.s_wb_ev)
+  %ev_fok = icmp ne ptr %ev_fp, null
+  br i1 %ev_fok, label %out_0_ewr, label %out_perf
+
+out_0_ewr:
+  %ev_hdr = alloca [5 x i64], align 8
+  %eh0 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 0
+  %eh1 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 1
+  %eh2 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 2
+  %eh3 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 3
+  %eh4 = getelementptr inbounds [5 x i64], ptr %ev_hdr, i64 0, i64 4
+  %depth64 = zext i32 %depth to i64
+  store i64 5283933728219288369, ptr %eh0, align 8
+  store i64 %distinct, ptr %eh1, align 8
+  store i64 %generated, ptr %eh2, align 8
+  store i64 %depth64, ptr %eh3, align 8
+  store i64 %m_vw, ptr %eh4, align 8
+  call i64 @fwrite(ptr %ev_hdr, i64 8, i64 5, ptr %ev_fp)
+  %b_vis_mp = getelementptr inbounds %GpuBuf, ptr %b_vis, i32 0, i32 3
+  %vis_ptr = load ptr, ptr %b_vis_mp, align 8
+  %vp_ok = icmp ne ptr %vis_ptr, null
+  br i1 %vp_ok, label %out_0_ewr2, label %out_0_ecl
+
+out_0_ewr2:
+  call i64 @fwrite(ptr %vis_ptr, i64 4, i64 %m_vw, ptr %ev_fp)
+  br label %out_0_ecl
+
+out_0_ecl:
+  call i32 @fclose(ptr %ev_fp)
+  br label %out_perf
+
+out_0_print:
   call i32 (ptr, ...) @printf(ptr @.s_msg_ok)
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   call i32 (ptr, ...) @printf(ptr @.s_msg_depth, i32 %depth)
   br label %out_perf
 
 out_perf:
-  %exit_rc = phi i32 [ 152, %out_ovf ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0 ]
+  %exit_rc = phi i32 [ 152, %out_ovf ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %out_0_export ], [ 0, %out_0_ecl ]
   %ms_pos = fcmp ogt double %gpu_ms, 0.000000e+00
   %gen_d = uitofp i64 %generated to double
   %secs = fdiv double %gpu_ms, 1.000000e+03
@@ -2380,11 +2423,24 @@ take_be:
 chk_eq:
   %c2 = call i32 @strncmp(ptr %arg, ptr @.s_flag_be_eq, i64 10)
   %is2 = icmp eq i32 %c2, 0
-  br i1 %is2, label %take_eq, label %adv1
+  br i1 %is2, label %take_eq, label %chk_expv
 take_eq:
   %ev = getelementptr inbounds i8, ptr %arg, i64 10
   store ptr %ev, ptr %be_p, align 8
   br label %adv1
+chk_expv:
+  %c3 = call i32 @strcmp(ptr %arg, ptr @.s_flag_expv)
+  %is3 = icmp eq i32 %c3, 0
+  %do3 = and i1 %is3, %has_n
+  br i1 %do3, label %take_expv, label %adv1
+take_expv:
+  %i1_64e = sext i32 %i1 to i64
+  %npe = getelementptr inbounds ptr, ptr %argv, i64 %i1_64e
+  %nve = load ptr, ptr %npe, align 8
+  store ptr %nve, ptr @g_export_vis_path, align 8
+  %i2e = add i32 %i, 2
+  store i32 %i2e, ptr %i_p, align 4
+  br label %aloop
 adv1:
   store i32 %i1, ptr %i_p, align 4
   br label %aloop

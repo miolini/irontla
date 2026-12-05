@@ -1,6 +1,23 @@
 # IronTLA Progress
 
-Updated December 4, 2026.
+Updated December 5, 2026.
+
+## Real-Application GPU Support: Hybrid GPU BFS + CPU Liveness/Fairness, `.cfg SPANS`, `--gpu-report`, Stutter, Multi-Bound `\E`, & Function Equality (December 5, 2026)
+
+Implemented all 5 user-requested GPU capabilities + `--gpu-report` 100% in pure `no_std` LLVM IR and MLIR:
+
+1. **Hybrid GPU BFS + CPU Liveness / Fairness (`PROPERTY`):**
+   - `src/gpu_mlir.ll`: lifted the `PROPERTY` restriction in `check_features` (keeping `CONSTRAINT` and `SYMMETRY` on CPU) and exported the last emitted slot layout (`@g_gpu_last_*`).
+   - `gpu/irontla_gpu_runner.ll`: added `--export-visited <path>`, allocating `b_vis` as host-visible when exporting and writing `{ magic, distinct, generated, depth, visited_words, vis_words[] }` upon clean GPU safety completion.
+   - `src/checker.ll` (`@checker_run_gpu_liveness`) & `src/main.ll`: decodes every set bit from the GPU visited bitset via `llvm.cttz.i32` using the `Init` state as exact `%Val` type template (`VAL_INT`, `VAL_BOOL`, `VAL_STR`, `VAL_MODEL`, `VAL_RECORD`, `VAL_FUNC`, and 1-based `VAL_SEQ`), runs parallel edge construction (`@checker_graph_pass_par`), and verifies all temporal `PROPERTY` + `WF`/`SF` fairness specs via `@checker_check_liveness` (`RC=0` / `RC=13` with TLC lasso traces).
+2. **`.cfg SPAN` / `SPANS` directive & per-slot overflow diagnostics (`src/parser.ll`, `src/gpu_mlir.ll`):**
+   - Added `SPAN var = lo..hi` / `SPANS` directive support in `.cfg` parsing (`@g_cfg_span_*`, zero `%Config` ABI change) applied to all matching scalar/function/record slots before bitset sizing.
+   - Bitset overflow diagnostics now name every slot and its inferred span (`slots: s1:16, s2:16, ...`).
+3. **Pure-stutter `Next` disjuncts (`src/gpu_mlir.ll`):** Added multi-slot copy/stutter assignment handling (`f' = f`, `f' = g`) in `ab_eq_plain` for fixed-domain functions and flat records.
+4. **Multi-bound & non-contiguous `\E` in `Next` (`src/gpu_mlir.ll`):** Extended `@gm_emit_exists_bounds` with `%vidx` iteration for shared-domain `\E e, p \in S` and direct unrolling for non-contiguous `AST_SET_ENUM` sets (`{0, 2}`, etc.).
+5. **Function equality in invariants & guards (`src/gpu_mlir.ll`):** Added `@gm_emit_func_eq` in `bc_eq`/`bc_ne` supporting `f = [x \in D |-> expr]`, `[x \in D |-> expr] = f`, `f = g`, and `/=`.
+6. **`--gpu-report` & exact construct + line diagnostics (`src/gpu_mlir.ll`, `src/main.ll`):** Added `@gm_record_fail` (recording exact AST construct name + source line) and `--gpu-report` printing `GPU Report: ELIGIBLE (slots=..., bitset_states=...)` or `GPU Report: INELIGIBLE (<reason>)`.
+7. **Validation:** Added combined regression tests to `tests/test_upstream_fixes.sh` covering `--gpu-report`, `.cfg SPANS`, stutter `f' = f`, multi-bound `\E e, p \in {1,2}`, function equality, and hybrid GPU BFS + CPU liveness/fairness (`RC=0` fair / `RC=13` unfair). All 6 `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `22/22` `make verify-ir`, `make test-runtime`, and all **10/10** regression suites PASS.
 
 ## User Report Fixes: `Append` Type/Null Hardening & GPU 8–16 Slot Fallback Diagnostics (December 4, 2026)
 
