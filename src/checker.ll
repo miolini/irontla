@@ -9743,7 +9743,7 @@ report_viol:
   %rcnt = ashr i64 %rlen, 3
   %ridx = sub i64 %rcnt, 1
   call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %rdata, i64 %ridx)
-  ret i32 12
+  ret i32 13
 
 ret_ok:
   ret i32 0
@@ -11986,7 +11986,7 @@ cleanup_75:
   br label %cleanup_all
 
 cleanup_all:
-  %rc_fin = phi i32 [ 0, %cleanup_ok ], [ 12, %cleanup_13 ], [ 75, %cleanup_75 ]
+  %rc_fin = phi i32 [ 0, %cleanup_ok ], [ 13, %cleanup_13 ], [ 75, %cleanup_75 ]
   br label %unmap_loop
 
 unmap_loop:

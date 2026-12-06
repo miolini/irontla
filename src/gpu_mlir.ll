@@ -25740,7 +25740,7 @@ exs_fn_ev_set:
   %r_ef_nv_s = call i64 @gm_emit_set_mask(ptr %ctx, ptr %spv_f, i32 0, i32 %efi32)
   store i32 %old_at_sl, ptr @g_gpu_at_set_slot, align 4
   %ef_sok = icmp sge i64 %r_ef_nv_s, 0
-  br i1 %ef_sok, label %exs_fn_ev_join, label %exs_fn_ev_sc
+  br i1 %ef_sok, label %exs_fn_ev_join, label %fail
 exs_fn_ev_sc:
   %ef_rfp2 = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_rfld, i64 0, i64 %efi
   %ef_rfs2 = load i32, ptr %ef_rfp2, align 4
