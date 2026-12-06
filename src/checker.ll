@@ -82,6 +82,7 @@
 @g_gpu_last_enum_is_model = external global [64 x i32]
 @g_gpu_hash_export     = external global i32
 @g_gpu_slot_is_set     = external global [128 x i32]
+@g_gpu_slot_is_enum    = external global [128 x i32]
 @g_gpu_slot_rfld       = external global [128 x i32]
 @g_gpu_slot_rfld_k     = external global [128 x i32]
 @g_gpu_slot_set_cnt    = external global [130 x i32]
@@ -13949,7 +13950,31 @@ sstep_val:
   %s_isset = icmp ne i32 %s_isv, 0
   br i1 %s_isset, label %sstep_set, label %sstep_sc_chk
 sstep_sc_chk:
-  br label %sstep_sc
+  %s_nt_en = icmp eq ptr %st_t, null
+  br i1 %s_nt_en, label %sstep_chk_en, label %sstep_sc
+sstep_chk_en:
+  %s_enp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_enum, i64 0, i64 %ssl
+  %s_env = load i32, ptr %s_enp, align 4
+  %s_isen = icmp ne i32 %s_env, 0
+  br i1 %s_isen, label %sstep_enum, label %sstep_sc
+sstep_enum:
+  %s_ep1 = icmp sge i64 %ssv, 0
+  %s_ep2 = icmp slt i64 %ssv, 64
+  %s_epok = and i1 %s_ep1, %s_ep2
+  br i1 %s_epok, label %sstep_enum2, label %sstep_sc
+sstep_enum2:
+  %s_esp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %ssv
+  %s_esym = load i32, ptr %s_esp, align 4
+  %s_emp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %ssv
+  %s_emod = load i32, ptr %s_emp, align 4
+  %s_ism = icmp ne i32 %s_emod, 0
+  br i1 %s_ism, label %sstep_emodel, label %sstep_estr
+sstep_emodel:
+  %sdv_em = call ptr @val_make_model(ptr %arena, i32 %s_esym)
+  br label %sstep_put
+sstep_estr:
+  %sdv_es = call ptr @val_make_str(ptr %arena, i32 %s_esym)
+  br label %sstep_put
 sstep_int:
   %sdv_i = call ptr @val_make_int(ptr %arena, i64 %ssv)
   br label %sstep_put
@@ -13960,7 +13985,7 @@ sstep_sc:
   %sdv_c = call ptr @gpu_decode_scalar(ptr %arena, ptr %st_t, i64 %ssv)
   br label %sstep_put
 sstep_put:
-  %sdv = phi ptr [ %sdv0, %sstep_zero ], [ %sdv_s, %sstep_set ], [ %sdv_c, %sstep_sc ], [ %sdv_i, %sstep_int ], [ %sdv_fr, %sfr_done ]
+  %sdv = phi ptr [ %sdv0, %sstep_zero ], [ %sdv_s, %sstep_set ], [ %sdv_c, %sstep_sc ], [ %sdv_i, %sstep_int ], [ %sdv_fr, %sfr_done ], [ %sdv_em, %sstep_emodel ], [ %sdv_es, %sstep_estr ]
   %ds_p = getelementptr inbounds [16 x ptr], ptr %sels, i64 0, i64 %si
   store ptr %sdv, ptr %ds_p, align 8
   %nsi = add i64 %si, 1
