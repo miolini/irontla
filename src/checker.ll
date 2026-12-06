@@ -13336,6 +13336,76 @@ rstep:
   %p_rka = getelementptr inbounds %Val, ptr %rk, i32 0, i32 3
   %rka = load i64, ptr %p_rka, align 8
   %rka32 = trunc i64 %rka to i32
+  %rvt_tag = load i32, ptr %rv_t, align 4
+  %rvt_is_fn = icmp eq i32 %rvt_tag, 7
+  br i1 %rvt_is_fn, label %rstep_fn, label %rstep_norm
+rstep_fn:
+  %p_rflen = getelementptr inbounds %Val, ptr %rv_t, i32 0, i32 3
+  %rflen = load i64, ptr %p_rflen, align 8
+  %p_rfdata = getelementptr inbounds %Val, ptr %rv_t, i32 0, i32 5
+  %rfdata = load ptr, ptr %p_rfdata, align 8
+  %rfkvs = alloca [16 x %KVEntry], align 8
+  br label %rfloop
+rfloop:
+  %rfj = phi i64 [ 0, %rstep_fn ], [ %nrfj, %rf_put ]
+  %rfd = icmp sge i64 %rfj, %rflen
+  br i1 %rfd, label %rf_done, label %rf_step
+rf_step:
+  %rfk_p = getelementptr inbounds %KVEntry, ptr %rfdata, i64 %rfj, i32 0
+  %rfv_p = getelementptr inbounds %KVEntry, ptr %rfdata, i64 %rfj, i32 1
+  %rfk = load ptr, ptr %rfk_p, align 8
+  %rfv_t = load ptr, ptr %rfv_p, align 8
+  %rf_domv = call i64 @gpu_key_to_dom_val(ptr %rfk)
+  br label %rf_sl_l
+rf_sl_l:
+  %rfsi = phi i64 [ 0, %rf_step ], [ %nrfsi, %rf_sl_n ]
+  %rfsd = icmp sge i64 %rfsi, %snv
+  br i1 %rfsd, label %rf_sl_z, label %rf_sl_s
+rf_sl_s:
+  %rfs_vp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %rfsi
+  %rfs_vs = load i32, ptr %rfs_vp, align 4
+  %rfs_fp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %rfsi
+  %rfs_fs = load i32, ptr %rfs_fp, align 4
+  %rfs_rp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_rfld, i64 0, i64 %rfsi
+  %rfs_rs = load i32, ptr %rfs_rp, align 4
+  %rfs_m1 = icmp eq i32 %rfs_vs, %vsym
+  %rfs_m2 = icmp eq i32 %rfs_fs, %rka32
+  %rfs_m3 = icmp slt i32 %rfs_rs, 0
+  %rfs_m12 = and i1 %rfs_m1, %rfs_m2
+  %rfs_m = and i1 %rfs_m12, %rfs_m3
+  br i1 %rfs_m, label %rf_sl_dv, label %rf_sl_n
+rf_sl_dv:
+  %rfs_neg = sub i32 0, %rfs_rs
+  %rfs_k32 = sub i32 %rfs_neg, 1
+  %rfs_k64 = sext i32 %rfs_k32 to i64
+  %rfs_dp = getelementptr inbounds [128 x i64], ptr @g_gpu_last_dlo, i64 0, i64 %rfsi
+  %rfs_dlo = load i64, ptr %rfs_dp, align 8
+  %rfs_dv = add i64 %rfs_dlo, %rfs_k64
+  %rfs_hit = icmp eq i64 %rfs_dv, %rf_domv
+  br i1 %rfs_hit, label %rf_sl_hit, label %rf_sl_n
+rf_sl_n:
+  %nrfsi = add i64 %rfsi, 1
+  br label %rf_sl_l
+rf_sl_z:
+  %rfdv0 = call ptr @gpu_decode_scalar(ptr %arena, ptr %rfv_t, i64 0)
+  br label %rf_put
+rf_sl_hit:
+  %rf_svp = getelementptr inbounds [128 x i64], ptr %slot_vals, i64 0, i64 %rfsi
+  %rf_sv = load i64, ptr %rf_svp, align 8
+  %rfdv1 = call ptr @gpu_decode_scalar(ptr %arena, ptr %rfv_t, i64 %rf_sv)
+  br label %rf_put
+rf_put:
+  %rfdv = phi ptr [ %rfdv0, %rf_sl_z ], [ %rfdv1, %rf_sl_hit ]
+  %drfk_p = getelementptr inbounds [16 x %KVEntry], ptr %rfkvs, i64 0, i64 %rfj, i32 0
+  %drfv_p = getelementptr inbounds [16 x %KVEntry], ptr %rfkvs, i64 0, i64 %rfj, i32 1
+  store ptr %rfk, ptr %drfk_p, align 8
+  store ptr %rfdv, ptr %drfv_p, align 8
+  %nrfj = add i64 %rfj, 1
+  br label %rfloop
+rf_done:
+  %rdv_fn = call ptr @val_make_func(ptr %arena, ptr %rfkvs, i64 %rflen)
+  br label %rstep_put
+rstep_norm:
   %rsl = call i64 @gpu_find_slot_idx(i32 %vsym, i32 %rka32, i64 %snv)
   %rsv = call i64 @gpu_find_slot_val(i32 %vsym, i32 %rka32, ptr %slot_vals, i64 %snv)
   %rsl_ok = icmp sge i64 %rsl, 0
@@ -13352,7 +13422,7 @@ rstep_sc:
   %rdv_c = call ptr @gpu_decode_scalar(ptr %arena, ptr %rv_t, i64 %rsv)
   br label %rstep_put
 rstep_put:
-  %rdv = phi ptr [ %rdv_s, %rstep_set ], [ %rdv_c, %rstep_sc ]
+  %rdv = phi ptr [ %rdv_s, %rstep_set ], [ %rdv_c, %rstep_sc ], [ %rdv_fn, %rf_done ]
   %dk_p = getelementptr inbounds [16 x %KVEntry], ptr %rkvs, i64 0, i64 %ri, i32 0
   %dv_p = getelementptr inbounds [16 x %KVEntry], ptr %rkvs, i64 0, i64 %ri, i32 1
   store ptr %rk, ptr %dk_p, align 8
@@ -13646,13 +13716,21 @@ ds_mk_sc:
 ds_mk_str:
   %ds_sp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %ds_ev
   %ds_sym = load i32, ptr %ds_sp, align 4
+  %ds_mp2 = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %ds_ev
+  %ds_mv2 = load i32, ptr %ds_mp2, align 4
+  %ds_ism = icmp ne i32 %ds_mv2, 0
+  br i1 %ds_ism, label %ds_mk_mod, label %ds_mk_str2
+ds_mk_mod:
+  %ds_vm2 = call ptr @val_make_model(ptr %arena, i32 %ds_sym)
+  br label %ds_put
+ds_mk_str2:
   %ds_vs2 = call ptr @val_make_str(ptr %arena, i32 %ds_sym)
   br label %ds_put
 ds_mk_int:
   %ds_vi = call ptr @val_make_int(ptr %arena, i64 %ds_ev)
   br label %ds_put
 ds_put:
-  %ds_val = phi ptr [ %ds_vseq, %ds_tfin ], [ %ds_vs2, %ds_mk_str ], [ %ds_vi, %ds_mk_int ]
+  %ds_val = phi ptr [ %ds_vseq, %ds_tfin ], [ %ds_vm2, %ds_mk_mod ], [ %ds_vs2, %ds_mk_str2 ], [ %ds_vi, %ds_mk_int ]
   %ds_dst = getelementptr inbounds [16 x ptr], ptr %ds_els, i64 0, i64 %dsk
   store ptr %ds_val, ptr %ds_dst, align 8
   %dsk1 = add i64 %dsk, 1
