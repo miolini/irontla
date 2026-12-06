@@ -209,6 +209,7 @@ declare i64  @val_hash_permuted_models(ptr, ptr, i32)
 declare i64  @val_sym_mask(ptr, ptr, i32)
 declare ptr  @val_set_to_array(ptr, ptr, ptr)
 declare ptr  @val_perm_compose(ptr, ptr, ptr)
+declare ptr  @val_permute(ptr, ptr, ptr)
 
 declare ptr  @eval_expr(ptr, ptr, ptr)
 declare i32  @eval_bool(ptr, ptr, ptr)
@@ -14056,6 +14057,15 @@ run_live:
   ; Verify action properties ([][A]_v) on all GPU-extracted transitions before SCC liveness
   %ap_vsym = alloca i32, align 4
   store i32 0, ptr %ap_vsym, align 4
+  %ap_sym_buf = alloca %Buf, align 8
+  %ap_sb0 = getelementptr inbounds %Buf, ptr %ap_sym_buf, i32 0, i32 0
+  %ap_sb1 = getelementptr inbounds %Buf, ptr %ap_sym_buf, i32 0, i32 1
+  %ap_sb2 = getelementptr inbounds %Buf, ptr %ap_sym_buf, i32 0, i32 2
+  store ptr null, ptr %ap_sb0, align 8
+  store i64 0, ptr %ap_sb1, align 8
+  store i64 0, ptr %ap_sb2, align 8
+  %ap_nperms = call i64 @checker_build_sym_group(ptr %state_arena, ptr %mod, ptr %cfg, ptr %ap_sym_buf)
+  %ap_perms_arr = load ptr, ptr %ap_sb0, align 8
   br label %ap_edge_loop
 ap_edge_loop:
   %apei = phi i64 [ 0, %run_live ], [ %napei, %ap_edge_next ]
@@ -14075,7 +14085,50 @@ ap_edge_step:
   call void @arena_reset(ptr %scratch_arena)
   %ap_rc = call i32 @checker_check_action_props(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %ap_ust, ptr %ap_vst, ptr %ap_vsym)
   %ap_is1 = icmp eq i32 %ap_rc, 1
-  br i1 %ap_is1, label %ap_viol_13, label %ap_chk_inv
+  br i1 %ap_is1, label %ap_try_sym, label %ap_chk_inv
+ap_try_sym:
+  %ap_hsym = icmp sgt i64 %ap_nperms, 0
+  br i1 %ap_hsym, label %ap_sym_l, label %ap_viol_13
+ap_sym_l:
+  %ap_pi = phi i64 [ 0, %ap_try_sym ], [ %nap_pi, %ap_sym_n ]
+  %ap_pd = icmp sge i64 %ap_pi, %ap_nperms
+  br i1 %ap_pd, label %ap_viol_13, label %ap_sym_s
+ap_sym_s:
+  call void @arena_reset(ptr %scratch_arena)
+  %ap_pp = getelementptr inbounds ptr, ptr %ap_perms_arr, i64 %ap_pi
+  %ap_pf = load ptr, ptr %ap_pp, align 8
+  %ap_vvals_p = getelementptr inbounds %State, ptr %ap_vst, i32 0, i32 0
+  %ap_vvals = load ptr, ptr %ap_vvals_p, align 8
+  %ap_vnv_p = getelementptr inbounds %State, ptr %ap_vst, i32 0, i32 1
+  %ap_vnv32 = load i32, ptr %ap_vnv_p, align 4
+  %ap_vnv = sext i32 %ap_vnv32 to i64
+  %ap_pvals_sz = shl i64 %ap_vnv, 3
+  %ap_pvals = call ptr @arena_alloc(ptr %scratch_arena, i64 %ap_pvals_sz)
+  %ap_pst = call ptr @arena_alloc(ptr %scratch_arena, i64 32)
+  %ap_pst_vp = getelementptr inbounds %State, ptr %ap_pst, i32 0, i32 0
+  store ptr %ap_pvals, ptr %ap_pst_vp, align 8
+  %ap_pst_np = getelementptr inbounds %State, ptr %ap_pst, i32 0, i32 1
+  store i32 %ap_vnv32, ptr %ap_pst_np, align 4
+  br label %ap_sym_vl
+ap_sym_vl:
+  %ap_vi = phi i64 [ 0, %ap_sym_s ], [ %nap_vi, %ap_sym_vs ]
+  %ap_vd = icmp sge i64 %ap_vi, %ap_vnv
+  br i1 %ap_vd, label %ap_sym_chk, label %ap_sym_vs
+ap_sym_vs:
+  %ap_svp = getelementptr inbounds ptr, ptr %ap_vvals, i64 %ap_vi
+  %ap_sv = load ptr, ptr %ap_svp, align 8
+  %ap_pv = call ptr @val_permute(ptr %scratch_arena, ptr %ap_sv, ptr %ap_pf)
+  %ap_dvp = getelementptr inbounds ptr, ptr %ap_pvals, i64 %ap_vi
+  store ptr %ap_pv, ptr %ap_dvp, align 8
+  %nap_vi = add i64 %ap_vi, 1
+  br label %ap_sym_vl
+ap_sym_chk:
+  %ap_prc = call i32 @checker_check_action_props(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %ap_ust, ptr %ap_pst, ptr %ap_vsym)
+  %ap_pok = icmp eq i32 %ap_prc, 0
+  br i1 %ap_pok, label %ap_edge_next, label %ap_sym_n
+ap_sym_n:
+  %nap_pi = add i64 %ap_pi, 1
+  br label %ap_sym_l
 ap_chk_inv:
   %ap_is2 = icmp eq i32 %ap_rc, 2
   br i1 %ap_is2, label %ap_viol_12, label %ap_edge_next
