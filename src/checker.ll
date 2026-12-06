@@ -12879,6 +12879,62 @@ ret_unsup:
 ; =============================================================================
 define internal ptr @gpu_decode_scalar(ptr %arena, ptr %tmpl, i64 %val) {
 entry:
+  ; Check for packed 2-tuple key (0x40000000 | (e1_en<<29) | (e2_en<<28) | (e1<<14) | e2)
+  %pt_ge = icmp sge i64 %val, 1073741824
+  br i1 %pt_ge, label %pt_dec, label %chk_rk_dec
+pt_dec:
+  %pt_sh = lshr i64 %val, 14
+  %pt_e1 = and i64 %pt_sh, 16383
+  %pt_e2 = and i64 %val, 16383
+  %pt_b1 = and i64 %val, 536870912
+  %pt_is_en1 = icmp ne i64 %pt_b1, 0
+  %pt_b2 = and i64 %val, 268435456
+  %pt_is_en2 = icmp ne i64 %pt_b2, 0
+  %pt_els = call ptr @arena_alloc(ptr %arena, i64 16)
+  br i1 %pt_is_en1, label %pt_d1_en, label %pt_d1_int
+pt_d1_en:
+  %pt_s1p = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %pt_e1
+  %pt_s1 = load i32, ptr %pt_s1p, align 4
+  %pt_m1p = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %pt_e1
+  %pt_m1 = load i32, ptr %pt_m1p, align 4
+  %pt_ism1 = icmp ne i32 %pt_m1, 0
+  br i1 %pt_ism1, label %pt_d1_m, label %pt_d1_s
+pt_d1_m:
+  %pt_v1m = call ptr @val_make_model(ptr %arena, i32 %pt_s1)
+  br label %pt_d1_done
+pt_d1_s:
+  %pt_v1s = call ptr @val_make_str(ptr %arena, i32 %pt_s1)
+  br label %pt_d1_done
+pt_d1_int:
+  %pt_v1i = call ptr @val_make_int(ptr %arena, i64 %pt_e1)
+  br label %pt_d1_done
+pt_d1_done:
+  %pt_v1 = phi ptr [ %pt_v1m, %pt_d1_m ], [ %pt_v1s, %pt_d1_s ], [ %pt_v1i, %pt_d1_int ]
+  store ptr %pt_v1, ptr %pt_els, align 8
+  br i1 %pt_is_en2, label %pt_d2_en, label %pt_d2_int
+pt_d2_en:
+  %pt_s2p = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %pt_e2
+  %pt_s2 = load i32, ptr %pt_s2p, align 4
+  %pt_m2p = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %pt_e2
+  %pt_m2 = load i32, ptr %pt_m2p, align 4
+  %pt_ism2 = icmp ne i32 %pt_m2, 0
+  br i1 %pt_ism2, label %pt_d2_m, label %pt_d2_s
+pt_d2_m:
+  %pt_v2m = call ptr @val_make_model(ptr %arena, i32 %pt_s2)
+  br label %pt_d2_done
+pt_d2_s:
+  %pt_v2s = call ptr @val_make_str(ptr %arena, i32 %pt_s2)
+  br label %pt_d2_done
+pt_d2_int:
+  %pt_v2i = call ptr @val_make_int(ptr %arena, i64 %pt_e2)
+  br label %pt_d2_done
+pt_d2_done:
+  %pt_v2 = phi ptr [ %pt_v2m, %pt_d2_m ], [ %pt_v2s, %pt_d2_s ], [ %pt_v2i, %pt_d2_int ]
+  %pt_p1 = getelementptr inbounds [2 x ptr], ptr %pt_els, i64 0, i64 1
+  store ptr %pt_v2, ptr %pt_p1, align 8
+  %pt_seq = call ptr @val_make_seq(ptr %arena, ptr %pt_els, i64 2)
+  ret ptr %pt_seq
+chk_rk_dec:
   ; Check for 30-bit canonical record key (0x20000000 | hash)
   %rk_ge = icmp sge i64 %val, 536870912
   %rk_lt = icmp slt i64 %val, 1073741824
@@ -13729,8 +13785,7 @@ sstep_val:
   %s_isset = icmp ne i32 %s_isv, 0
   br i1 %s_isset, label %sstep_set, label %sstep_sc_chk
 sstep_sc_chk:
-  %st_nn = icmp ne ptr %st_t, null
-  br i1 %st_nn, label %sstep_sc, label %sstep_int
+  br label %sstep_sc
 sstep_int:
   %sdv_i = call ptr @val_make_int(ptr %arena, i64 %ssv)
   br label %sstep_put
