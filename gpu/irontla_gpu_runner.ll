@@ -25,7 +25,8 @@
   i64,        ; 5: max_frontier
   i64,        ; 6: has_inv
   i64,        ; 7: check_deadlock
-  [512 x i8]  ; 8: var_names (comma-separated)
+  [512 x i8], ; 8: var_names (comma-separated)
+  [512 x i8]  ; 9: inv_names (comma-separated)
 }
 
 %GpuBuf = type {
@@ -190,6 +191,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_k_inv         = private unnamed_addr constant [9 x i8]  c"has_inv=\00"
 @.s_k_dl          = private unnamed_addr constant [16 x i8] c"check_deadlock=\00"
 @.s_k_vnames      = private unnamed_addr constant [11 x i8] c"var_names=\00"
+@.s_k_inames      = private unnamed_addr constant [11 x i8] c"inv_names=\00"
 @.s_viol_hdr      = private unnamed_addr constant [32 x i8] c"Error: The violating state is:\0A\00"
 @.s_viol_var      = private unnamed_addr constant [14 x i8] c"/\5C %.*s = %d\0A\00"
 @.s_viol_var_fb   = private unnamed_addr constant [15 x i8] c"/\5C v%lld = %d\0A\00"
@@ -248,6 +250,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_msg_spirv     = private unnamed_addr constant [38 x i8] c"Compiled portable MLIR -> SPIR-V: %s\0A\00"
 @.s_msg_ok        = private unnamed_addr constant [52 x i8] c"Model checking completed. No error has been found.\0A\00"
 @.s_msg_inv       = private unnamed_addr constant [31 x i8] c"Error: Invariant is violated.\0A\00"
+@.s_msg_inv_nm    = private unnamed_addr constant [36 x i8] c"Error: Invariant %.*s is violated.\0A\00"
 @.s_msg_dl        = private unnamed_addr constant [26 x i8] c"Error: Deadlock reached.\0A\00"
 @.s_msg_stats     = private unnamed_addr constant [76 x i8] c"%llu states generated, %llu distinct states found, 0 states left on queue.\0A\00"
 @.s_msg_depth     = private unnamed_addr constant [53 x i8] c"The depth of the complete state graph search is %u.\0A\00"
@@ -261,6 +264,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_err_vk        = private unnamed_addr constant [26 x i8] c"Error: Vulkan API failed\0A\00"
 @.s_err_nodev     = private unnamed_addr constant [37 x i8] c"Error: no Vulkan GPU devices found.\0A\00"
 @.s_err_ovf       = private unnamed_addr constant [38 x i8] c"Error: GPU frontier buffer overflow.\0A\00"
+@.s_err_zero      = private unnamed_addr constant [83 x i8] c"Error: GPU explored 0 distinct states (Init unsatisfiable or out of slot bounds).\0A\00"
 
 ; -----------------------------------------------------------------------------
 ; Helpers
@@ -363,6 +367,8 @@ entry:
   store i64 1, ptr %p7, align 8
   %p8 = getelementptr inbounds %GpuMeta, ptr %m, i32 0, i32 8, i64 0
   store i8 0, ptr %p8, align 1
+  %p9 = getelementptr inbounds %GpuMeta, ptr %m, i32 0, i32 9, i64 0
+  store i8 0, ptr %p9, align 1
 
   %hdr = call ptr @strstr(ptr %src, ptr @.s_meta)
   %has_hdr = icmp ne ptr %hdr, null
@@ -494,7 +500,7 @@ s_dl:
 c_vnames:
   %c8 = call i32 @strncmp(ptr %tok, ptr @.s_k_vnames, i64 10)
   %m8 = icmp eq i32 %c8, 0
-  br i1 %m8, label %s_vnames, label %tok_next
+  br i1 %m8, label %s_vnames, label %c_inames
 s_vnames:
   %v8p = getelementptr inbounds i8, ptr %tok, i64 10
   %v8len0 = call i64 @strlen(ptr %v8p)
@@ -503,6 +509,20 @@ s_vnames:
   call ptr @memcpy(ptr %p8, ptr %v8p, i64 %v8len)
   %v8end = getelementptr inbounds i8, ptr %p8, i64 %v8len
   store i8 0, ptr %v8end, align 1
+  br label %tok_next
+
+c_inames:
+  %c9 = call i32 @strncmp(ptr %tok, ptr @.s_k_inames, i64 10)
+  %m9 = icmp eq i32 %c9, 0
+  br i1 %m9, label %s_inames, label %tok_next
+s_inames:
+  %v9p = getelementptr inbounds i8, ptr %tok, i64 10
+  %v9len0 = call i64 @strlen(ptr %v9p)
+  %v9too = icmp sge i64 %v9len0, 512
+  %v9len = select i1 %v9too, i64 511, i64 %v9len0
+  call ptr @memcpy(ptr %p9, ptr %v9p, i64 %v9len)
+  %v9end = getelementptr inbounds i8, ptr %p9, i64 %v9len
+  store i8 0, ptr %v9end, align 1
   br label %tok_next
 
 tok_next:
@@ -1690,7 +1710,7 @@ chk_e12:
   %is_12 = icmp eq i32 %err_c, 12
   br i1 %is_12, label %out_12, label %chk_e11
 out_12:
-  call i32 (ptr, ...) @printf(ptr @.s_msg_inv)
+  call void @print_gpu_inv_name(ptr %ctrl_ptr, ptr %meta)
   call void @print_gpu_viol_state(ptr %ctrl_ptr, ptr %meta)
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   br label %out_perf
@@ -1703,6 +1723,12 @@ out_11:
   call i32 (ptr, ...) @printf(ptr @.s_msg_stats, i64 %generated, i64 %distinct)
   br label %out_perf
 out_0:
+  %is_zero = icmp eq i64 %distinct, 0
+  br i1 %is_zero, label %out_zero, label %out_0_nz
+out_zero:
+  call void @err_msg(ptr @.s_err_zero)
+  br label %out_perf
+out_0_nz:
   %ev_path = load ptr, ptr @g_export_vis_path, align 8
   %do_ev = icmp ne ptr %ev_path, null
   br i1 %do_ev, label %out_0_export, label %out_0_print
@@ -1870,7 +1896,7 @@ out_0_print:
   br label %out_perf
 
 out_perf:
-  %exit_rc = phi i32 [ 152, %out_ovf ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %edge_write_open ], [ 0, %out_0_ecl ]
+  %exit_rc = phi i32 [ 152, %out_ovf ], [ 153, %out_zero ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %edge_write_open ], [ 0, %out_0_ecl ]
   %ms_pos = fcmp ogt double %gpu_ms, 0.000000e+00
   %gen_d = uitofp i64 %generated to double
   %secs = fdiv double %gpu_ms, 1.000000e+03
@@ -1901,6 +1927,71 @@ out_perf:
   call void @vkDestroyDevice(ptr %dev, ptr null)
   call void @vkDestroyInstance(ptr %inst, ptr null)
   ret i32 %exit_rc
+}
+
+define internal void @print_gpu_inv_name(ptr %ctrl_ptr, ptr %meta) {
+entry:
+  %p_c14 = getelementptr inbounds i32, ptr %ctrl_ptr, i64 14
+  %inv1 = load volatile i32, ptr %p_c14, align 4
+  %has_id = icmp sgt i32 %inv1, 0
+  br i1 %has_id, label %find_nm, label %fallback
+find_nm:
+  %target = sub i32 %inv1, 1
+  %base = getelementptr inbounds %GpuMeta, ptr %meta, i32 0, i32 9, i64 0
+  %b0 = load i8, ptr %base, align 1
+  %has_s = icmp ne i8 %b0, 0
+  br i1 %has_s, label %scan, label %fallback
+scan:
+  br label %sloop
+sloop:
+  %p = phi ptr [ %base, %scan ], [ %p_nxt, %skip_cma ]
+  %idx = phi i32 [ 0, %scan ], [ %nidx, %skip_cma ]
+  %c_now = load i8, ptr %p, align 1
+  %is_end = icmp eq i8 %c_now, 0
+  br i1 %is_end, label %fallback, label %chk_idx
+chk_idx:
+  %hit = icmp eq i32 %idx, %target
+  br i1 %hit, label %meas_init, label %skip_loop
+skip_loop:
+  %sp = phi ptr [ %p, %chk_idx ], [ %sp_n, %skip_step ]
+  %sc = load i8, ptr %sp, align 1
+  %sc_end = icmp eq i8 %sc, 0
+  br i1 %sc_end, label %fallback, label %skip_chk_cma
+skip_chk_cma:
+  %sc_cma = icmp eq i8 %sc, 44
+  br i1 %sc_cma, label %skip_cma, label %skip_step
+skip_step:
+  %sp_n = getelementptr inbounds i8, ptr %sp, i64 1
+  br label %skip_loop
+skip_cma:
+  %p_nxt = getelementptr inbounds i8, ptr %sp, i64 1
+  %nidx = add i32 %idx, 1
+  br label %sloop
+meas_init:
+  br label %meas_l
+meas_l:
+  %mp = phi ptr [ %p, %meas_init ], [ %mp_n, %meas_s ]
+  %mc = load i8, ptr %mp, align 1
+  %m_end = icmp eq i8 %mc, 0
+  %m_cma = icmp eq i8 %mc, 44
+  %m_stop = or i1 %m_end, %m_cma
+  br i1 %m_stop, label %do_print, label %meas_s
+meas_s:
+  %mp_n = getelementptr inbounds i8, ptr %mp, i64 1
+  br label %meas_l
+do_print:
+  %p_i = ptrtoint ptr %p to i64
+  %m_i = ptrtoint ptr %mp to i64
+  %len64 = sub i64 %m_i, %p_i
+  %len32 = trunc i64 %len64 to i32
+  %pos_l = icmp sgt i32 %len32, 0
+  br i1 %pos_l, label %print_ok, label %fallback
+print_ok:
+  call i32 (ptr, ...) @printf(ptr @.s_msg_inv_nm, i32 %len32, ptr %p)
+  ret void
+fallback:
+  call i32 (ptr, ...) @printf(ptr @.s_msg_inv)
+  ret void
 }
 
 define internal void @print_gpu_viol_state(ptr %ctrl_ptr, ptr %meta) {

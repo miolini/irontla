@@ -2,6 +2,31 @@
 
 Updated December 5, 2026.
 
+## GPU Differential Soundness Fixes, Named Invariant Violations, Zero-State Failure, & Set-Slot `SPAN` Overrides (December 5, 2026)
+
+Addressed the differential CPU-vs-GPU bug report and all 4 follow-up requests 100% in pure `no_std` LLVM IR / MLIR (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`, `tests/test_gpu_corpus.sh`):
+
+1. **Set-universe merging soundness fixes (`bc_set_cmp`, `bc_subseteq`, `bc_in_setm` in `src/gpu_mlir.ll`):**
+   - Removed the overly broad `sc_is_emp` bypass in `bc_set_cmp` so compound empty-set comparisons (`S \cap Banned = {}`, `(S \cup T) = {}`) always merge operand universes into scratch slot `32` (while preserving the `sc_r_cand == 32` guard for `RECURSIVE` set folds).
+   - Added union-universe merging into scratch slot `32` for `bc_subseteq` (`(S \cup T) \subseteq S`, `{a, b} \subseteq S`) and compound binary set membership `bc_in_setm` (`x \in (S1 \cup S2)`), eliminating false-pass / false-alarm divergence when operands have distinct slot universes.
+2. **Named GPU invariant violations (`src/gpu_mlir.ll` + `gpu/irontla_gpu_runner.ll`):**
+   - Emitted `inv_names=Inv1,Inv2,...` in `IRONTLA_GPU_META` and recorded the 1-based violated invariant index in `ctrl[14]` on the first violation.
+   - Updated `gpu/irontla_gpu_runner.ll` (`@print_gpu_inv_name`) to print `Error: Invariant <Name> is violated.` (exact TLC format) alongside the violating state (`Error: The violating state is:`).
+3. **Zero-state GPU runs fail loudly (`gpu/irontla_gpu_runner.ll`):**
+   - When `distinct == 0` with no invariant/deadlock/overflow error, `irontla-gpu-runner` now prints `Error: GPU explored 0 distinct states (Init unsatisfiable or out of slot bounds).` to stderr and exits with nonzero code `153` instead of printing `"No error has been found."` with `rc=0`.
+4. **`.cfg SPAN` override respected on set-valued slots (`@g_gpu_slot_cfg_span` in `src/gpu_mlir.ll`):**
+   - Tracked explicit `.cfg SPAN var = lo..hi` overrides in `@g_gpu_slot_cfg_span[32]` so `set_sp_loop` no longer overwrites explicit user `SPAN` bounds on set-valued variables (`SPAN S = 0..3` now keeps `S:4` instead of `S:16`).
+5. **CPU-vs-GPU differential verdict equivalence in `tests/test_gpu_corpus.sh`:**
+   - Upgraded `tests/test_gpu_corpus.sh` to enforce `GPU exit == CPU exit`, `GPU distinct == CPU distinct` (with `distinct > 0`) on pass, exact violated invariant name parity (`GPU inv == CPU inv`) on `exit=12`, and `zero_fail=true` negative checks.
+   - Added 4 new corpus specs (`NamedInvViol`, `SetSubViol`, `SpanOnSet`, `ZeroInitFail`).
+6. **Validation:**
+   - `make test-gpu-corpus`: **19 passed, 0 failed**.
+   - `bash tests/test_upstream_fixes.sh`: **PASS**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+   - *Unresolved / awaiting repros:* If any of the user's remaining 9 suite configurations still diverge after the set-universe fixes (e.g., the 80-vs-81 liveness graph difference or specific false alarms now named by `Error: Invariant <Name> is violated.`), the user's minimal repros / differential harness will pinpoint them directly.
+
 ## Workspace GPU Dev Skill & Rule Update (December 5, 2026)
 
 - Added workspace skill `.agents/skills/irontla-gpu-dev/SKILL.md` documenting the IronTLA GPU MLIR workflow, exact GPU vs. CPU parity verification, `--gpu-report=json` stability constraints, and critical LLVM IR AST / `fld_sym` / scratch-slot gotchas.

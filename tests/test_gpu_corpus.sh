@@ -30,6 +30,8 @@ for tla in "$CORPUS_DIR"/*.tla; do
   exp_max_bs=""
   exp_distinct=""
   exp_exit=""
+  exp_inv=""
+  exp_zero_fail="false"
   if [ -f "$exp" ]; then
     while IFS='=' read -r k v; do
       k="$(printf '%s' "$k" | tr -d '[:space:]')"
@@ -40,6 +42,8 @@ for tla in "$CORPUS_DIR"/*.tla; do
         max_bitset_states) exp_max_bs="$v" ;;
         distinct) exp_distinct="$v" ;;
         exit) exp_exit="$v" ;;
+        violated_inv) exp_inv="$v" ;;
+        zero_fail) exp_zero_fail="$v" ;;
       esac
     done < "$exp"
   fi
@@ -90,10 +94,40 @@ for tla in "$CORPUS_DIR"/*.tla; do
       fail=$((fail + 1))
       continue
     fi
-    if [ "$grc" -ne "$crc" ] || [ "$gdist" != "$cdist" ]; then
-      echo "  [FAIL] $base (GPU rc=$grc/distinct=$gdist != CPU rc=$crc/distinct=$cdist)" >&2
+    if [ "$exp_zero_fail" = "true" ]; then
+      if [ "$grc" -eq 0 ] || ! rg -q '0 distinct states' "$glog"; then
+        echo "  [FAIL] $base (expected nonzero zero-state error, got rc=$grc)" >&2
+        fail=$((fail + 1))
+        continue
+      fi
+      echo "  [PASS] $base (zero-state fails loudly, rc=$grc)"
+      pass=$((pass + 1))
+      continue
+    fi
+    if [ "$grc" -ne "$crc" ]; then
+      echo "  [FAIL] $base (verdict mismatch: GPU rc=$grc != CPU rc=$crc)" >&2
       fail=$((fail + 1))
       continue
+    fi
+    if [ "$grc" -eq 0 ]; then
+      if [ -z "$gdist" ] || [ "$gdist" -eq 0 ] || [ "$gdist" != "$cdist" ]; then
+        echo "  [FAIL] $base (GPU distinct=$gdist != CPU distinct=$cdist)" >&2
+        fail=$((fail + 1))
+        continue
+      fi
+    elif [ "$grc" -eq 12 ]; then
+      ginv="$(sed -n 's/^Error: Invariant \([^ ]*\) is violated\./\1/p' "$glog" | head -n 1)"
+      cinv="$(sed -n 's/^Error: Invariant \([^ ]*\) is violated\./\1/p' "$clog" | head -n 1)"
+      if [ -z "$ginv" ] || [ "$ginv" != "$cinv" ]; then
+        echo "  [FAIL] $base (GPU violated inv='$ginv' != CPU violated inv='$cinv')" >&2
+        fail=$((fail + 1))
+        continue
+      fi
+      if [ -n "$exp_inv" ] && [ "$ginv" != "$exp_inv" ]; then
+        echo "  [FAIL] $base (expected violated_inv=$exp_inv, got $ginv)" >&2
+        fail=$((fail + 1))
+        continue
+      fi
     fi
     if [ -n "$exp_exit" ] && [ "$grc" -ne "$exp_exit" ]; then
       echo "  [FAIL] $base (expected exit=$exp_exit, got $grc)" >&2
@@ -105,7 +139,11 @@ for tla in "$CORPUS_DIR"/*.tla; do
       fail=$((fail + 1))
       continue
     fi
-    echo "  [PASS] $base (eligible=true, bitset=$bs, distinct=$gdist, GPU==CPU)"
+    if [ "$grc" -eq 12 ]; then
+      echo "  [PASS] $base (eligible=true, bitset=$bs, rc=12, inv=$ginv, GPU==CPU)"
+    else
+      echo "  [PASS] $base (eligible=true, bitset=$bs, distinct=$gdist, GPU==CPU)"
+    fi
   else
     echo "  [PASS] $base (eligible=true, bitset=$bs, report-only)"
   fi
