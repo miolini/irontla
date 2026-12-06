@@ -2,6 +2,24 @@
 
 Updated December 5, 2026.
 
+## GPU `RECURSIVE` on `.cfg` Constant Sets, `Cardinality(DOMAIN x)` Fast-Paths, & `LAMBDA` / Higher-Order Operators (December 5, 2026)
+
+Closed the top-priority blocker (2.1) and two additional construct items (2.2, 2.8) from the user's consolidated inventory at `b8baa0c`, 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **`RECURSIVE` operator applied to a `.cfg` `CONSTANT` set (`CSum(P)` with `CONSTANT P = {1, 2}`):**
+   - Added `@gm_find_cset` lookup in `k_id_cset` inside `@gm_is_set_expr` so `.cfg` constant sets passed as operator arguments (`CSum(P)`) are classified as set expressions by `@gm_bind_call_args`, populated into scratch slot `32`, and unrolled via the finite-set `S \ {x}` fold just like `CSum({1, 2})`.
+2. **`Cardinality(DOMAIN x)` across functions, records, bounded sequences, and function/record literals (`k_card_dom` in `@gm_emit_i32`):**
+   - Added direct `Cardinality(DOMAIN x)` lowering in `k_card2`: returns dynamic `q.len` for bounded sequences, exact field count for flat record state variables and record literals `[a |-> 0, b |-> 1]`, and exact domain size for fixed-domain state functions and function literals `[i \in D |-> e]`.
+3. **`LAMBDA` and higher-order operator calls (`Ap(g) == g(1)`, `Ap(LAMBDA x : x + 1)`, `Ap(Inc)`):**
+   - Added `@g_gpu_loc_op_ptr[16]` to bind `LAMBDA` (`AST_OP_DEF`, kind `42`), named parameterized module operators, and forwarded higher-order locals in `@gm_bind_call_args`, checking `@g_gpu_loc_op_ptr` before `@module_find_op` on callee resolution.
+4. **Validation:**
+   - Added 3 new corpus specs (`RecChooseConst`, `CardDomainAll`, `LambdaHigherOrder`) to `tests/gpu_corpus/`.
+   - `make test-gpu-corpus`: **10 passed, 0 failed** (all positive specs verified exact GPU == CPU distinct-state parity).
+   - `bash tests/test_upstream_fixes.sh`: **PASS**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+
 ## GPU Bounded Sequences, `CHOOSE` in `RECURSIVE`, Record State Literals, `DOMAIN f`, `^`, & `--gpu-report=json` `product_ok`/`construct_blockers` (December 5, 2026)
 
 Implemented the full GPU construct & diagnostics batch reported against `d1fe2e8` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`):
