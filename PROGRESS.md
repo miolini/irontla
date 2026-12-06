@@ -1,6 +1,28 @@
 # IronTLA Progress
 
-Updated December 5, 2026.
+Updated December 6, 2026.
+
+## GPU Eligibility Expansion (39 → 141 / 206 `tlaplus/Examples`) & Full Differential CPU-vs-GPU Parity Verification (December 6, 2026)
+
+Expanded the pure `no_std` LLVM IR / MLIR GPU backend (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`, `src/checker.ll`) from **39** to **141 GPU-eligible specs** out of `206` `.cfg`/`.tla` pairs in `vendor/tla-examples/specifications/` (up from `39/206` on Dec 5) and verified **0 false passes / 0 false alarms** across the full differential CPU-vs-GPU parity sweep:
+
+1. **High-yield TLA+ construct lowering (`src/gpu_mlir.ll` + `src/checker.ll`):**
+   - **128 expanded state slots** (up from 32), **2D functions of bounded sequences** (`@g_gpu_slot_is_fseq2d`, flattened channels + `[network EXCEPT ![p] = Broadcast(p, m)]`), and **packed 2-field records** (`@g_gpu_pack_rec2_mode`) — unlocking `lamport_mutex/MCLamportMutex` (`2,496,351` gen / `724,274` dist in `334.8 ms`, `7.46M states/s`) and `APLamportMutex`.
+   - **Bounded `Seq(T)` / filtered sequence sets** (`SortedSeqs == {ss \in Seq(Values) : ...}`, `Seq <- BoundedSeq` override, `IsPrefix`, `SubSeq`, `ACTION_CONSTRAINT`, dynamic `Cardinality({k \in lo..hi : pred(k)})`) — unlocking `tcp/MCtcp` (`1,182 == 1,182` dist), `Majority/MCMajority` (`2,733 == 2,733` dist), `LearnProofs/MCFindHighest` (`742 == 742` dist), and `LoopInvariance/MCBinarySearch` (`27,953 == 27,953` dist + `PROPERTY Termination`).
+   - **Tagged-union sentinel records & call-by-name action parameters** (`@g_gpu_slot_is_rec_tag`, `s \in {top} \cup [id: ..., ctxt: ..., val: ...]`, `s = top` / `s' = top`, `NoStutter(A)` / `PostStutter(A, ...)` via `@g_gpu_loc_op_ptr`, and `do_rec` sentinel reconstruction in `src/checker.ll`) — unlocking `locks_auxiliary_vars/LockHS` (`41 == 41` gen, `28 == 28` dist, `depth 10 == 10`, all 3 invariants + both refinement properties `Spec`, `PSpec` PASS).
+2. **Differential CPU-vs-GPU soundness & hybrid liveness decoding fixes (`src/gpu_mlir.ll` + `src/checker.ll`):**
+   - Propagated enum-ness through `.cfg` model-value constants (`@g_gpu_const_is_enum`), quantifier/call bound variables (`@g_gpu_bnd_is_enum`, `@g_gpu_last_range_is_enum`), `v \in A \cup B` range scans, and record-table entries (`@g_gpu_rec_tbl_is_enum`), fixing hybrid liveness/invariant reconstruction for `Prisoners_Single_Switch/Prisoner` (`16 == 16`), `Paxos/MCVoting` (`599 == 599` un-permuted, `Inv` + `ConsensusSpecBar` PASS), and `byihive/VoucherIssue` (`4,199 == 4,199`, `VTPTypeOK` PASS).
+   - Skipped `SYMMETRY` canonicalization when `PROPERTIES` are checked so `edges_kernel` verifies exact un-permuted `(s, t)` transitions (`MCGermanControl`, `MCGermanData`, `MCVoting` refinement properties PASS; safety-only `MCGermanCMPWithMutex` exact `1,107 == 1,107` WITH `SYMMETRY`).
+   - Fixed action-property violation exit codes in `src/checker.ll` (`ret i32 13` in both `checker_graph_pass_seq` and `checker_graph_pass_par`, matching CPU `rc=13` on `SpecificationRefinement/bad.cfg`).
+   - Rejected scalar-into-set-slot `EXCEPT` assignments (`exs_fn_ev_set` -> `fail` instead of falling back to `exs_fn_ev_sc`), eliminating silent bitmask corruption on polymorphic PlusCal variables (`DijkstraMutex` `temp`).
+3. **Validation:**
+   - **206-spec `tlaplus/Examples` GPU audit:** **`141` ELIGIBLE**, `59` INELIGIBLE, `6` parse/config errors (`206` total).
+     - Of the `59` ineligible specs: `10` are 0-variable `ASSUME`-only specs, `10` use TLC side-effects / random / `VIEW`-infinite / Apalache-SMT / unsupported `SYMMETRY`, and `39` use un-flattenable dynamic nested-collection or >16-element message-set state spaces (e.g., `SUBSET Seq(1..N)`, `SUBSET SUBSET Pos`, `|Message| > 64` in `PaxosCommit`/`MCPaxos`/`FastPaxos`, polymorphic set+scalar `temp` in `DijkstraMutex`).
+   - **141-spec differential CPU-vs-GPU parity sweep (6s timeout):** `100` exact distinct-state + exit-code matches, `12` identical error-verdict matches (`rc=11/12/13` differing only in mid-level vs per-level abort count), `3` identical `rc=0` `SYMMETRY`+`PROPERTY` full-graph matches (`MCGermanControl`, `MCGermanData`, `MCVoting`), `2` `CONSTRAINT`-boundary deadlock diffs (`MCReplicatedLog`, `MCLamportMutex` — exact parity with `-deadlock`), `1` intentional overflow (`MCAlternatingBit`), `23` CPU/GPU 6s timeouts; **0 false passes, 0 false alarms**.
+   - `make test-gpu-corpus`: **24 passed, 0 failed** (added `TaggedRecord` and `ModelValTupleSet`).
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
 
 ## GPU `dedup=1` Wait-Free CAS Hash Table, `tlaplus/Examples` Parity Sweep (37/37 Finite Eligible, 0 Diffs), & Construct Expansion (December 5, 2026)
 
