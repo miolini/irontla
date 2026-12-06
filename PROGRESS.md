@@ -2,6 +2,11 @@
 
 Updated December 5, 2026.
 
+## Workspace GPU Dev Skill & Rule Update (December 5, 2026)
+
+- Added workspace skill `.agents/skills/irontla-gpu-dev/SKILL.md` documenting the IronTLA GPU MLIR workflow, exact GPU vs. CPU parity verification, `--gpu-report=json` stability constraints, and critical LLVM IR AST / `fld_sym` / scratch-slot gotchas.
+- Updated `AGENTS.md` with rule 5 requiring explicit accounting for every item in multi-item user checklists and GPU vs. CPU parity verification before committing.
+
 ## GPU Complete Construct Matrix: 2D Functions/Tuples, Sets of Sets/Records, & Bounded String Concatenation (December 5, 2026)
 
 Implemented all 5 remaining construct-matrix items (2.3–2.7 from the user's consolidated inventory) 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):

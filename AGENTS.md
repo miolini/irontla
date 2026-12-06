@@ -6,3 +6,4 @@ Apply these rules at the end of every task in this repository.
 2. Keep documentation factual. Record completed work, validation results, and unresolved reports in `PROGRESS.md`.
 3. When a task is complete, commit and push all task changes to the current branch. Preserve existing user changes and do not force push.
 4. Implementation code in IronTLA must be 100% LLVM IR (`.ll`) and MLIR (`.mlir`) — no C, C++, Rust, Python, Go, or any other general-purpose programming language. `Makefile` and shell scripts (`.sh`) are allowed for secondary roles only (building, testing, and benchmarking).
+5. When working from a multi-item user checklist or bug report, account for every requested item in the final report (explicitly noting anything deferred or out of scope), and verify GPU changes with exact GPU vs. CPU distinct-state and invariant parity before committing.
