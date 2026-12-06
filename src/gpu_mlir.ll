@@ -1441,6 +1441,78 @@ ret0:
   ret ptr null
 }
 
+; Resolve a .cfg constant or 0-arg operator to an AST_SET_MAP whose element expr is a set (e.g. { S \ {i} : i \in S })
+define internal ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %node, i32 %depth) {
+entry:
+  %n0 = icmp eq ptr %node, null
+  %d0 = icmp sgt i32 %depth, 6
+  %stop = or i1 %n0, %d0
+  br i1 %stop, label %ret0, label %chk
+chk:
+  %k = load i32, ptr %node, align 4
+  %is_sm = icmp eq i32 %k, 25
+  br i1 %is_sm, label %chk_sm, label %chk_id
+chk_sm:
+  %p_ec = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %ec = load ptr, ptr %p_ec, align 8
+  %ec_se = call i1 @gm_is_set_expr(ptr %ctx, ptr %ec, i32 0)
+  br i1 %ec_se, label %ret_nd, label %ret0
+ret_nd:
+  ret ptr %node
+chk_id:
+  %is_id = icmp eq i32 %k, 4
+  br i1 %is_id, label %do_id, label %ret0
+do_id:
+  %ps = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %s = load i32, ptr %ps, align 4
+  %p_cfg = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 2
+  %cfg = load ptr, ptr %p_cfg, align 8
+  %p_ca = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 8
+  %ca = load ptr, ptr %p_ca, align 8
+  %p_nc = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 9
+  %nc = load i64, ptr %p_nc, align 8
+  br label %cfgl
+cfgl:
+  %ci = phi i64 [ 0, %do_id ], [ %nci, %cfgn ]
+  %cd = icmp sge i64 %ci, %nc
+  br i1 %cd, label %try_op, label %cfgs
+cfgs:
+  %csl = getelementptr inbounds ptr, ptr %ca, i64 %ci
+  %cp = load ptr, ptr %csl, align 8
+  %lhsp = getelementptr inbounds %AstNode, ptr %cp, i32 0, i32 1
+  %lhs = load i32, ptr %lhsp, align 4
+  %cm = icmp eq i32 %lhs, %s
+  br i1 %cm, label %cfgh, label %cfgn
+cfgh:
+  %rp = getelementptr inbounds %AstNode, ptr %cp, i32 0, i32 5
+  %rn = load ptr, ptr %rp, align 8
+  %nd1 = add i32 %depth, 1
+  %rr1 = call ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %rn, i32 %nd1)
+  ret ptr %rr1
+cfgn:
+  %nci = add i64 %ci, 1
+  br label %cfgl
+try_op:
+  %p_mod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
+  %mod = load ptr, ptr %p_mod, align 8
+  %op = call ptr @module_find_op(ptr %mod, i32 %s)
+  %hop = icmp ne ptr %op, null
+  br i1 %hop, label %op2, label %ret0
+op2:
+  %p_np = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
+  %np = load i64, ptr %p_np, align 8
+  %is0 = icmp eq i64 %np, 0
+  br i1 %is0, label %op3, label %ret0
+op3:
+  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %p_ob, align 8
+  %nd2 = add i32 %depth, 1
+  %rr2 = call ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %ob, i32 %nd2)
+  ret ptr %rr2
+ret0:
+  ret ptr null
+}
+
 define internal i32 @gm_find_cset(ptr %ctx, i32 %sym, ptr %out_lo, ptr %out_hi) {
 entry:
   %p_nc = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 38
@@ -4870,7 +4942,19 @@ chk_sub_in2:
 chk_sos_in:
   %r_sos = call ptr @gm_resolve_const_sos(ptr %ctx, ptr %r)
   %r_hsos = icmp ne ptr %r_sos, null
-  br i1 %r_hsos, label %mark_sos_v, label %fold_dd2
+  br i1 %r_hsos, label %mark_sos_v, label %chk_smsos_in
+chk_smsos_in:
+  %r_smsos = call ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %r, i32 0)
+  %r_hsmsos = icmp ne ptr %r_smsos, null
+  br i1 %r_hsmsos, label %mark_smsos_v, label %fold_dd2
+mark_smsos_v:
+  %vi64_sms = sext i32 %vidx to i64
+  %isp_sms = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %vi64_sms
+  store i32 1, ptr %isp_sms, align 4
+  %p_smse = getelementptr inbounds %AstNode, ptr %r_smsos, i32 0, i32 5
+  %smse = load ptr, ptr %p_smse, align 8
+  call void @gm_collect_const_set_into(ptr %ctx, ptr %smse, i32 %vidx, i32 0)
+  br label %recurse_ch
 mark_sos_v:
   %vi64_sos = sext i32 %vidx to i64
   %isp_sos = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %vi64_sos
@@ -12741,6 +12825,74 @@ bc_in_chk_dd17:
   %is_dd17 = icmp eq i32 %rbo17, 17
   br i1 %is_dd17, label %bc_in_chk_fs2, label %bc_in_chk_setm2
 bc_in_chk_setm2:
+  %bc_sms = call ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %brn, i32 0)
+  %bc_hsms = icmp ne ptr %bc_sms, null
+  br i1 %bc_hsms, label %bc_in_sms, label %bc_in_chk_setm3
+bc_in_sms:
+  %bsms_ref = call i32 @gm_find_set_ref_slot(ptr %ctx, ptr %bl, i32 0)
+  %bsms_rok = icmp sge i32 %bsms_ref, 0
+  br i1 %bsms_rok, label %bc_in_sms2, label %fail
+bc_in_sms2:
+  %r_bsms_l = call i64 @gm_emit_set_mask(ptr %ctx, ptr %bl, i32 %use_next, i32 %bsms_ref)
+  %bsms_lok = icmp sge i64 %r_bsms_l, 0
+  br i1 %bsms_lok, label %bc_in_sms3, label %fail
+bc_in_sms3:
+  %p_bsms_e = getelementptr inbounds %AstNode, ptr %bc_sms, i32 0, i32 5
+  %bsms_e = load ptr, ptr %p_bsms_e, align 8
+  %p_bsms_bi = getelementptr inbounds %AstNode, ptr %bc_sms, i32 0, i32 8
+  %bsms_bi = load ptr, ptr %p_bsms_bi, align 8
+  %bsms_b0 = load ptr, ptr %bsms_bi, align 8
+  %p_bsms_vs = getelementptr inbounds %AstNode, ptr %bsms_b0, i32 0, i32 1
+  %bsms_vs = load i32, ptr %p_bsms_vs, align 4
+  %p_bsms_dm = getelementptr inbounds %AstNode, ptr %bsms_b0, i32 0, i32 5
+  %bsms_dm = load ptr, ptr %p_bsms_dm, align 8
+  %bsms_lo_p = alloca i64, align 8
+  %bsms_hi_p = alloca i64, align 8
+  %bsms_dok = call i32 @gm_resolve_dom(ptr %ctx, ptr %bsms_dm, ptr %bsms_lo_p, ptr %bsms_hi_p, i32 0)
+  %bsms_db = icmp ne i32 %bsms_dok, 0
+  br i1 %bsms_db, label %bc_in_sms4, label %fail
+bc_in_sms4:
+  %bsms_lo = load i64, ptr %bsms_lo_p, align 8
+  %bsms_hi = load i64, ptr %bsms_hi_p, align 8
+  %p_bsms_nl = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 12
+  %bsms_nl = load i32, ptr %p_bsms_nl, align 4
+  %bsms_nlok = icmp slt i32 %bsms_nl, 32
+  br i1 %bsms_nlok, label %bc_in_sms5, label %fail
+bc_in_sms5:
+  %bsms_nl64 = sext i32 %bsms_nl to i64
+  %bsms_nl1 = add i32 %bsms_nl, 1
+  %r_bsms_a0 = call i64 @gm_emit_const_i1(ptr %ctx, i64 0)
+  br label %bc_in_sms_l
+bc_in_sms_l:
+  %bsms_v = phi i64 [ %bsms_lo, %bc_in_sms5 ], [ %nbsms_v, %bc_in_sms_n ]
+  %r_bsms_a = phi i64 [ %r_bsms_a0, %bc_in_sms5 ], [ %r_bsms_a2, %bc_in_sms_n ]
+  %bsms_d = icmp sgt i64 %bsms_v, %bsms_hi
+  br i1 %bsms_d, label %bc_in_sms_fin, label %bc_in_sms_s
+bc_in_sms_s:
+  %r_bsms_ev = call i64 @gm_emit_const_i32(ptr %ctx, i64 %bsms_v)
+  %bsms_lsp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 17, i64 %bsms_nl64
+  %bsms_lrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 18, i64 %bsms_nl64
+  store i32 %bsms_vs, ptr %bsms_lsp, align 4
+  store i64 %r_bsms_ev, ptr %bsms_lrp, align 8
+  store i32 %bsms_nl1, ptr %p_bsms_nl, align 4
+  %r_bsms_em = call i64 @gm_emit_set_mask(ptr %ctx, ptr %bsms_e, i32 %use_next, i32 %bsms_ref)
+  store i32 %bsms_nl, ptr %p_bsms_nl, align 4
+  %bsms_eok = icmp sge i64 %r_bsms_em, 0
+  br i1 %bsms_eok, label %bc_in_sms_n, label %fail
+bc_in_sms_n:
+  %r_bsms_eq = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %r_bsms_l, i64 %r_bsms_em, ptr @.g_t_i32)
+  %r_bsms_a2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %r_bsms_a, i64 %r_bsms_eq, ptr @.g_t_i1)
+  %nbsms_v = add i64 %bsms_v, 1
+  br label %bc_in_sms_l
+bc_in_sms_fin:
+  br i1 %is_ni_f, label %bc_in_sms_neg, label %bc_in_sms_ret
+bc_in_sms_neg:
+  %r_bsms_t1 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  %r_bsms_ng = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %r_bsms_a, i64 %r_bsms_t1, ptr @.g_t_i1)
+  ret i64 %r_bsms_ng
+bc_in_sms_ret:
+  ret i64 %r_bsms_a
+bc_in_chk_setm3:
   %r_is_setm = call i1 @gm_is_set_expr(ptr %ctx, ptr %brn, i32 0)
   br i1 %r_is_setm, label %bc_in_setm, label %bc_in_chk_fs2
 bc_in_setm:
@@ -17932,7 +18084,69 @@ ab_in_chk_sos:
 ab_in_sos_lu:
   %ab_sos = call ptr @gm_resolve_const_sos(ptr %ctx, ptr %brn)
   %ab_hsos = icmp ne ptr %ab_sos, null
-  br i1 %ab_hsos, label %ab_in_sos_run, label %ab_in_chk_dom
+  br i1 %ab_hsos, label %ab_in_sos_run, label %ab_in_smsos_lu
+ab_in_smsos_lu:
+  %ab_sms = call ptr @gm_resolve_set_map_sos(ptr %ctx, ptr %brn, i32 0)
+  %ab_hsms = icmp ne ptr %ab_sms, null
+  br i1 %ab_hsms, label %ab_in_smsos_run, label %ab_in_chk_dom
+ab_in_smsos_run:
+  %p_asms_e = getelementptr inbounds %AstNode, ptr %ab_sms, i32 0, i32 5
+  %asms_e = load ptr, ptr %p_asms_e, align 8
+  %p_asms_bi = getelementptr inbounds %AstNode, ptr %ab_sms, i32 0, i32 8
+  %asms_bi = load ptr, ptr %p_asms_bi, align 8
+  %asms_b0 = load ptr, ptr %asms_bi, align 8
+  %p_asms_vs = getelementptr inbounds %AstNode, ptr %asms_b0, i32 0, i32 1
+  %asms_vs = load i32, ptr %p_asms_vs, align 4
+  %p_asms_dm = getelementptr inbounds %AstNode, ptr %asms_b0, i32 0, i32 5
+  %asms_dm = load ptr, ptr %p_asms_dm, align 8
+  %asms_lo_p = alloca i64, align 8
+  %asms_hi_p = alloca i64, align 8
+  %asms_dok = call i32 @gm_resolve_dom(ptr %ctx, ptr %asms_dm, ptr %asms_lo_p, ptr %asms_hi_p, i32 0)
+  %asms_db = icmp ne i32 %asms_dok, 0
+  br i1 %asms_db, label %ab_in_smsos_go, label %fail
+ab_in_smsos_go:
+  %asms_lo = load i64, ptr %asms_lo_p, align 8
+  %asms_hi = load i64, ptr %asms_hi_p, align 8
+  %p_asms_nl = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 12
+  %asms_nl = load i32, ptr %p_asms_nl, align 4
+  %asms_nlok = icmp slt i32 %asms_nl, 32
+  br i1 %asms_nlok, label %ab_in_smsos_l0, label %fail
+ab_in_smsos_l0:
+  %asms_nl64 = sext i32 %asms_nl to i64
+  %asms_nl1 = add i32 %asms_nl, 1
+  %asms_nrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %ivi64_s
+  %asms_old = load i64, ptr %asms_nrp, align 8
+  br label %ab_in_smsos_l
+ab_in_smsos_l:
+  %asms_v = phi i64 [ %asms_lo, %ab_in_smsos_l0 ], [ %nasms_v, %ab_in_smsos_n ]
+  %asms_g = phi i64 [ %gen_in, %ab_in_smsos_l0 ], [ %asms_g2, %ab_in_smsos_n ]
+  %asms_d = icmp sgt i64 %asms_v, %asms_hi
+  br i1 %asms_d, label %ab_in_smsos_done, label %ab_in_smsos_s
+ab_in_smsos_s:
+  %r_asms_ev = call i64 @gm_emit_const_i32(ptr %ctx, i64 %asms_v)
+  %asms_lsp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 17, i64 %asms_nl64
+  %asms_lrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 18, i64 %asms_nl64
+  store i32 %asms_vs, ptr %asms_lsp, align 4
+  store i64 %r_asms_ev, ptr %asms_lrp, align 8
+  store i32 %asms_nl1, ptr %p_asms_nl, align 4
+  %r_asms_m = call i64 @gm_emit_set_mask(ptr %ctx, ptr %asms_e, i32 0, i32 %ividx)
+  store i32 %asms_nl, ptr %p_asms_nl, align 4
+  %asms_mok = icmp sge i64 %r_asms_m, 0
+  br i1 %asms_mok, label %ab_in_smsos_s2, label %ab_in_smsos_fail
+ab_in_smsos_s2:
+  store i64 %r_asms_m, ptr %asms_nrp, align 8
+  %asms_g2 = call i64 @gm_emit_action_seq(ptr %ctx, ptr %rest, i64 %r_idx, i64 %r_cnt, i32 %is_init, i64 %asms_g)
+  %asms_gok = icmp sge i64 %asms_g2, 0
+  br i1 %asms_gok, label %ab_in_smsos_n, label %ab_in_smsos_fail
+ab_in_smsos_n:
+  %nasms_v = add i64 %asms_v, 1
+  br label %ab_in_smsos_l
+ab_in_smsos_done:
+  store i64 %asms_old, ptr %asms_nrp, align 8
+  ret i64 %asms_g
+ab_in_smsos_fail:
+  store i64 %asms_old, ptr %asms_nrp, align 8
+  br label %fail
 ab_in_sos_run:
   %p_abs_ei = getelementptr inbounds %AstNode, ptr %ab_sos, i32 0, i32 8
   %abs_ei = load ptr, ptr %p_abs_ei, align 8
