@@ -80,6 +80,7 @@
 @g_gpu_last_nenums     = external global i32
 @g_gpu_last_enum_syms  = external global [64 x i32]
 @g_gpu_last_enum_is_model = external global [64 x i32]
+@g_gpu_hash_export     = external global i32
 @g_gpu_slot_is_set     = external global [32 x i32]
 @g_gpu_slot_set_cnt    = external global [34 x i32]
 @g_gpu_slot_set_elems  = external global [544 x i64]
@@ -13578,10 +13579,19 @@ have_spec:
   call i32 @buf_init(ptr %states_buf, i64 65536)
   call i32 @buf_init(ptr %edge_u_buf, i64 65536)
   call i32 @buf_init(ptr %edge_v_buf, i64 65536)
-  %cap0 = mul i64 %gpu_dist, 2
+  %cap0 = mul i64 %gpu_dist, 4
   %cap1 = icmp slt i64 %cap0, 4096
-  %cap_use = select i1 %cap1, i64 4096, i64 %cap0
-  call i32 @fpidx_init(ptr %fpidx_map, i64 %cap_use)
+  %cap_min = select i1 %cap1, i64 4096, i64 %cap0
+  br label %cap_p2_loop
+cap_p2_loop:
+  %cap_p2 = phi i64 [ 4096, %have_spec ], [ %cap_p2_n, %cap_p2_step ]
+  %cap_p2_ok = icmp sge i64 %cap_p2, %cap_min
+  br i1 %cap_p2_ok, label %cap_p2_done, label %cap_p2_step
+cap_p2_step:
+  %cap_p2_n = shl i64 %cap_p2, 1
+  br label %cap_p2_loop
+cap_p2_done:
+  call i32 @fpidx_init(ptr %fpidx_map, i64 %cap_p2)
 
   ; Evaluate Init on CPU to get exact initial states (depth=0) and %Val type template
   %init_list = alloca %StateList, align 8
@@ -13642,6 +13652,55 @@ decode_gpu_prep:
   %b2i_bytes = shl i64 %vis_words, 7
   %b2i_p = alloca ptr, align 8
   store ptr null, ptr %b2i_p, align 8
+  %hx_flag = load i32, ptr @g_gpu_hash_export, align 4
+  %is_hx = icmp ne i32 %hx_flag, 0
+  br i1 %is_hx, label %hx_loop_init, label %chk_alloc_b2i
+hx_loop_init:
+  ; Decode raw exported states directly from vis_buf[8388608 + hi * snv ..] (dedup=1 liveness mode)
+  br label %hx_loop
+hx_loop:
+  %hxi = phi i64 [ 0, %hx_loop_init ], [ %nhxi, %hx_next ]
+  %hxd = icmp sge i64 %hxi, %gpu_dist
+  br i1 %hxd, label %decode_done, label %hx_step
+hx_step:
+  %hx_base0 = mul i64 %hxi, %snv
+  %hx_base  = add i64 %hx_base0, 8388608
+  br label %hx_sl_l
+hx_sl_l:
+  %hxj = phi i64 [ 0, %hx_step ], [ %nhxj, %hx_sl_s ]
+  %hxs_d = icmp sge i64 %hxj, %snv
+  br i1 %hxs_d, label %hx_build, label %hx_sl_s
+hx_sl_s:
+  %hx_off = add i64 %hx_base, %hxj
+  %hx_vp  = getelementptr inbounds i32, ptr %vis_buf, i64 %hx_off
+  %hx_v32 = load i32, ptr %hx_vp, align 4
+  %hx_v64 = sext i32 %hx_v32 to i64
+  %hx_out = getelementptr inbounds [32 x i64], ptr %slot_vals, i64 0, i64 %hxj
+  store i64 %hx_v64, ptr %hx_out, align 8
+  %nhxj = add i64 %hxj, 1
+  br label %hx_sl_l
+hx_build:
+  %hx_st = call ptr @gpu_reconstruct_state(ptr %state_arena, ptr %mod, ptr %tmpl_st, ptr %slot_vals, i64 %snv)
+  %hx_nn = icmp ne ptr %hx_st, null
+  br i1 %hx_nn, label %hx_fp, label %hx_next
+hx_fp:
+  %hx_nfp = call i64 @state_fp(ptr %hx_st)
+  %hx_ex  = call i64 @fpidx_get(ptr %fpidx_map, i64 %hx_nfp)
+  %hx_new = icmp slt i64 %hx_ex, 0
+  br i1 %hx_new, label %hx_put, label %hx_next
+hx_put:
+  %hx_cd = load i64, ptr %dist_p, align 8
+  %hx_pfp = getelementptr inbounds %State, ptr %hx_st, i32 0, i32 3
+  store i64 %hx_nfp, ptr %hx_pfp, align 8
+  call void @fpidx_put(ptr %fpidx_map, i64 %hx_nfp, i64 %hx_cd)
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %hx_st)
+  %hx_cd1 = add i64 %hx_cd, 1
+  store i64 %hx_cd1, ptr %dist_p, align 8
+  br label %hx_next
+hx_next:
+  %nhxi = add i64 %hxi, 1
+  br label %hx_loop
+chk_alloc_b2i:
   br i1 %use_gpu_e, label %alloc_b2i, label %wloop
 alloc_b2i:
   %b2i_m = call ptr @sys_mmap(ptr null, i64 %b2i_bytes, i32 3, i32 4098, i32 -1, i64 0)
@@ -13649,7 +13708,7 @@ alloc_b2i:
   br label %wloop
 
 wloop:
-  %wi = phi i64 [ 0, %decode_gpu_prep ], [ 0, %alloc_b2i ], [ %nwi, %wnext ]
+  %wi = phi i64 [ 0, %chk_alloc_b2i ], [ 0, %alloc_b2i ], [ %nwi, %wnext ]
   %wdone = icmp sge i64 %wi, %vis_words
   br i1 %wdone, label %decode_done, label %wstep
 wstep:

@@ -1799,8 +1799,12 @@ out_0_export:
   %e_p0 = icmp ne ptr %vis_ptr, null
   %e_p1 = icmp ne ptr %fa_ptr, null
   %e_p2 = icmp ne ptr %fb_ptr, null
+  %p_mded = getelementptr inbounds %GpuMeta, ptr %meta, i32 0, i32 3
+  %m_ded = load i64, ptr %p_mded, align 8
+  %e_bs = icmp eq i64 %m_ded, 0
   %e_p01 = and i1 %e_p0, %e_p1
-  %e_pok = and i1 %e_p01, %e_p2
+  %e_p02 = and i1 %e_p01, %e_p2
+  %e_pok = and i1 %e_p02, %e_bs
   br i1 %e_pok, label %edge_compact_init, label %edge_write_open
 
 edge_compact_init:
