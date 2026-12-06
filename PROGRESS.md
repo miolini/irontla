@@ -697,3 +697,15 @@ Eliminated the remaining combinatorial `Init`/`CHOOSE`/`ASSUME` bottlenecks and 
   - `make test-gpu-corpus`: 2/2 PASS (`RecAndIf` GPU==CPU 5 distinct, `SeqUnsupported` rc=1).
   - `bash tests/test_upstream_fixes.sh`: PASS.
   - `make all-targets && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).
+
+## GPU Nested/Chained `EXCEPT` & Compound Guard-Bounded `IF` Inference (`src/gpu_mlir.ll`, `tests/gpu_corpus/`)
+
+- **Nested/chained `EXCEPT` (`ab_eq_except` & `@gm_track_func_rhs`, `src/gpu_mlir.ll`)**:
+  - Unwound arbitrary chains of nested `AST_EXCEPT` nodes (`f' = [[f EXCEPT ![1] = 0] EXCEPT ![2] = 1]`, including functions of sets `[[g EXCEPT ![1] = @ \cup {1}] EXCEPT ![2] = @ \cup {2}]` and records) into a stack array up to depth 16, applying specs innermost-first so `@` in an outer `EXCEPT` sees the inner update.
+  - Updated `@gm_track_func_rhs` to recurse into the inner `AST_EXCEPT` base so set universes and spans are collected across all chained updates.
+- **Compound `AND` / Reversed-Comparison / Action-Level `IF` Guard Inference (`src/gpu_mlir.ll`)**:
+  - Added `@gm_guard_extract_and_ub` to extract upper bounds on `v` from compound `AND` conditions (`active = 1 /\ x < 3`) and reversed comparisons (`3 > y`, `3 >= y`) inside `IF` conditions, and added `AST_IF` (`14`) handling to `@gm_scan_action_guards` for action-level `IF/THEN/ELSE`.
+- **Validation**:
+  - `make test-gpu-corpus`: **3/3 PASS** (`NestedExceptAndGuards`: all 7 slots `defaulted: false`, `bitset=2048`, `distinct=7`, GPU==CPU; `RecAndIf`: `distinct=5`, GPU==CPU; `SeqUnsupported`: `rc=1`).
+  - `bash tests/test_upstream_fixes.sh`: PASS.
+  - `make all-targets && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).

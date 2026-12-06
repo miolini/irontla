@@ -3334,13 +3334,25 @@ do_if_fn:
   call void @gm_track_func_rhs(ptr %ctx, i32 %vsym, ptr %ife_fn)
   ret void
 do_exc:
+  %p_ex_b = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 5
+  %ex_b = load ptr, ptr %p_ex_b, align 8
+  %ex_b_nn = icmp ne ptr %ex_b, null
+  br i1 %ex_b_nn, label %do_exc_cb, label %do_exc_go
+do_exc_cb:
+  %ex_bk = load i32, ptr %ex_b, align 4
+  %ex_b_ex = icmp eq i32 %ex_bk, 37
+  br i1 %ex_b_ex, label %do_exc_rec, label %do_exc_go
+do_exc_rec:
+  call void @gm_track_func_rhs(ptr %ctx, i32 %vsym, ptr %ex_b)
+  br label %do_exc_go
+do_exc_go:
   %pit = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 8
   %it = load ptr, ptr %pit, align 8
   %pcnt = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 9
   %cnt = load i64, ptr %pcnt, align 8
   br label %ex_l
 ex_l:
-  %ei = phi i64 [ 0, %do_exc ], [ %nei, %ex_s_next ]
+  %ei = phi i64 [ 0, %do_exc_go ], [ %nei, %ex_s_next ]
   %ed = icmp sge i64 %ei, %cnt
   br i1 %ed, label %sl_n, label %ex_s
 ex_s:
@@ -3557,6 +3569,101 @@ ret_f:
   ret i1 false
 }
 
+; Helper: extract upper/lower bound on %asym from a possibly compound AND condition (e.g. active /\ x < 3 or 3 > x)
+define internal i32 @gm_guard_extract_and_ub(ptr %ctx, ptr %cond, i32 %asym, ptr %out_ub, i32 %depth) {
+entry:
+  %n0 = icmp eq ptr %cond, null
+  %d0 = icmp sgt i32 %depth, 6
+  %stop = or i1 %n0, %d0
+  br i1 %stop, label %no, label %sw
+sw:
+  %k = load i32, ptr %cond, align 4
+  %is_bin = icmp eq i32 %k, 11
+  br i1 %is_bin, label %do_bin, label %chk_al
+do_bin:
+  %pbo = getelementptr inbounds %AstNode, ptr %cond, i32 0, i32 1
+  %bo = load i32, ptr %pbo, align 4
+  %pl = getelementptr inbounds %AstNode, ptr %cond, i32 0, i32 5
+  %bl = load ptr, ptr %pl, align 8
+  %pr = getelementptr inbounds %AstNode, ptr %cond, i32 0, i32 6
+  %brn = load ptr, ptr %pr, align 8
+  %is_and = icmp eq i32 %bo, 1
+  br i1 %is_and, label %do_and, label %chk_cmp
+do_and:
+  %nd = add i32 %depth, 1
+  %r1 = call i32 @gm_guard_extract_and_ub(ptr %ctx, ptr %bl, i32 %asym, ptr %out_ub, i32 %nd)
+  %ok1 = icmp ne i32 %r1, 0
+  br i1 %ok1, label %yes, label %do_and2
+do_and2:
+  %r2 = call i32 @gm_guard_extract_and_ub(ptr %ctx, ptr %brn, i32 %asym, ptr %out_ub, i32 %nd)
+  ret i32 %r2
+chk_cmp:
+  %ls = call i1 @gm_is_self_ref(ptr %bl, i32 %asym)
+  br i1 %ls, label %cmp_l, label %chk_r
+cmp_l:
+  %is_lt = icmp eq i32 %bo, 7
+  %is_le = icmp eq i32 %bo, 8
+  %ok_l = or i1 %is_lt, %is_le
+  br i1 %ok_l, label %cmp_lf, label %no
+cmp_lf:
+  %cvp1 = alloca i64, align 8
+  %f1 = call i32 @gm_fold_int(ptr %ctx, ptr %brn, ptr %cvp1)
+  %fb1 = icmp ne i32 %f1, 0
+  br i1 %fb1, label %cmp_lset, label %no
+cmp_lset:
+  %cv1 = load i64, ptr %cvp1, align 8
+  %cv1m1 = sub i64 %cv1, 1
+  %ub1 = select i1 %is_lt, i64 %cv1m1, i64 %cv1
+  store i64 %ub1, ptr %out_ub, align 8
+  ret i32 1
+chk_r:
+  %rs = call i1 @gm_is_self_ref(ptr %brn, i32 %asym)
+  br i1 %rs, label %cmp_r, label %no
+cmp_r:
+  %is_gt = icmp eq i32 %bo, 9
+  %is_ge = icmp eq i32 %bo, 10
+  %ok_r = or i1 %is_gt, %is_ge
+  br i1 %ok_r, label %cmp_rf, label %no
+cmp_rf:
+  %cvp2 = alloca i64, align 8
+  %f2 = call i32 @gm_fold_int(ptr %ctx, ptr %bl, ptr %cvp2)
+  %fb2 = icmp ne i32 %f2, 0
+  br i1 %fb2, label %cmp_rset, label %no
+cmp_rset:
+  %cv2 = load i64, ptr %cvp2, align 8
+  %cv2m1 = sub i64 %cv2, 1
+  %ub2 = select i1 %is_gt, i64 %cv2m1, i64 %cv2
+  store i64 %ub2, ptr %out_ub, align 8
+  ret i32 1
+chk_al:
+  %is_al = icmp eq i32 %k, 12
+  br i1 %is_al, label %do_al, label %no
+do_al:
+  %pit = getelementptr inbounds %AstNode, ptr %cond, i32 0, i32 8
+  %it = load ptr, ptr %pit, align 8
+  %pcnt = getelementptr inbounds %AstNode, ptr %cond, i32 0, i32 9
+  %cnt = load i64, ptr %pcnt, align 8
+  %nda = add i32 %depth, 1
+  br label %al_l
+al_l:
+  %ai = phi i64 [ 0, %do_al ], [ %nai, %al_n ]
+  %ad = icmp sge i64 %ai, %cnt
+  br i1 %ad, label %no, label %al_s
+al_s:
+  %ap = getelementptr inbounds ptr, ptr %it, i64 %ai
+  %an = load ptr, ptr %ap, align 8
+  %ra = call i32 @gm_guard_extract_and_ub(ptr %ctx, ptr %an, i32 %asym, ptr %out_ub, i32 %nda)
+  %oka = icmp ne i32 %ra, 0
+  br i1 %oka, label %yes, label %al_n
+al_n:
+  %nai = add i64 %ai, 1
+  br label %al_l
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
 ; Recursive guard-bounded RHS checker for scalar and multi-slot function counters.
 ; Handles stutter (v / @ / f[i]), constants/enums, guarded v+k / v-k, nested IF (<, <=, >, >=, arbitrary cond), and CASE.
 define internal i32 @gm_guard_check_rhs(ptr %ctx, i32 %avi, i32 %asym, ptr %rhs, i32 %has_ub, i64 %ub_v, i32 %has_lb, i64 %lb_v, i32 %depth) {
@@ -3695,6 +3802,18 @@ do_if_lb:
   %ok2 = and i32 %rt2, %re2
   ret i32 %ok2
 do_if_gen:
+  ; Try extracting upper bound from compound AND / reversed comparison condition (e.g. active /\ x < 3, 3 > x)
+  %and_ub_p = alloca i64, align 8
+  %has_aub = call i32 @gm_guard_extract_and_ub(ptr %ctx, ptr %ic, i32 %asym, ptr %and_ub_p, i32 0)
+  %aub_b = icmp ne i32 %has_aub, 0
+  br i1 %aub_b, label %do_if_aub, label %do_if_plain
+do_if_aub:
+  %aub_v = load i64, ptr %and_ub_p, align 8
+  %rt_a = call i32 @gm_guard_check_rhs(ptr %ctx, i32 %avi, i32 %asym, ptr %it, i32 1, i64 %aub_v, i32 %has_lb, i64 %lb_v, i32 %nd)
+  %re_a = call i32 @gm_guard_check_rhs(ptr %ctx, i32 %avi, i32 %asym, ptr %ie, i32 %has_ub, i64 %ub_v, i32 %has_lb, i64 %lb_v, i32 %nd)
+  %ok_a = and i32 %rt_a, %re_a
+  ret i32 %ok_a
+do_if_plain:
   %rt3 = call i32 @gm_guard_check_rhs(ptr %ctx, i32 %avi, i32 %asym, ptr %it, i32 %has_ub, i64 %ub_v, i32 %has_lb, i64 %lb_v, i32 %nd)
   %re3 = call i32 @gm_guard_check_rhs(ptr %ctx, i32 %avi, i32 %asym, ptr %ie, i32 %has_ub, i64 %ub_v, i32 %has_lb, i64 %lb_v, i32 %nd)
   %ok3 = and i32 %rt3, %re3
@@ -4029,10 +4148,20 @@ sw:
     i32 4,  label %k_id
     i32 11, label %k_bin
     i32 13, label %k_orl
+    i32 14, label %k_if_act
     i32 17, label %k_let
     i32 20, label %k_quant
     i32 40, label %k_call
   ]
+k_if_act:
+  %p_ia_t = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %ia_t = load ptr, ptr %p_ia_t, align 8
+  %p_ia_e = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %ia_e = load ptr, ptr %p_ia_e, align 8
+  %ndia = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %ia_t, i32 %ndia)
+  call void @gm_scan_action_guards(ptr %ctx, ptr %ia_e, i32 %ndia)
+  ret void
 k_id:
   %ps = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %sym = load i32, ptr %ps, align 4
@@ -10094,13 +10223,31 @@ ab_fd_rss:
 ab_fd_ret:
   ret i64 %r_fdc
 ab_eq_except:
-  %p_exb = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 5
-  %exb = load ptr, ptr %p_exb, align 8
-  %exb_k = load i32, ptr %exb, align 4
-  %exb_id = icmp eq i32 %exb_k, 4
+  ; Support single and nested/chained EXCEPT: f' = [[f EXCEPT ![1] = 0] EXCEPT ![2] = 1]
+  %ex_chain = alloca [16 x ptr], align 8
+  br label %ab_ex_unw
+ab_ex_unw:
+  %ex_cur = phi ptr [ %brn, %ab_eq_except ], [ %ex_base_n, %ab_ex_push2 ]
+  %ex_dep = phi i64 [ 0, %ab_eq_except ], [ %nex_dep, %ab_ex_push2 ]
+  %ex_ck = load i32, ptr %ex_cur, align 4
+  %ex_is_e = icmp eq i32 %ex_ck, 37
+  br i1 %ex_is_e, label %ab_ex_push, label %ab_ex_chk_id
+ab_ex_push:
+  %ex_fits = icmp slt i64 %ex_dep, 16
+  br i1 %ex_fits, label %ab_ex_push2, label %fail
+ab_ex_push2:
+  %ex_cp_p = getelementptr inbounds [16 x ptr], ptr %ex_chain, i64 0, i64 %ex_dep
+  store ptr %ex_cur, ptr %ex_cp_p, align 8
+  %p_ex_bn = getelementptr inbounds %AstNode, ptr %ex_cur, i32 0, i32 5
+  %ex_base_n = load ptr, ptr %p_ex_bn, align 8
+  %ex_bn_nn = icmp ne ptr %ex_base_n, null
+  %nex_dep = add i64 %ex_dep, 1
+  br i1 %ex_bn_nn, label %ab_ex_unw, label %fail
+ab_ex_chk_id:
+  %exb_id = icmp eq i32 %ex_ck, 4
   br i1 %exb_id, label %ab_ex2, label %fail
 ab_ex2:
-  %p_exbs = getelementptr inbounds %AstNode, ptr %exb, i32 0, i32 1
+  %p_exbs = getelementptr inbounds %AstNode, ptr %ex_cur, i32 0, i32 1
   %exbs = load i32, ptr %p_exbs, align 4
   %ex_same = icmp eq i32 %exbs, %vs
   br i1 %ex_same, label %ab_ex3, label %fail
@@ -10114,7 +10261,7 @@ ab_ex3:
 ex_init_l:
   %exi = phi i64 [ 0, %ab_ex3 ], [ %nexi, %ex_init_n ]
   %exd = icmp sge i64 %exi, %exnv64
-  br i1 %exd, label %ex_specs, label %ex_init_s
+  br i1 %exd, label %ex_chain_init, label %ex_init_s
 ex_init_s:
   %exnp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %exi
   %exov = load i64, ptr %exnp, align 8
@@ -10132,16 +10279,28 @@ ex_cp:
 ex_init_n:
   %nexi = add i64 %exi, 1
   br label %ex_init_l
+ex_chain_init:
+  %ex_ch0 = sub i64 %ex_dep, 1
+  br label %ex_chain_l
+ex_chain_l:
+  %ech_i = phi i64 [ %ex_ch0, %ex_chain_init ], [ %nech_i, %ex_chain_next ]
+  %ech_d = icmp slt i64 %ech_i, 0
+  br i1 %ech_d, label %ex_run, label %ex_specs
+ex_chain_next:
+  %nech_i = sub i64 %ech_i, 1
+  br label %ex_chain_l
 ex_specs:
-  %p_exsi = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 8
+  %ech_p = getelementptr inbounds [16 x ptr], ptr %ex_chain, i64 0, i64 %ech_i
+  %cur_exn = load ptr, ptr %ech_p, align 8
+  %p_exsi = getelementptr inbounds %AstNode, ptr %cur_exn, i32 0, i32 8
   %exsi = load ptr, ptr %p_exsi, align 8
-  %p_exsc = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 9
+  %p_exsc = getelementptr inbounds %AstNode, ptr %cur_exn, i32 0, i32 9
   %exsc = load i64, ptr %p_exsc, align 8
   br label %exs_l
 exs_l:
   %esi = phi i64 [ 0, %ex_specs ], [ %nesi, %exs_ok ], [ %nesi_f, %exs_fn_done ]
   %esd = icmp sge i64 %esi, %exsc
-  br i1 %esd, label %ex_run, label %exs_step
+  br i1 %esd, label %ex_chain_next, label %exs_step
 exs_step:
   %essp = getelementptr inbounds ptr, ptr %exsi, i64 %esi
   %spn = load ptr, ptr %essp, align 8
