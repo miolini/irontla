@@ -7292,6 +7292,8 @@ eval_args:
   %acv = alloca [8 x i64], align 8
   %arem = alloca [8 x i32], align 4
   %aop_p = alloca [8 x ptr], align 8
+  %atup_k = alloca [8 x i32], align 4
+  %atup_r = alloca [32 x i64], align 8
   br label %ea_loop
 ea_loop:
   %ei = phi i64 [ 0, %eval_args ], [ %nei, %ea_ok ]
@@ -7303,7 +7305,41 @@ ea_step:
   ; Check for LAMBDA (AST_OP_DEF = 42) higher-order argument
   %ank = load i32, ptr %anode, align 4
   %an_is_lam = icmp eq i32 %ank, 42
-  br i1 %an_is_lam, label %ea_is_ho, label %ea_chk_pr
+  br i1 %an_is_lam, label %ea_is_ho, label %ea_chk_tup
+ea_chk_tup:
+  %an_is_tup = icmp eq i32 %ank, 26
+  br i1 %an_is_tup, label %ea_tup_go, label %ea_chk_pr
+ea_tup_go:
+  %at_pit = getelementptr inbounds %AstNode, ptr %anode, i32 0, i32 8
+  %at_it = load ptr, ptr %at_pit, align 8
+  %at_pcnt = getelementptr inbounds %AstNode, ptr %anode, i32 0, i32 9
+  %at_cnt = load i64, ptr %at_pcnt, align 8
+  %at_ok1 = icmp sge i64 %at_cnt, 1
+  %at_ok2 = icmp sle i64 %at_cnt, 4
+  %at_ok = and i1 %at_ok1, %at_ok2
+  br i1 %at_ok, label %ea_tup_l0, label %ea_chk_pr
+ea_tup_l0:
+  %at_base = shl i64 %ei, 2
+  br label %ea_tup_l
+ea_tup_l:
+  %ati = phi i64 [ 0, %ea_tup_l0 ], [ %nati, %ea_tup_n ]
+  %atd = icmp sge i64 %ati, %at_cnt
+  br i1 %atd, label %ea_tup_done, label %ea_tup_s
+ea_tup_s:
+  %at_ep = getelementptr inbounds ptr, ptr %at_it, i64 %ati
+  %at_en = load ptr, ptr %at_ep, align 8
+  %at_rg = call i64 @gm_emit_i32(ptr %ctx, ptr %at_en, i32 %use_next)
+  %at_rok = icmp sge i64 %at_rg, 0
+  br i1 %at_rok, label %ea_tup_n, label %fail
+ea_tup_n:
+  %at_idx = add i64 %at_base, %ati
+  %at_rp = getelementptr inbounds [32 x i64], ptr %atup_r, i64 0, i64 %at_idx
+  store i64 %at_rg, ptr %at_rp, align 8
+  %nati = add i64 %ati, 1
+  br label %ea_tup_l
+ea_tup_done:
+  %at_k32 = trunc i64 %at_cnt to i32
+  br label %ea_ok
 ea_is_ho:
   br label %ea_ok
 ea_chk_pr:
@@ -7421,14 +7457,15 @@ ea_i32_c:
   %af_cv = load i64, ptr %af_cv_p, align 8
   br label %ea_ok
 ea_ok:
-  %areg = phi i64 [ 0, %ea_is_ho ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ %areg_s, %ea_set_rem ], [ %areg_s, %ea_sr_b ], [ %areg_s, %ea_sr_l ], [ %areg_s, %ea_sr_l2 ], [ %areg_s, %ea_sr_l3 ], [ %areg_s, %ea_sr_l4 ], [ %areg_i, %ea_i32_c ]
-  %aset_sl = phi i32 [ -1, %ea_is_ho ], [ -1, %ea_is_ho_fwd ], [ -1, %ea_is_ho_mod ], [ -1, %ea_is_alias ], [ %aref, %ea_set_rem ], [ %aref, %ea_sr_b ], [ %aref, %ea_sr_l ], [ %aref, %ea_sr_l2 ], [ %aref, %ea_sr_l3 ], [ %aref, %ea_sr_l4 ], [ -1, %ea_i32_c ]
-  %aal_v = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ %ans, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ 0, %ea_i32_c ]
-  %aal_n = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ %an_un_fin, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ 0, %ea_i32_c ]
-  %a_hc_v = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ %af_hc, %ea_i32_c ]
-  %a_cv_v = phi i64 [ 0, %ea_is_ho ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ %af_cv, %ea_i32_c ]
-  %a_rem_v = phi i32 [ -1, %ea_is_ho ], [ -1, %ea_is_ho_fwd ], [ -1, %ea_is_ho_mod ], [ -1, %ea_is_alias ], [ %asr_def, %ea_set_rem ], [ %asr_def, %ea_sr_b ], [ %asr_def, %ea_sr_l ], [ %asr_def, %ea_sr_l2 ], [ %asr_def, %ea_sr_l3 ], [ %sr_use, %ea_sr_l4 ], [ -1, %ea_i32_c ]
-  %a_op_v = phi ptr [ %anode, %ea_is_ho ], [ %an_hop, %ea_is_ho_fwd ], [ %an_mop, %ea_is_ho_mod ], [ null, %ea_is_alias ], [ null, %ea_set_rem ], [ null, %ea_sr_b ], [ null, %ea_sr_l ], [ null, %ea_sr_l2 ], [ null, %ea_sr_l3 ], [ null, %ea_sr_l4 ], [ null, %ea_i32_c ]
+  %areg = phi i64 [ 0, %ea_is_ho ], [ 0, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ %areg_s, %ea_set_rem ], [ %areg_s, %ea_sr_b ], [ %areg_s, %ea_sr_l ], [ %areg_s, %ea_sr_l2 ], [ %areg_s, %ea_sr_l3 ], [ %areg_s, %ea_sr_l4 ], [ %areg_i, %ea_i32_c ]
+  %aset_sl = phi i32 [ -1, %ea_is_ho ], [ -1, %ea_tup_done ], [ -1, %ea_is_ho_fwd ], [ -1, %ea_is_ho_mod ], [ -1, %ea_is_alias ], [ %aref, %ea_set_rem ], [ %aref, %ea_sr_b ], [ %aref, %ea_sr_l ], [ %aref, %ea_sr_l2 ], [ %aref, %ea_sr_l3 ], [ %aref, %ea_sr_l4 ], [ -1, %ea_i32_c ]
+  %aal_v = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ %ans, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ 0, %ea_i32_c ]
+  %aal_n = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ %an_un_fin, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ 0, %ea_i32_c ]
+  %a_hc_v = phi i32 [ 0, %ea_is_ho ], [ 0, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ %af_hc, %ea_i32_c ]
+  %a_cv_v = phi i64 [ 0, %ea_is_ho ], [ 0, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ %af_cv, %ea_i32_c ]
+  %a_rem_v = phi i32 [ -1, %ea_is_ho ], [ -1, %ea_tup_done ], [ -1, %ea_is_ho_fwd ], [ -1, %ea_is_ho_mod ], [ -1, %ea_is_alias ], [ %asr_def, %ea_set_rem ], [ %asr_def, %ea_sr_b ], [ %asr_def, %ea_sr_l ], [ %asr_def, %ea_sr_l2 ], [ %asr_def, %ea_sr_l3 ], [ %sr_use, %ea_sr_l4 ], [ -1, %ea_i32_c ]
+  %a_op_v = phi ptr [ %anode, %ea_is_ho ], [ null, %ea_tup_done ], [ %an_hop, %ea_is_ho_fwd ], [ %an_mop, %ea_is_ho_mod ], [ null, %ea_is_alias ], [ null, %ea_set_rem ], [ null, %ea_sr_b ], [ null, %ea_sr_l ], [ null, %ea_sr_l2 ], [ null, %ea_sr_l3 ], [ null, %ea_sr_l4 ], [ null, %ea_i32_c ]
+  %a_tk_v = phi i32 [ 0, %ea_is_ho ], [ %at_k32, %ea_tup_done ], [ 0, %ea_is_ho_fwd ], [ 0, %ea_is_ho_mod ], [ 0, %ea_is_alias ], [ 0, %ea_set_rem ], [ 0, %ea_sr_b ], [ 0, %ea_sr_l ], [ 0, %ea_sr_l2 ], [ 0, %ea_sr_l3 ], [ 0, %ea_sr_l4 ], [ 0, %ea_i32_c ]
   %arp = getelementptr inbounds [8 x i64], ptr %aregs, i64 0, i64 %ei
   store i64 %areg, ptr %arp, align 8
   %asp2 = getelementptr inbounds [8 x i32], ptr %assets, i64 0, i64 %ei
@@ -7445,10 +7482,12 @@ ea_ok:
   store i32 %a_rem_v, ptr %aremp, align 4
   %aopp = getelementptr inbounds [8 x ptr], ptr %aop_p, i64 0, i64 %ei
   store ptr %a_op_v, ptr %aopp, align 8
+  %atkp = getelementptr inbounds [8 x i32], ptr %atup_k, i64 0, i64 %ei
+  store i32 %a_tk_v, ptr %atkp, align 4
   %nei = add i64 %ei, 1
   br label %ea_loop
 push_loop:
-  %pi = phi i64 [ 0, %ea_loop ], [ %npi, %push_step ]
+  %pi = phi i64 [ 0, %ea_loop ], [ %npi, %push_next ]
   %pd = icmp sge i64 %pi, %ac
   br i1 %pd, label %done, label %push_step
 push_step:
@@ -7489,6 +7528,31 @@ push_step:
   %aop2 = load ptr, ptr %aopp2, align 8
   %lopp = getelementptr inbounds [32 x ptr], ptr @g_gpu_loc_op_ptr, i64 0, i64 %slot
   store ptr %aop2, ptr %lopp, align 8
+  %atkp2 = getelementptr inbounds [8 x i32], ptr %atup_k, i64 0, i64 %pi
+  %atk2 = load i32, ptr %atkp2, align 4
+  %ltkp = getelementptr inbounds [32 x i32], ptr @g_gpu_loc_tup_k, i64 0, i64 %slot
+  store i32 %atk2, ptr %ltkp, align 4
+  %atk_gt0 = icmp sgt i32 %atk2, 0
+  br i1 %atk_gt0, label %push_tup0, label %push_next
+push_tup0:
+  %atk64 = sext i32 %atk2 to i64
+  %ps_sb = shl i64 %pi, 2
+  %ps_db = shl i64 %slot, 2
+  br label %push_tupl
+push_tupl:
+  %ptc = phi i64 [ 0, %push_tup0 ], [ %nptc, %push_tups ]
+  %ptd = icmp sge i64 %ptc, %atk64
+  br i1 %ptd, label %push_next, label %push_tups
+push_tups:
+  %pt_si = add i64 %ps_sb, %ptc
+  %pt_di = add i64 %ps_db, %ptc
+  %pt_sp = getelementptr inbounds [32 x i64], ptr %atup_r, i64 0, i64 %pt_si
+  %pt_v = load i64, ptr %pt_sp, align 8
+  %pt_dp = getelementptr inbounds [128 x i64], ptr @g_gpu_loc_tup_regs, i64 0, i64 %pt_di
+  store i64 %pt_v, ptr %pt_dp, align 8
+  %nptc = add i64 %ptc, 1
+  br label %push_tupl
+push_next:
   %npi = add i64 %pi, 1
   br label %push_loop
 done:
