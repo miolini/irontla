@@ -83,6 +83,7 @@
 @g_gpu_hash_export     = external global i32
 @g_gpu_slot_is_set     = external global [128 x i32]
 @g_gpu_slot_rfld       = external global [128 x i32]
+@g_gpu_slot_rfld_k     = external global [128 x i32]
 @g_gpu_slot_set_cnt    = external global [130 x i32]
 @g_gpu_slot_set_elems  = external global [2080 x i64]
 @g_gpu_slot_set_is_enum = external global [128 x i32]
@@ -13550,8 +13551,89 @@ fr_step:
   %p_frka = getelementptr inbounds %Val, ptr %frk, i32 0, i32 3
   %frka = load i64, ptr %p_frka, align 8
   %frka32 = trunc i64 %frka to i32
-  ; Find slot matching (vsym, rfld == frka32, dlo + ((-fld-1)/frlen) == domv)
-  br label %fr_sl_l
+  %frvt_tag = load i32, ptr %frv_t, align 4
+  %frvt_is_fn = icmp eq i32 %frvt_tag, 7
+  br i1 %frvt_is_fn, label %fr_fn_init, label %fr_sl_l
+fr_fn_init:
+  %frf_len_p = getelementptr inbounds %Val, ptr %frv_t, i32 0, i32 3
+  %frf_len = load i64, ptr %frf_len_p, align 8
+  %frf_dat_p = getelementptr inbounds %Val, ptr %frv_t, i32 0, i32 5
+  %frf_dat = load ptr, ptr %frf_dat_p, align 8
+  %frf_kvs = alloca [16 x %KVEntry], align 8
+  br label %fr_fn_l
+fr_fn_l:
+  %frfk = phi i64 [ 0, %fr_fn_init ], [ %nfrfk, %fr_fn_put ]
+  %frf_done = icmp sge i64 %frfk, %frf_len
+  br i1 %frf_done, label %fr_fn_mk, label %fr_fn_s
+fr_fn_s:
+  %frfk_p = getelementptr inbounds %KVEntry, ptr %frf_dat, i64 %frfk, i32 0
+  %frfv_p = getelementptr inbounds %KVEntry, ptr %frf_dat, i64 %frfk, i32 1
+  %frfk_v = load ptr, ptr %frfk_p, align 8
+  %frfv_t = load ptr, ptr %frfv_p, align 8
+  %frf_domv = call i64 @gpu_key_to_dom_val(ptr %frfk_v)
+  br label %fr_fn_sl
+fr_fn_sl:
+  %frfsi = phi i64 [ 0, %fr_fn_s ], [ %nfrfsi, %fr_fn_sn ]
+  %frfsd = icmp sge i64 %frfsi, %snv
+  br i1 %frfsd, label %fr_fn_z, label %fr_fn_ss
+fr_fn_ss:
+  %frfs_vp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %frfsi
+  %frfs_vs = load i32, ptr %frfs_vp, align 4
+  %frfs_rp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_rfld, i64 0, i64 %frfsi
+  %frfs_rs = load i32, ptr %frfs_rp, align 4
+  %frfs_kp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_rfld_k, i64 0, i64 %frfsi
+  %frfs_kv = load i32, ptr %frfs_kp, align 4
+  %frfs_m1 = icmp eq i32 %frfs_vs, %vsym
+  %frfs_m2 = icmp eq i32 %frfs_rs, %frka32
+  %frfs_m3 = icmp slt i32 %frfs_kv, 0
+  %frfs_m12 = and i1 %frfs_m1, %frfs_m2
+  %frfs_m = and i1 %frfs_m12, %frfs_m3
+  br i1 %frfs_m, label %fr_fn_chk, label %fr_fn_sn
+fr_fn_chk:
+  %frfs_fp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %frfsi
+  %frfs_fs = load i32, ptr %frfs_fp, align 4
+  %frfs_neg = sub i32 0, %frfs_fs
+  %frfs_fl32 = sub i32 %frfs_neg, 1
+  %frfs_fl = sext i32 %frfs_fl32 to i64
+  %frfs_d2lp = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d2_len, i64 0, i64 %frfsi
+  %frfs_d2l = load i64, ptr %frfs_d2lp, align 8
+  %frfs_div = select i1 %frvt_is_fn, i64 %frfs_d2l, i64 %frlen
+  %frfs_k1 = sdiv i64 %frfs_fl, %frfs_div
+  %frfs_d1p = getelementptr inbounds [128 x i64], ptr @g_gpu_last_dlo, i64 0, i64 %frfsi
+  %frfs_d1lo = load i64, ptr %frfs_d1p, align 8
+  %frfs_dv1 = add i64 %frfs_d1lo, %frfs_k1
+  %frfs_kneg = sub i32 0, %frfs_kv
+  %frfs_k2_32 = sub i32 %frfs_kneg, 1
+  %frfs_k2 = sext i32 %frfs_k2_32 to i64
+  %frfs_d2op = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d2_lo, i64 0, i64 %frfsi
+  %frfs_d2lo = load i64, ptr %frfs_d2op, align 8
+  %frfs_dv2 = add i64 %frfs_d2lo, %frfs_k2
+  %frfs_h1 = icmp eq i64 %frfs_dv1, %domv
+  %frfs_h2 = icmp eq i64 %frfs_dv2, %frf_domv
+  %frfs_hit = and i1 %frfs_h1, %frfs_h2
+  br i1 %frfs_hit, label %fr_fn_hit, label %fr_fn_sn
+fr_fn_sn:
+  %nfrfsi = add i64 %frfsi, 1
+  br label %fr_fn_sl
+fr_fn_z:
+  %frf_dv0 = call ptr @gpu_decode_scalar(ptr %arena, ptr %frfv_t, i64 0)
+  br label %fr_fn_put
+fr_fn_hit:
+  %frf_svp = getelementptr inbounds [128 x i64], ptr %slot_vals, i64 0, i64 %frfsi
+  %frf_sv = load i64, ptr %frf_svp, align 8
+  %frf_dv1 = call ptr @gpu_decode_scalar(ptr %arena, ptr %frfv_t, i64 %frf_sv)
+  br label %fr_fn_put
+fr_fn_put:
+  %frf_dv = phi ptr [ %frf_dv0, %fr_fn_z ], [ %frf_dv1, %fr_fn_hit ]
+  %dfrfk_p = getelementptr inbounds [16 x %KVEntry], ptr %frf_kvs, i64 0, i64 %frfk, i32 0
+  %dfrfv_p = getelementptr inbounds [16 x %KVEntry], ptr %frf_kvs, i64 0, i64 %frfk, i32 1
+  store ptr %frfk_v, ptr %dfrfk_p, align 8
+  store ptr %frf_dv, ptr %dfrfv_p, align 8
+  %nfrfk = add i64 %frfk, 1
+  br label %fr_fn_l
+fr_fn_mk:
+  %frdv_fn = call ptr @val_make_func(ptr %arena, ptr %frf_kvs, i64 %frf_len)
+  br label %fr_put
 fr_sl_l:
   %frsi = phi i64 [ 0, %fr_step ], [ %nfrsi, %fr_sl_n ]
   %frsd = icmp sge i64 %frsi, %snv
@@ -13571,7 +13653,11 @@ fr_sl_chk_k:
   %frs_neg = sub i32 0, %frs_fs
   %frs_fl32 = sub i32 %frs_neg, 1
   %frs_fl = sext i32 %frs_fl32 to i64
-  %frs_k = sdiv i64 %frs_fl, %frlen
+  %frs_d2lp = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d2_len, i64 0, i64 %frsi
+  %frs_d2l = load i64, ptr %frs_d2lp, align 8
+  %frs_has_d2 = icmp sgt i64 %frs_d2l, 0
+  %frs_div = select i1 %frs_has_d2, i64 %frs_d2l, i64 %frlen
+  %frs_k = sdiv i64 %frs_fl, %frs_div
   %frs_dp = getelementptr inbounds [128 x i64], ptr @g_gpu_last_dlo, i64 0, i64 %frsi
   %frs_dlo = load i64, ptr %frs_dp, align 8
   %frs_dv = add i64 %frs_dlo, %frs_k
@@ -13589,7 +13675,7 @@ fr_sl_hit:
   %frdv1 = call ptr @gpu_decode_scalar(ptr %arena, ptr %frv_t, i64 %fr_sv)
   br label %fr_put
 fr_put:
-  %frdv = phi ptr [ %frdv0, %fr_sl_z ], [ %frdv1, %fr_sl_hit ]
+  %frdv = phi ptr [ %frdv0, %fr_sl_z ], [ %frdv1, %fr_sl_hit ], [ %frdv_fn, %fr_fn_mk ]
   %dfrk_p = getelementptr inbounds [16 x %KVEntry], ptr %frkvs, i64 0, i64 %frj, i32 0
   %dfrv_p = getelementptr inbounds [16 x %KVEntry], ptr %frkvs, i64 0, i64 %frj, i32 1
   store ptr %frk, ptr %dfrk_p, align 8
@@ -14373,9 +14459,24 @@ run_live:
   store i64 0, ptr %ap_sb2, align 8
   %ap_nperms = call i64 @checker_build_sym_group(ptr %state_arena, ptr %mod, ptr %cfg, ptr %ap_sym_buf)
   %ap_perms_arr = load ptr, ptr %ap_sb0, align 8
-  br label %ap_edge_loop
+  ; Verify state-level []P properties (and invariants) on all GPU-discovered states
+  br label %sp_st_loop
+sp_st_loop:
+  %spsi = phi i64 [ 0, %run_live ], [ %nspsi, %sp_st_next ]
+  %spsd = icmp sge i64 %spsi, %fin_dist
+  br i1 %spsd, label %ap_edge_loop, label %sp_st_step
+sp_st_step:
+  %sp_stp = getelementptr inbounds ptr, ptr %sb_fin, i64 %spsi
+  %sp_st = load ptr, ptr %sp_stp, align 8
+  call void @arena_reset(ptr %scratch_arena)
+  %sp_rc = call i32 @checker_check_invariants(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %sp_st, ptr %ap_vsym)
+  %sp_viol = icmp eq i32 %sp_rc, 1
+  br i1 %sp_viol, label %ap_viol_12, label %sp_st_next
+sp_st_next:
+  %nspsi = add i64 %spsi, 1
+  br label %sp_st_loop
 ap_edge_loop:
-  %apei = phi i64 [ 0, %run_live ], [ %napei, %ap_edge_next ]
+  %apei = phi i64 [ 0, %sp_st_loop ], [ %napei, %ap_edge_next ]
   %aped = icmp sge i64 %apei, %num_edges
   br i1 %aped, label %ap_edge_done, label %ap_edge_step
 ap_edge_step:
