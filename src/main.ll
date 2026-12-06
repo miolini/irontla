@@ -44,6 +44,8 @@ declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
 declare ptr  @gpu_mlir_last_reason()
 declare ptr  @gpu_mlir_last_summary()
+declare void @gpu_mlir_set_report_mode(i32)
+declare void @gpu_mlir_print_report(i32, i32)
 
 declare i32  @arena_init(ptr, i64)
 declare ptr  @arena_alloc(ptr, i64)
@@ -126,6 +128,10 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
+@.fl_gpu_report_json = private unnamed_addr constant [18 x i8] c"--gpu-report=json\00"
+@.fl_json          = private unnamed_addr constant [6 x i8] c"-json\00"
+@.fl_json2         = private unnamed_addr constant [7 x i8] c"--json\00"
+@g_quiet_stdout    = internal global i32 0, align 4
 @.msg_gpurep_ok1   = private unnamed_addr constant [23 x i8] c"GPU Report: ELIGIBLE (\00"
 @.msg_gpurep_no1   = private unnamed_addr constant [25 x i8] c"GPU Report: INELIGIBLE (\00"
 @.msg_gpurep_end   = private unnamed_addr constant [3 x i8]  c")\0A\00"
@@ -846,6 +852,10 @@ ret_std_ok:
 have_src:
   %src = phi ptr [ %src0, %do_read ], [ %src1, %try_cli_lib ], [ %src2, %try_env_lib ]
   %f_path = load ptr, ptr %found_path_p, align 8
+  %qs_ext = load i32, ptr @g_quiet_stdout, align 4
+  %qs_ext_b = icmp eq i32 %qs_ext, 0
+  br i1 %qs_ext_b, label %have_src_p, label %do_lex
+have_src_p:
   call void @io_write_cstr(i32 1, ptr @.str_parsing)
   call void @io_write_cstr(i32 1, ptr %f_path)
   call void @io_write_nl(i32 1)
@@ -1218,6 +1228,7 @@ entry:
   %emit_mlir_p  = alloca ptr, align 8
   %gpu_mode_p   = alloca i32, align 4
   %gpu_rep_p    = alloca i32, align 4
+  %gpu_rep_json_p = alloca i32, align 4
   %gpu_be_p     = alloca ptr, align 8
   %subcmd_p     = alloca i32, align 4 ; 0=tlc, 1=sany, 2=pcal, 3=repl
   %simulate_p   = alloca i32, align 4
@@ -1264,6 +1275,7 @@ entry:
   store ptr null, ptr %emit_mlir_p, align 8
   store i32 0, ptr %gpu_mode_p, align 4
   store i32 0, ptr %gpu_rep_p, align 4
+  store i32 0, ptr %gpu_rep_json_p, align 4
   store ptr @.str_gpu_def_be, ptr %gpu_be_p, align 8
   store i32 0, ptr %subcmd_p, align 4
   store i32 0, ptr %simulate_p, align 4
@@ -1525,7 +1537,30 @@ chk_gpu:
 
 chk_gpu_rep:
   %is_grep = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_report)
-  br i1 %is_grep, label %do_gpu_rep_flag, label %chk_emit_mlir
+  br i1 %is_grep, label %do_gpu_rep_flag, label %chk_gpu_rep_json
+
+chk_gpu_rep_json:
+  %is_grepj = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_report_json)
+  br i1 %is_grepj, label %do_gpu_rep_json_flag, label %chk_json_flag
+
+do_gpu_rep_json_flag:
+  store i32 1, ptr %gpu_rep_p, align 4
+  store i32 1, ptr %gpu_rep_json_p, align 4
+  %idx_grj1 = add i32 %idx, 1
+  store i32 %idx_grj1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_json_flag:
+  %is_jf1 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_json)
+  %is_jf2 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_json2)
+  %is_jf = or i1 %is_jf1, %is_jf2
+  br i1 %is_jf, label %do_json_flag, label %chk_emit_mlir
+
+do_json_flag:
+  store i32 1, ptr %gpu_rep_json_p, align 4
+  %idx_jf1 = add i32 %idx, 1
+  store i32 %idx_jf1, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 do_gpu_rep_flag:
   store i32 1, ptr %gpu_rep_p, align 4
@@ -2439,11 +2474,22 @@ paths_merged:
   store ptr %spec_dir, ptr @g_spec_dir, align 8
   %spec_dir_len = load i64, ptr %dir_len_p, align 8
 
-  ; --- Print banner & load main .tla file ---
+  ; --- Print banner & load main .tla file (suppressed for --gpu-report=json) ---
+  %gr_q1 = load i32, ptr %gpu_rep_p, align 4
+  %gr_q2 = load i32, ptr %gpu_rep_json_p, align 4
+  %gr_qb1 = icmp ne i32 %gr_q1, 0
+  %gr_qb2 = icmp ne i32 %gr_q2, 0
+  %gr_quiet = and i1 %gr_qb1, %gr_qb2
+  %gr_q32 = zext i1 %gr_quiet to i32
+  store i32 %gr_q32, ptr @g_quiet_stdout, align 4
+  br i1 %gr_quiet, label %after_banner, label %print_banner
+print_banner:
   call void @io_write_cstr(i32 1, ptr @.str_version)
   call void @io_write_cstr(i32 1, ptr @.str_parsing)
   call void @io_write_cstr(i32 1, ptr %spec_tla)
   call void @io_write_nl(i32 1)
+  br label %after_banner
+after_banner:
 
   store i64 0, ptr %src_len_p, align 8
   %src_buf = call ptr @io_read_file(ptr %perm_arena, ptr %spec_tla, ptr %src_len_p)
@@ -2839,29 +2885,18 @@ chk_gpu_only:
   br i1 %is_grep_m, label %do_gpu_report, label %chk_gpu_mode
 
 do_gpu_report:
+  call void @gpu_mlir_set_report_mode(i32 1)
   %gr_rc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  call void @gpu_mlir_set_report_mode(i32 0)
   %gr_ok = icmp eq i32 %gr_rc, 0
-  br i1 %gr_ok, label %do_gpu_rep_ok, label %do_gpu_rep_no
-
-do_gpu_rep_ok:
-  %gr_sum = call ptr @gpu_mlir_last_summary()
-  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_ok1)
-  call void @io_write_cstr(i32 1, ptr %gr_sum)
-  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_end)
+  %gr_elig = select i1 %gr_ok, i32 1, i32 0
+  %gr_json = load i32, ptr %gpu_rep_json_p, align 4
+  call void @gpu_mlir_print_report(i32 %gr_elig, i32 %gr_json)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)
   call void @io_flush_all()
-  ret i32 0
-
-do_gpu_rep_no:
-  %gr_rsn = call ptr @gpu_mlir_last_reason()
-  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_no1)
-  call void @io_write_cstr(i32 1, ptr %gr_rsn)
-  call void @io_write_cstr(i32 1, ptr @.msg_gpurep_end)
-  call void @arena_destroy(ptr %state_arena)
-  call void @arena_destroy(ptr %perm_arena)
-  call void @io_flush_all()
-  ret i32 1
+  %gr_exit = select i1 %gr_ok, i32 0, i32 1
+  ret i32 %gr_exit
 
 chk_gpu_mode:
   %gm_v = load i32, ptr %gpu_mode_p, align 4

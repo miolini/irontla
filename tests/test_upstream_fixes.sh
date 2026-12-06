@@ -764,4 +764,132 @@ if [ -x ./build/irontla-gpu-runner ]; then
     exit 1
   fi
 fi
+
+# 33. Parameterized operator scan must not clobber in-context scan_call ranges (Item A)
+cat <<'EOF' > "$tmp_dir/GpuItemA.tla"
+---- MODULE GpuItemA ----
+EXTENDS Naturals
+CONSTANTS Producers, NoProducer
+VARIABLES routes, inflight, delivered
+Init == routes = [i \in 1..2 |-> NoProducer] /\ inflight = {} /\ delivered = {}
+SetRoute(p, i) == routes' = [routes EXCEPT ![i] = p] /\ UNCHANGED <<inflight, delivered>>
+Send(p, i) == inflight' = inflight \cup {<<p, i>>} /\ UNCHANGED <<routes, delivered>>
+Deliver(p, i) ==
+  /\ <<p, i>> \in inflight
+  /\ routes[i] /= NoProducer
+  /\ delivered' = delivered \cup {<<routes[i], p>>}
+  /\ inflight' = inflight \ {<<p, i>>}
+  /\ routes' = routes
+Next == \E p \in Producers, i \in 1..2 : SetRoute(p, i) \/ Send(p, i) \/ Deliver(p, i)
+Inv == \A d \in delivered : d[1] = d[2]
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuItemA.cfg"
+CONSTANT Producers = {p1, p2}
+CONSTANT NoProducer = none
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuItemA.cfg" "$tmp_dir/GpuItemA.tla" > "$tmp_dir/gpuia_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(routes:3, routes:3, inflight:16, delivered:64\), bitset_states=9216\)' "$tmp_dir/gpuia_rep.log"; then
+  cat "$tmp_dir/gpuia_rep.log"
+  echo 'GpuItemA must be GPU ELIGIBLE with routes:3, inflight:16, delivered:64.' >&2
+  exit 1
+fi
+"$bin" --gpu-report=json -config "$tmp_dir/GpuItemA.cfg" "$tmp_dir/GpuItemA.tla" > "$tmp_dir/gpuia_rep.json"
+if ! rg -q '"eligible":true.*"bitset_states":9216.*"name":"routes\[0\]","span":3,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpuia_rep.json"; then
+  cat "$tmp_dir/gpuia_rep.json"
+  echo 'GpuItemA --gpu-report=json output mismatch.' >&2
+  exit 1
+fi
+
+# 34. Parameterized Write/Evict must keep tight spans without blobs:65536 blowup (Item B)
+cat <<'EOF' > "$tmp_dir/GpuItemB.tla"
+---- MODULE GpuItemB ----
+EXTENDS Naturals, FiniteSets
+CONSTANTS Pieces, Blobs
+VARIABLES pieceBlob, blobs, used
+Init == pieceBlob = [p \in Pieces |-> 0] /\ blobs = {} /\ used = {}
+Write(p, b) ==
+  /\ b \notin used
+  /\ pieceBlob' = [pieceBlob EXCEPT ![p] = b]
+  /\ blobs' = blobs \cup {b}
+  /\ used' = used \cup {b}
+Evict(p) ==
+  /\ pieceBlob[p] # 0
+  /\ blobs' = blobs \ {pieceBlob[p]}
+  /\ pieceBlob' = [pieceBlob EXCEPT ![p] = 0]
+  /\ used' = used
+Next ==
+  \/ \E p \in Pieces, b \in Blobs : Write(p, b)
+  \/ \E p \in Pieces : Evict(p)
+Inv == \A p \in Pieces : pieceBlob[p] = 0 \/ pieceBlob[p] \in used
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuItemB.cfg"
+CONSTANTS
+  Pieces = {1, 2, 3}
+  Blobs = {1, 2, 3, 4}
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuItemB.cfg" "$tmp_dir/GpuItemB.tla" > "$tmp_dir/gpuib_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(pieceBlob:5, pieceBlob:5, pieceBlob:5, blobs:16, used:16\), bitset_states=32000\)' "$tmp_dir/gpuib_rep.log"; then
+  cat "$tmp_dir/gpuib_rep.log"
+  echo 'GpuItemB must be GPU ELIGIBLE with pieceBlob:5, blobs:16, used:16.' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuItemB.cfg" "$tmp_dir/GpuItemB.tla" > "$tmp_dir/gpuib_ok.log" 2>&1
+  if ! rg -q '786 distinct states found' "$tmp_dir/gpuib_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuib_ok.log"; then
+    cat "$tmp_dir/gpuib_ok.log"
+    echo 'GpuItemB must pass on GPU with 786 distinct states.' >&2
+    exit 1
+  fi
+fi
+
+# 35. Multi-blocker --gpu-report and --gpu-report=json / -json (Item C)
+cat <<'EOF' > "$tmp_dir/GpuMultiBlk.tla"
+---- MODULE GpuMultiBlk ----
+EXTENDS Naturals, Sequences
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Act1 == x < 3 /\ x' = Len(<<x, y>>) /\ y' = y
+Act2 == y < 3 /\ y' = Head(<<1, 2>>) /\ x' = x
+Next == Act1 \/ Act2
+Inv == Tail(<<1, 2>>) = <<2>>
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuMultiBlk.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+EOF
+set +e
+"$bin" --gpu-report -config "$tmp_dir/GpuMultiBlk.cfg" "$tmp_dir/GpuMultiBlk.tla" > "$tmp_dir/gpumb_rep.log" 2>&1
+mb_rc=$?
+"$bin" --gpu-report -json -config "$tmp_dir/GpuMultiBlk.cfg" "$tmp_dir/GpuMultiBlk.tla" > "$tmp_dir/gpumb_rep.json"
+mb_jrc=$?
+set -e
+if [ "$mb_rc" -ne 1 ] || [ "$mb_jrc" -ne 1 ]; then
+  echo "GpuMultiBlk must exit 1 (got plain=$mb_rc json=$mb_jrc)." >&2
+  exit 1
+fi
+if ! rg -q 'Blocker 1: unsupported operator call in Act1 at line 5' "$tmp_dir/gpumb_rep.log" || \
+   ! rg -q 'Blocker 2: unsupported operator call in Act2 at line 6' "$tmp_dir/gpumb_rep.log" || \
+   ! rg -q 'Blocker 3: unsupported operator call in Inv at line 8' "$tmp_dir/gpumb_rep.log"; then
+  cat "$tmp_dir/gpumb_rep.log"
+  echo 'GpuMultiBlk plain --gpu-report must list all 3 blockers.' >&2
+  exit 1
+fi
+if ! rg -q '"eligible":false.*"operator":"Act1","line":5.*"operator":"Act2","line":6.*"operator":"Inv","line":8' "$tmp_dir/gpumb_rep.json"; then
+  cat "$tmp_dir/gpumb_rep.json"
+  echo 'GpuMultiBlk --gpu-report -json must list all 3 blockers in JSON.' >&2
+  exit 1
+fi
+
 echo 'Upstream fixes regressions passed.'
