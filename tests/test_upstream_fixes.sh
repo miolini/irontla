@@ -653,6 +653,33 @@ if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:8\)' "$tmp_di
   exit 1
 fi
 
+# 13. Quantified tuple mixing function application and bound var (\E p \in 1..2 : d' = d \cup {<<f[s], p>>}) + LET.
+cat <<'EOF' > "$tmp_dir/GpuTupQuantFapp.tla"
+---- MODULE GpuTupQuantFapp ----
+EXTENDS Naturals
+VARIABLES s, f, d
+vars == <<s, f, d>>
+Init == s = 0 /\ f = [k \in 0..2 |-> k + 1] /\ d = {}
+Step == s < 3 /\ \E p \in 1..2 : LET v == f[s] IN s' = s + 1 /\ f' = f /\ d' = d \cup {<<v, p>>}
+Next == Step \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(Step)
+Inv == \A x \in d : x[1] >= 1 /\ x[1] <= 3 /\ x[2] >= 1 /\ x[2] <= 2
+Live == <>(s = 3)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuTupQuantFapp.cfg"
+SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuTupQuantFapp.cfg" "$tmp_dir/GpuTupQuantFapp.tla" > "$tmp_dir/gputqfa_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:64\)' "$tmp_dir/gputqfa_rep.log"; then
+  cat "$tmp_dir/gputqfa_rep.log"
+  echo 'GpuTupQuantFapp must infer s:4, f:3, d:64 and lower <<f[s], p>> + Inv x[1].' >&2
+  exit 1
+fi
+
 if [ -x ./build/irontla-gpu-runner ]; then
   "$bin" --gpu -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_ok.log" 2>&1
   if ! rg -q '4 distinct states found' "$tmp_dir/gputve_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputve_ok.log"; then
@@ -688,6 +715,12 @@ if [ -x ./build/irontla-gpu-runner ]; then
   if ! rg -q '4 distinct states found' "$tmp_dir/gputfa_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputfa_ok.log"; then
     cat "$tmp_dir/gputfa_ok.log"
     echo 'GpuTupFapp must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuTupQuantFapp.cfg" "$tmp_dir/GpuTupQuantFapp.tla" > "$tmp_dir/gputqfa_ok.log" 2>&1
+  if ! rg -q '15 distinct states found' "$tmp_dir/gputqfa_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputqfa_ok.log"; then
+    cat "$tmp_dir/gputqfa_ok.log"
+    echo 'GpuTupQuantFapp must pass hybrid GPU+CPU liveness with 15 distinct states.' >&2
     exit 1
   fi
 fi

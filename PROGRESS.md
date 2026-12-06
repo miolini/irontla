@@ -2,6 +2,15 @@
 
 Updated December 5, 2026.
 
+## GPU Quantified & `LET` Bound-Variable Range Tracking for Mixed Tuple Literals (`\E p \in 1..2 : d' = d \cup {<<f[s], p>>}`) (December 5, 2026)
+
+Closed the narrow quantified-tuple gap reported on `7b3403e` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **Quantifier & `LET` bound-variable range stack (`@g_gpu_bnd_*`):**
+   - Added a 16-entry scoped bound-variable range stack (`@g_gpu_bnd_cnt`, `@g_gpu_bnd_sym`, `@g_gpu_bnd_lo`, `@g_gpu_bnd_hi`) pushed/popped when `@gm_scan_ranges` traverses `AST_QUANT (20)` (`\E p \in D`, multi-bound `\E p, q \in D`) and `AST_LET (17)` (`LET v == expr IN body`).
+   - Wired `@gm_expr_range` (`id_chk_en`) to consult `@g_gpu_bnd_*` innermost-first so tuple/set literals mixing function applications, state variables, `LET` locals, and quantifier-bound variables (`\E p \in 1..2 : d' = d \cup {<<f[s], p>>}`, `LET v == f[s] IN d' = d \cup {<<v, p>>}`) expand their full tuple universe cleanly for `Inv == \A x \in d : x[1] = x[2]` and hybrid GPU+CPU liveness.
+2. **Validation:** Verified `TupQuantFapp` (catches violation on GPU), `TupQuantFappPass` (`30` gen / `15` distinct exact parity + `PROPERTY` + `WF_vars`), and `TupLetFapp` (`30` gen / `15` distinct exact parity), and added `GpuTupQuantFapp` (`s:4, f:3, f:3, f:3, d:64`, `15` distinct) to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU Tuple Components from Function Applications (`<<f[s], 1>>`) & Bound-Var Function-Def Span Inference (December 5, 2026)
 
 Closed the final narrow GPU gap reported on `c9d4ea9` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
