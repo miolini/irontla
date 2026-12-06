@@ -2,6 +2,19 @@
 
 Updated December 5, 2026.
 
+## GPU Parameterized Action Range Propagation, Non-Contiguous / Union Model-Value Domains, & General Function-Set Codomains (December 5, 2026)
+
+Resolved the model-specific residue reported on `a85ba06` (function mapping a small index set to a mixed model-value + sentinel codomain `Producers \cup {NONE}`, parameterized action `Deliver(i, p)` called inside `\E p \in Producers`, and `Inv == \A d \in delivered : d[1] = d[2]`) 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **Parameterized action call range propagation (`scan_call` in `@gm_scan_ranges`):**
+   - When `@gm_scan_ranges` encounters `AST_CALL (40)` (e.g. `Deliver(i, p)` inside `\E i \in 1..2, p \in Producers`), it now pushes each formal parameter's `@gm_expr_range(actual_arg)` onto `@g_gpu_bnd_*`, scans the callee body, and restores `@g_gpu_bnd_cnt`.
+2. **Non-contiguous & `BOP_CUP` domain resolution (`sq_set_fb` in `@gm_scan_ranges` + `do_cup` / `se_step` in `@gm_resolve_dom`):**
+   - Added `sq_set_fb` fallback in `scan_quant` collecting non-contiguous / union / set-var quantifier domains (such as `{p1, p2}` with enum IDs `{0, 2}` when a sentinel `none` is interned in between) into scratch slot `33` to derive `[min..max]`.
+   - Added short-circuiting `BOP_CUP (21)` (`Producers \cup {NONE}`) support in `@gm_resolve_dom` and guarded `do_se` (`se_chk_id` / `se_chk_bnd`) so state variables and quantifier/`LET` bound variables are never interned as model values.
+3. **General / non-contiguous function-set codomain checks (`bc_in_fs_sm` in `@gm_emit_i1`):**
+   - Extended `f \in [D -> C]` in `@gm_emit_i1` so non-contiguous or union codomains `C` lower via `@gm_emit_set_mask` + `@gm_emit_elem_bit` whenever `@gm_resolve_dom(C)` does not yield a single contiguous interval.
+4. **Validation:** Verified `MixedModel`, `MixedCfgSet`, `MixedNonContig` (non-contiguous enum order `p1=0, none=1, p2=2`), and `MixedPass` (`74` gen / `21` distinct exact parity + `TypeOK` + `Inv` + `PROPERTY Live` + `WF_vars`) and added `GpuMixedModel` to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU Quantified & `LET` Bound-Variable Range Tracking for Mixed Tuple Literals (`\E p \in 1..2 : d' = d \cup {<<f[s], p>>}`) (December 5, 2026)
 
 Closed the narrow quantified-tuple gap reported on `7b3403e` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):

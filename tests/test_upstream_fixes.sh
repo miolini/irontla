@@ -680,6 +680,40 @@ if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:64\)' "$tmp_d
   exit 1
 fi
 
+# 14. Mixed model-value set + sentinel (Producers \cup {NONE}), parameterized action Deliver(i, p),
+#     TypeOK in .cfg, Inv == \A d \in delivered : d[1] = d[2], and hybrid GPU+CPU liveness.
+cat <<'EOF' > "$tmp_dir/GpuMixedModel.tla"
+---- MODULE GpuMixedModel ----
+EXTENDS Naturals
+CONSTANTS Producers, NONE
+VARIABLES owner, delivered
+vars == <<owner, delivered>>
+TypeOK == owner \in [1..2 -> Producers \cup {NONE}]
+Init == owner = [i \in 1..2 |-> NONE] /\ delivered = {}
+Produce(i, p) == owner[i] = NONE /\ owner' = [owner EXCEPT ![i] = p] /\ delivered' = delivered
+Deliver(i, p) == owner[i] = p /\ owner' = owner /\ delivered' = delivered \cup {<<owner[i], p>>}
+Next == (\E i \in 1..2, p \in Producers : Produce(i, p) \/ Deliver(i, p)) \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(\E i \in 1..2, p \in Producers : Produce(i, p))
+Inv == \A d \in delivered : d[1] = d[2]
+Live == <>(owner[1] /= NONE)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuMixedModel.cfg"
+CONSTANT Producers = {p1, p2}
+CONSTANT NONE = none
+SPECIFICATION Spec
+INVARIANT TypeOK
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuMixedModel.cfg" "$tmp_dir/GpuMixedModel.tla" > "$tmp_dir/gpumm_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=3 \(owner:3, owner:3, delivered:64\)' "$tmp_dir/gpumm_rep.log"; then
+  cat "$tmp_dir/gpumm_rep.log"
+  echo 'GpuMixedModel must be GPU ELIGIBLE with owner:3, delivered:64.' >&2
+  exit 1
+fi
+
 if [ -x ./build/irontla-gpu-runner ]; then
   "$bin" --gpu -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_ok.log" 2>&1
   if ! rg -q '4 distinct states found' "$tmp_dir/gputve_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputve_ok.log"; then
@@ -721,6 +755,12 @@ if [ -x ./build/irontla-gpu-runner ]; then
   if ! rg -q '15 distinct states found' "$tmp_dir/gputqfa_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputqfa_ok.log"; then
     cat "$tmp_dir/gputqfa_ok.log"
     echo 'GpuTupQuantFapp must pass hybrid GPU+CPU liveness with 15 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuMixedModel.cfg" "$tmp_dir/GpuMixedModel.tla" > "$tmp_dir/gpumm_ok.log" 2>&1
+  if ! rg -q '21 distinct states found' "$tmp_dir/gpumm_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpumm_ok.log"; then
+    cat "$tmp_dir/gpumm_ok.log"
+    echo 'GpuMixedModel must pass hybrid GPU+CPU liveness with 21 distinct states.' >&2
     exit 1
   fi
 fi
