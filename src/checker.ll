@@ -12913,7 +12913,15 @@ pt_d1_int:
 pt_d1_done:
   %pt_v1 = phi ptr [ %pt_v1m, %pt_d1_m ], [ %pt_v1s, %pt_d1_s ], [ %pt_v1i, %pt_d1_int ]
   store ptr %pt_v1, ptr %pt_els, align 8
-  br i1 %pt_is_en2, label %pt_d2_en, label %pt_d2_int
+  br i1 %pt_is_en2, label %pt_d2_en, label %pt_d2_chk_rk
+pt_d2_chk_rk:
+  %pt_e2_isrk = icmp sge i64 %pt_e2, 8192
+  br i1 %pt_e2_isrk, label %pt_d2_rk, label %pt_d2_int
+pt_d2_rk:
+  %pt_e2_lo = and i64 %pt_e2, 8191
+  %pt_e2_key = or i64 %pt_e2_lo, 536870912
+  %pt_v2rk = call ptr @gpu_decode_scalar(ptr %arena, ptr null, i64 %pt_e2_key)
+  br label %pt_d2_done
 pt_d2_en:
   %pt_s2p = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %pt_e2
   %pt_s2 = load i32, ptr %pt_s2p, align 4
@@ -12931,7 +12939,7 @@ pt_d2_int:
   %pt_v2i = call ptr @val_make_int(ptr %arena, i64 %pt_e2)
   br label %pt_d2_done
 pt_d2_done:
-  %pt_v2 = phi ptr [ %pt_v2m, %pt_d2_m ], [ %pt_v2s, %pt_d2_s ], [ %pt_v2i, %pt_d2_int ]
+  %pt_v2 = phi ptr [ %pt_v2m, %pt_d2_m ], [ %pt_v2s, %pt_d2_s ], [ %pt_v2i, %pt_d2_int ], [ %pt_v2rk, %pt_d2_rk ]
   %pt_p1 = getelementptr inbounds [2 x ptr], ptr %pt_els, i64 0, i64 1
   store ptr %pt_v2, ptr %pt_p1, align 8
   %pt_seq = call ptr @val_make_seq(ptr %arena, ptr %pt_els, i64 2)
