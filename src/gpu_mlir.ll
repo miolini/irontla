@@ -69,6 +69,13 @@
 @g_gpu_loc_alias_var   = internal global [16 x i32] zeroinitializer, align 4
 @g_gpu_loc_alias_nxt   = internal global [16 x i32] zeroinitializer, align 4
 @g_gpu_slot_set_tup_k  = global [34 x i32] zeroinitializer, align 4
+@g_gpu_rec_tbl_cnt     = global i32 0, align 4
+@g_gpu_rec_tbl_key     = global [256 x i64] zeroinitializer, align 8
+@g_gpu_rec_tbl_nf      = global [256 x i32] zeroinitializer, align 4
+@g_gpu_rec_tbl_fsym    = global [1024 x i32] zeroinitializer, align 4
+@g_gpu_rec_tbl_vals    = global [1024 x i64] zeroinitializer, align 8
+@g_gpu_rec_tmp_fsym    = global [4 x i32] zeroinitializer, align 4
+@g_gpu_rec_tmp_vals    = global [4 x i64] zeroinitializer, align 8
 @g_gpu_slot_set_tup_vals = global [2176 x i64] zeroinitializer, align 8
 @g_gpu_loc_tup_k       = internal global [16 x i32] zeroinitializer, align 4
 @g_gpu_loc_tup_regs    = internal global [64 x i64] zeroinitializer, align 8
@@ -1053,6 +1060,64 @@ next:
   br label %loop
 miss:
   ret i64 -1
+}
+
+; Register a canonical record key and its (field_sym, val) pairs in the global record table
+define internal void @gm_rec_tbl_add(i64 %key, i32 %nf, ptr %fsyms, ptr %vals) {
+entry:
+  %ok1 = icmp sgt i32 %nf, 0
+  %ok2 = icmp sle i32 %nf, 4
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %chk, label %done
+chk:
+  %cnt32 = load i32, ptr @g_gpu_rec_tbl_cnt, align 4
+  %cnt = sext i32 %cnt32 to i64
+  br label %dl
+dl:
+  %i = phi i64 [ 0, %chk ], [ %ni, %dn ]
+  %dd = icmp sge i64 %i, %cnt
+  br i1 %dd, label %ins, label %ds
+ds:
+  %kp = getelementptr inbounds [256 x i64], ptr @g_gpu_rec_tbl_key, i64 0, i64 %i
+  %kv = load i64, ptr %kp, align 8
+  %eq = icmp eq i64 %kv, %key
+  br i1 %eq, label %done, label %dn
+dn:
+  %ni = add i64 %i, 1
+  br label %dl
+ins:
+  %fit = icmp slt i64 %cnt, 256
+  br i1 %fit, label %ins2, label %done
+ins2:
+  %nkp = getelementptr inbounds [256 x i64], ptr @g_gpu_rec_tbl_key, i64 0, i64 %cnt
+  store i64 %key, ptr %nkp, align 8
+  %nfp = getelementptr inbounds [256 x i32], ptr @g_gpu_rec_tbl_nf, i64 0, i64 %cnt
+  store i32 %nf, ptr %nfp, align 4
+  %base = shl i64 %cnt, 2
+  %nf64 = sext i32 %nf to i64
+  br label %fl
+fl:
+  %fi = phi i64 [ 0, %ins2 ], [ %nfi, %fs ]
+  %fd = icmp sge i64 %fi, %nf64
+  br i1 %fd, label %fin, label %fs
+fs:
+  %fsp = getelementptr inbounds i32, ptr %fsyms, i64 %fi
+  %fsv = load i32, ptr %fsp, align 4
+  %fvp = getelementptr inbounds i64, ptr %vals, i64 %fi
+  %fvv = load i64, ptr %fvp, align 8
+  %tidx = add i64 %base, %fi
+  %tfp = getelementptr inbounds [1024 x i32], ptr @g_gpu_rec_tbl_fsym, i64 0, i64 %tidx
+  %tvp = getelementptr inbounds [1024 x i64], ptr @g_gpu_rec_tbl_vals, i64 0, i64 %tidx
+  store i32 %fsv, ptr %tfp, align 4
+  store i64 %fvv, ptr %tvp, align 8
+  %nfi = add i64 %fi, 1
+  br label %fl
+fin:
+  %ncnt = add i32 %cnt32, 1
+  store i32 %ncnt, ptr @g_gpu_rec_tbl_cnt, align 4
+  br label %done
+done:
+  ret void
 }
 
 ; Fold an element of a finite set: int, bool (0/1), string (enum), or model-value ident (enum)
@@ -7420,6 +7485,8 @@ entry:
 leaf:
   %rhm = and i64 %acc_h, 536870911
   %rkey = or i64 %rhm, 536870912
+  %cnt_r32 = trunc i64 %cnt to i32
+  call void @gm_rec_tbl_add(i64 %rkey, i32 %cnt_r32, ptr @g_gpu_rec_tmp_fsym, ptr @g_gpu_rec_tmp_vals)
   %is_col = icmp ne i32 %collect, 0
   br i1 %is_col, label %leaf_col, label %leaf_bit
 leaf_col:
@@ -7478,6 +7545,15 @@ vloop:
   %vd = icmp sgt i64 %v, %dhi
   br i1 %vd, label %vdone, label %vstep
 vstep:
+  %idx_ok4 = icmp slt i64 %idx, 4
+  br i1 %idx_ok4, label %vstep_rec, label %vstep_h
+vstep_rec:
+  %rt_fp = getelementptr inbounds [4 x i32], ptr @g_gpu_rec_tmp_fsym, i64 0, i64 %idx
+  %rt_vp = getelementptr inbounds [4 x i64], ptr @g_gpu_rec_tmp_vals, i64 0, i64 %idx
+  store i32 %fs32, ptr %rt_fp, align 4
+  store i64 %v, ptr %rt_vp, align 8
+  br label %vstep_h
+vstep_h:
   %h1 = mul i64 %fs, 2654435761
   %h2 = mul i64 %v, 40503
   %h3 = xor i64 %h1, %h2
@@ -9743,7 +9819,7 @@ kf_id:
 kf_chk_fapp:
   ; Support function-of-records field read: f[idx].fld
   %fb_fa = icmp eq i32 %fbk, 36
-  br i1 %fb_fa, label %kf_fapp, label %fail
+  br i1 %fb_fa, label %kf_fapp, label %kf_rec_key
 kf_fapp:
   %p_kff0 = getelementptr inbounds %AstNode, ptr %fbase, i32 0, i32 5
   %kff0 = load ptr, ptr %p_kff0, align 8
@@ -9837,7 +9913,7 @@ kf_fapp_n:
   br label %kf_fapp_l
 kf_fapp_done:
   %kff_rok = icmp sge i64 %kf_acc, 0
-  br i1 %kff_rok, label %kf_fapp_ret, label %fail
+  br i1 %kff_rok, label %kf_fapp_ret, label %kf_rec_key
 kf_fapp_ret:
   ret i64 %kf_acc
 kf_sym:
@@ -9857,7 +9933,65 @@ kf_sym:
   %f_un_eff = load i32, ptr %kf_al_n, align 4
   %fslot = call i32 @gm_find_slot(ptr %ctx, i32 %fbs, i32 %fs)
   %fok = icmp sge i32 %fslot, 0
-  br i1 %fok, label %kf_rd, label %fail
+  br i1 %fok, label %kf_rd, label %kf_rec_key
+kf_rec_key:
+  ; Project field `fs` from a runtime canonical record key via @g_gpu_rec_tbl_*
+  %rk_cnt32 = load i32, ptr @g_gpu_rec_tbl_cnt, align 4
+  %rk_cnt = sext i32 %rk_cnt32 to i64
+  %rk_has = icmp sgt i64 %rk_cnt, 0
+  br i1 %rk_has, label %kf_rk_ev, label %fail
+kf_rk_ev:
+  %r_rkv = call i64 @gm_emit_i32(ptr %ctx, ptr %fc0, i32 %use_next)
+  %r_rkok = icmp sge i64 %r_rkv, 0
+  br i1 %r_rkok, label %kf_rk_l0, label %fail
+kf_rk_l0:
+  br label %kf_rk_l
+kf_rk_l:
+  %rki = phi i64 [ 0, %kf_rk_l0 ], [ %nrki, %kf_rk_n ]
+  %rk_acc = phi i64 [ -1, %kf_rk_l0 ], [ %nrk_acc, %kf_rk_n ]
+  %rkd = icmp sge i64 %rki, %rk_cnt
+  br i1 %rkd, label %kf_rk_done, label %kf_rk_s
+kf_rk_s:
+  %rk_nfp = getelementptr inbounds [256 x i32], ptr @g_gpu_rec_tbl_nf, i64 0, i64 %rki
+  %rk_nf32 = load i32, ptr %rk_nfp, align 4
+  %rk_nf = sext i32 %rk_nf32 to i64
+  %rk_base = shl i64 %rki, 2
+  br label %kf_rk_fl
+kf_rk_fl:
+  %rkf = phi i64 [ 0, %kf_rk_s ], [ %nrkf, %kf_rk_fn ]
+  %rkfd = icmp sge i64 %rkf, %rk_nf
+  br i1 %rkfd, label %kf_rk_n, label %kf_rk_fs
+kf_rk_fs:
+  %rk_fi = add i64 %rk_base, %rkf
+  %rk_fsp = getelementptr inbounds [1024 x i32], ptr @g_gpu_rec_tbl_fsym, i64 0, i64 %rk_fi
+  %rk_fsv = load i32, ptr %rk_fsp, align 4
+  %rk_feq = icmp eq i32 %rk_fsv, %fs
+  br i1 %rk_feq, label %kf_rk_hit, label %kf_rk_fn
+kf_rk_fn:
+  %nrkf = add i64 %rkf, 1
+  br label %kf_rk_fl
+kf_rk_hit:
+  %rk_kp = getelementptr inbounds [256 x i64], ptr @g_gpu_rec_tbl_key, i64 0, i64 %rki
+  %rk_key = load i64, ptr %rk_kp, align 8
+  %rk_vp = getelementptr inbounds [1024 x i64], ptr @g_gpu_rec_tbl_vals, i64 0, i64 %rk_fi
+  %rk_val = load i64, ptr %rk_vp, align 8
+  %r_rk_val = call i64 @gm_emit_const_i32(ptr %ctx, i64 %rk_val)
+  %rk_first = icmp slt i64 %rk_acc, 0
+  br i1 %rk_first, label %kf_rk_n, label %kf_rk_mux
+kf_rk_mux:
+  %r_rk_k = call i64 @gm_emit_const_i32(ptr %ctx, i64 %rk_key)
+  %r_rk_eq = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %r_rkv, i64 %r_rk_k, ptr @.g_t_i32)
+  %r_rk_sel = call i64 @gm_emit_select(ptr %ctx, i64 %r_rk_eq, i64 %r_rk_val, i64 %rk_acc, ptr @.g_t_i32)
+  br label %kf_rk_n
+kf_rk_n:
+  %nrk_acc = phi i64 [ %rk_acc, %kf_rk_fl ], [ %r_rk_val, %kf_rk_hit ], [ %r_rk_sel, %kf_rk_mux ]
+  %nrki = add i64 %rki, 1
+  br label %kf_rk_l
+kf_rk_done:
+  %rk_res_ok = icmp sge i64 %rk_acc, 0
+  br i1 %rk_res_ok, label %kf_rk_ret, label %fail
+kf_rk_ret:
+  ret i64 %rk_acc
 kf_rd:
   %fs64 = sext i32 %fslot to i64
   %f_unb = icmp ne i32 %f_un_eff, 0
@@ -14917,6 +15051,9 @@ do_op2:
   %ho = icmp ne i32 %ro, 0
   br i1 %ho, label %ret1, label %chk_ch
 chk_ch:
+  %is_leaf = icmp sle i32 %k, 7
+  br i1 %is_leaf, label %ret0, label %chk_ch2
+chk_ch2:
   %nd = add i32 %depth, 1
   %p0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %c0 = load ptr, ptr %p0, align 8
@@ -16963,6 +17100,7 @@ entry:
   call ptr @rt_memset(ptr @g_gpu_slot_d1_lo, i8 0, i64 256)
   call ptr @rt_memset(ptr @g_gpu_slot_rfld, i8 0, i64 128)
   call ptr @rt_memset(ptr @g_gpu_slot_set_tup_k, i8 0, i64 136)
+  store i32 0, ptr @g_gpu_rec_tbl_cnt, align 4
   call ptr @rt_memset(ptr @g_gpu_loc_tup_k, i8 0, i64 64)
   call ptr @rt_memset(ptr @g_gpu_loc_has_const, i8 0, i64 64)
   call ptr @rt_memset(ptr @g_gpu_loc_set_rem, i8 -1, i64 64)
