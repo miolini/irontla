@@ -892,4 +892,75 @@ if ! rg -q '"eligible":false.*"operator":"Act1","line":5.*"operator":"Act2","lin
   exit 1
 fi
 
+# 36. Fixed-domain function of sets (per-element bitmasks + hybrid GPU+CPU liveness)
+cat <<'EOF' > "$tmp_dir/GpuFuncSet.tla"
+---- MODULE GpuFuncSet ----
+EXTENDS Naturals, FiniteSets
+VARIABLES s, f
+Init == s = 1 /\ f = [i \in 1..2 |-> {}]
+Add == s \in 1..2 /\ f' = [f EXCEPT ![s] = @ \cup {1, 2}] /\ s' = IF s = 1 THEN 2 ELSE 1
+Rem == 1 \in f[s] /\ f' = [f EXCEPT ![s] = @ \ {1}] /\ s' = s
+ChkEq == f[s] = {2} /\ f' = [f EXCEPT ![s] = {}] /\ s' = s
+Next == Add \/ Rem \/ ChkEq
+Inv == f \in [1..2 -> SUBSET (1..2)] /\ Cardinality(f[s]) <= 2 /\ (\A x \in f[s] : x \in 1..2)
+Spec == Init /\ [][Next]_<<s, f>> /\ WF_<<s, f>>(Add)
+Live == <>(f[1] = {1, 2})
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuFuncSet.cfg"
+SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report=json -config "$tmp_dir/GpuFuncSet.cfg" "$tmp_dir/GpuFuncSet.tla" > "$tmp_dir/gpufs_rep.json"
+if ! rg -q '"eligible":true.*"bitset_states":32.*"name":"f\[0\]","span":4,"defaulted":false.*"name":"f\[1\]","span":4,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpufs_rep.json"; then
+  cat "$tmp_dir/gpufs_rep.json"
+  echo 'GpuFuncSet must be GPU ELIGIBLE with f[0]:4, f[1]:4.' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuFuncSet.cfg" "$tmp_dir/GpuFuncSet.tla" > "$tmp_dir/gpufs_ok.log" 2>&1
+  if ! rg -q '7 distinct states found' "$tmp_dir/gpufs_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpufs_ok.log"; then
+    cat "$tmp_dir/gpufs_ok.log"
+    echo 'GpuFuncSet must pass hybrid GPU+CPU liveness with 7 distinct states.' >&2
+    exit 1
+  fi
+fi
+
+# 37. Guard-bounded nested IF and multi-slot function EXCEPT counter span inference
+cat <<'EOF' > "$tmp_dir/GpuGuardIf.tla"
+---- MODULE GpuGuardIf ----
+EXTENDS Naturals
+VARIABLES waitT, waitT2, waitF, mode
+Init == waitT = 0 /\ waitT2 = 0 /\ waitF = [i \in 1..2 |-> 0] /\ mode = 0
+Tick ==
+  /\ waitT' = IF waitT < 3 THEN waitT + 1 ELSE waitT
+  /\ waitT2' = IF mode = 1 THEN 0 ELSE IF waitT2 < 3 THEN waitT2 + 1 ELSE waitT2
+  /\ waitF' = [waitF EXCEPT ![1] = IF @ < 3 THEN @ + 1 ELSE @]
+  /\ mode' = IF mode = 0 THEN 1 ELSE 0
+Reset == waitT' = 0 /\ waitT2' = 0 /\ waitF' = [i \in 1..2 |-> 0] /\ mode' = 0
+Next == Tick \/ Reset
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuGuardIf.cfg"
+INIT Init
+NEXT Next
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report=json -config "$tmp_dir/GpuGuardIf.cfg" "$tmp_dir/GpuGuardIf.tla" > "$tmp_dir/gpugif_rep.json"
+if ! rg -q '"eligible":true.*"bitset_states":512.*"name":"waitT","span":4,"defaulted":false.*"name":"waitT2","span":4,"defaulted":false.*"name":"waitF\[0\]","span":4,"defaulted":false.*"name":"waitF\[1\]","span":4,"defaulted":false' "$tmp_dir/gpugif_rep.json"; then
+  cat "$tmp_dir/gpugif_rep.json"
+  echo 'GpuGuardIf must infer span 4 (defaulted:false) for waitT, waitT2, waitF[0], waitF[1].' >&2
+  exit 1
+fi
+if [ -x ./build/irontla-gpu-runner ]; then
+  "$bin" --gpu -config "$tmp_dir/GpuGuardIf.cfg" "$tmp_dir/GpuGuardIf.tla" > "$tmp_dir/gpugif_ok.log" 2>&1
+  if ! rg -q '5 distinct states found' "$tmp_dir/gpugif_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpugif_ok.log"; then
+    cat "$tmp_dir/gpugif_ok.log"
+    echo 'GpuGuardIf must pass on GPU with 5 distinct states.' >&2
+    exit 1
+  fi
+fi
+
 echo 'Upstream fixes regressions passed.'

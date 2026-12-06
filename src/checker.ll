@@ -12927,6 +12927,115 @@ nf:
   ret i64 0
 }
 
+define internal i64 @gpu_find_func_slot_idx(i32 %vsym, i64 %dom_val, i64 %snv) {
+entry:
+  br label %lp
+lp:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %snv
+  br i1 %done, label %nf, label %step
+step:
+  %vp = getelementptr inbounds [32 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %i
+  %vs = load i32, ptr %vp, align 4
+  %fp = getelementptr inbounds [32 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %i
+  %fs = load i32, ptr %fp, align 4
+  %m1 = icmp eq i32 %vs, %vsym
+  %m2 = icmp slt i32 %fs, 0
+  %m = and i1 %m1, %m2
+  br i1 %m, label %chk_dv, label %next
+chk_dv:
+  %neg = sub i32 0, %fs
+  %k32 = sub i32 %neg, 1
+  %k64 = sext i32 %k32 to i64
+  %dlp = getelementptr inbounds [32 x i64], ptr @g_gpu_last_dlo, i64 0, i64 %i
+  %dlo = load i64, ptr %dlp, align 8
+  %dv = add i64 %dlo, %k64
+  %dm = icmp eq i64 %dv, %dom_val
+  br i1 %dm, label %hit, label %next
+hit:
+  ret i64 %i
+next:
+  %ni = add i64 %i, 1
+  br label %lp
+nf:
+  ret i64 -1
+}
+
+define internal ptr @gpu_decode_set_slot(ptr %arena, i64 %slot_idx, i64 %mask) {
+entry:
+  %cp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 %slot_idx
+  %cnt32 = load i32, ptr %cp, align 4
+  %cnt = sext i32 %cnt32 to i64
+  %enp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_set_is_enum, i64 0, i64 %slot_idx
+  %env = load i32, ptr %enp, align 4
+  %isen = icmp ne i32 %env, 0
+  %base = shl i64 %slot_idx, 4
+  %els = alloca [16 x ptr], align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %k = phi i64 [ 0, %entry ], [ %nk, %next ]
+  %d = icmp sge i64 %i, %cnt
+  br i1 %d, label %done, label %step
+step:
+  %bit = shl i64 1, %i
+  %andv = and i64 %mask, %bit
+  %has = icmp ne i64 %andv, 0
+  br i1 %has, label %add, label %next
+add:
+  %idx = add i64 %base, %i
+  %tkp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 %slot_idx
+  %tk32 = load i32, ptr %tkp, align 4
+  %istup = icmp sgt i32 %tk32, 0
+  br i1 %istup, label %mk_tup, label %mk_sc
+mk_tup:
+  %tk = sext i32 %tk32 to i64
+  %tbase = shl i64 %idx, 2
+  %tels = alloca [4 x ptr], align 8
+  br label %tl
+tl:
+  %tc = phi i64 [ 0, %mk_tup ], [ %ntc, %ts ]
+  %td = icmp sge i64 %tc, %tk
+  br i1 %td, label %tfin, label %ts
+ts:
+  %ti = add i64 %tbase, %tc
+  %tvp = getelementptr inbounds [2176 x i64], ptr @g_gpu_slot_set_tup_vals, i64 0, i64 %ti
+  %tv = load i64, ptr %tvp, align 8
+  %tvi = call ptr @val_make_int(ptr %arena, i64 %tv)
+  %tp = getelementptr inbounds [4 x ptr], ptr %tels, i64 0, i64 %tc
+  store ptr %tvi, ptr %tp, align 8
+  %ntc = add i64 %tc, 1
+  br label %tl
+tfin:
+  %vseq = call ptr @val_make_seq(ptr %arena, ptr %tels, i64 %tk)
+  br label %put
+mk_sc:
+  %ep = getelementptr inbounds [544 x i64], ptr @g_gpu_slot_set_elems, i64 0, i64 %idx
+  %ev = load i64, ptr %ep, align 8
+  br i1 %isen, label %mk_str, label %mk_int
+mk_str:
+  %sp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %ev
+  %sym = load i32, ptr %sp, align 4
+  %vs2 = call ptr @val_make_str(ptr %arena, i32 %sym)
+  br label %put
+mk_int:
+  %vi = call ptr @val_make_int(ptr %arena, i64 %ev)
+  br label %put
+put:
+  %val = phi ptr [ %vseq, %tfin ], [ %vs2, %mk_str ], [ %vi, %mk_int ]
+  %dst = getelementptr inbounds [16 x ptr], ptr %els, i64 0, i64 %k
+  store ptr %val, ptr %dst, align 8
+  %k1 = add i64 %k, 1
+  br label %next
+next:
+  %nk = phi i64 [ %k, %step ], [ %k1, %put ]
+  %ni = add i64 %i, 1
+  br label %loop
+done:
+  %sv = call ptr @val_make_set(ptr %arena, ptr %els, i64 %k)
+  ret ptr %sv
+}
+
 define internal i64 @gpu_find_func_slot_val(i32 %vsym, i64 %dom_val, ptr %slot_vals, i64 %snv) {
 entry:
   br label %lp
@@ -13071,7 +13180,7 @@ do_fn:
   %fkvs = alloca [16 x %KVEntry], align 8
   br label %floop
 floop:
-  %fi = phi i64 [ 0, %do_fn ], [ %nfi, %fstep ]
+  %fi = phi i64 [ 0, %do_fn ], [ %nfi, %fstep_put ]
   %fd = icmp sge i64 %fi, %flen
   br i1 %fd, label %fdone, label %fstep
 fstep:
@@ -13080,8 +13189,27 @@ fstep:
   %fk = load ptr, ptr %fk_p, align 8
   %fv_t = load ptr, ptr %fv_p, align 8
   %domv = call i64 @gpu_key_to_dom_val(ptr %fk)
-  %fsv = call i64 @gpu_find_func_slot_val(i32 %vsym, i64 %domv, ptr %slot_vals, i64 %snv)
-  %fdv = call ptr @gpu_decode_scalar(ptr %arena, ptr %fv_t, i64 %fsv)
+  %fsl = call i64 @gpu_find_func_slot_idx(i32 %vsym, i64 %domv, i64 %snv)
+  %fsl_ok = icmp sge i64 %fsl, 0
+  br i1 %fsl_ok, label %fstep_val, label %fstep_zero
+fstep_zero:
+  %fdv0 = call ptr @gpu_decode_scalar(ptr %arena, ptr %fv_t, i64 0)
+  br label %fstep_put
+fstep_val:
+  %fsv_p = getelementptr inbounds [32 x i64], ptr %slot_vals, i64 0, i64 %fsl
+  %fsv = load i64, ptr %fsv_p, align 8
+  %f_isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %fsl
+  %f_isv = load i32, ptr %f_isp, align 4
+  %f_isset = icmp ne i32 %f_isv, 0
+  br i1 %f_isset, label %fstep_set, label %fstep_sc
+fstep_set:
+  %fdv_s = call ptr @gpu_decode_set_slot(ptr %arena, i64 %fsl, i64 %fsv)
+  br label %fstep_put
+fstep_sc:
+  %fdv_c = call ptr @gpu_decode_scalar(ptr %arena, ptr %fv_t, i64 %fsv)
+  br label %fstep_put
+fstep_put:
+  %fdv = phi ptr [ %fdv0, %fstep_zero ], [ %fdv_s, %fstep_set ], [ %fdv_c, %fstep_sc ]
   %dfk_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 0
   %dfv_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 1
   store ptr %fk, ptr %dfk_p, align 8
@@ -13203,15 +13331,34 @@ do_seq:
   %sels = alloca [16 x ptr], align 8
   br label %sloop
 sloop:
-  %si = phi i64 [ 0, %do_seq ], [ %nsi, %sstep ]
+  %si = phi i64 [ 0, %do_seq ], [ %nsi, %sstep_put ]
   %sd = icmp sge i64 %si, %slen
   br i1 %sd, label %sdone, label %sstep
 sstep:
   %st_p = getelementptr inbounds ptr, ptr %sdata, i64 %si
   %st_t = load ptr, ptr %st_p, align 8
   %sdom = add i64 %si, 1
-  %ssv = call i64 @gpu_find_func_slot_val(i32 %vsym, i64 %sdom, ptr %slot_vals, i64 %snv)
-  %sdv = call ptr @gpu_decode_scalar(ptr %arena, ptr %st_t, i64 %ssv)
+  %ssl = call i64 @gpu_find_func_slot_idx(i32 %vsym, i64 %sdom, i64 %snv)
+  %ssl_ok = icmp sge i64 %ssl, 0
+  br i1 %ssl_ok, label %sstep_val, label %sstep_zero
+sstep_zero:
+  %sdv0 = call ptr @gpu_decode_scalar(ptr %arena, ptr %st_t, i64 0)
+  br label %sstep_put
+sstep_val:
+  %ssv_p = getelementptr inbounds [32 x i64], ptr %slot_vals, i64 0, i64 %ssl
+  %ssv = load i64, ptr %ssv_p, align 8
+  %s_isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %ssl
+  %s_isv = load i32, ptr %s_isp, align 4
+  %s_isset = icmp ne i32 %s_isv, 0
+  br i1 %s_isset, label %sstep_set, label %sstep_sc
+sstep_set:
+  %sdv_s = call ptr @gpu_decode_set_slot(ptr %arena, i64 %ssl, i64 %ssv)
+  br label %sstep_put
+sstep_sc:
+  %sdv_c = call ptr @gpu_decode_scalar(ptr %arena, ptr %st_t, i64 %ssv)
+  br label %sstep_put
+sstep_put:
+  %sdv = phi ptr [ %sdv0, %sstep_zero ], [ %sdv_s, %sstep_set ], [ %sdv_c, %sstep_sc ]
   %ds_p = getelementptr inbounds [16 x ptr], ptr %sels, i64 0, i64 %si
   store ptr %sdv, ptr %ds_p, align 8
   %nsi = add i64 %si, 1

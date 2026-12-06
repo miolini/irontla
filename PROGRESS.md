@@ -666,3 +666,18 @@ Eliminated the remaining combinatorial `Init`/`CHOOSE`/`ASSUME` bottlenecks and 
 - **Validation**:
   - `make all-targets && make gpu && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).
   - All **10/10** regression suites PASS (`test_all_gaps.sh` 22/22, `test_corpus_sweep.sh` 15/15, `test_dropin.sh` 25/25, `test_examples_full.sh`, `test_final_gaps.sh` 13/13, `test_issue1.sh`, `test_liveness_oom.sh` 2/2, `test_smt.sh` 9/9, `test_stability.sh` 19/19, `test_upstream_fixes.sh` including new `GpuItemA`, `GpuItemB`, `GpuMultiBlk`, and `--gpu-report=json` / `-json` regressions).
+
+## GPU Fixed-Domain Function-of-Sets, Recursive Guard-Bounded `IF` Span Inference, & Supported-Subset Table (`src/gpu_mlir.ll`, `src/checker.ll`, `README.md`)
+
+- **Fixed-domain function-of-sets bitmask lowering (`src/gpu_mlir.ll`, `src/checker.ll`)**:
+  - Lowered fixed-domain functions whose elements are sets (`Init: f = [i \in 1..2 |-> {}]` or `f \in [D -> SUBSET S]`) to per-element `i32` bitmasks sharing a common universe across all slots of `f`.
+  - Added `@gm_find_fapp_slot`, `AST_FUNC_APP` (`36`) and `AST_AT` (`6`, `@` inside `EXCEPT`) support to `@gm_is_set_expr`, `@gm_find_set_ref_slot`, and `@gm_emit_set_mask`; wired set-mask emission into `ab_eq_fdef`, `exs_fn_upd` (`[f EXCEPT ![s] = @ \cup {x}]` / `@ \ {x}`), `gm_emit_func_eq`, and `bc_in_fs_sm` (`f \in [D -> SUBSET S]`).
+  - Updated `bc_set_cmp` to compare scalar sets over the union universe in scratch slot `32` so `f[s] = {1}` never false-matches `{}` when `1` is not in `f`'s reachable universe.
+  - Added `@gpu_find_func_slot_idx` and `@gpu_decode_set_slot` in `src/checker.ll` (for both `VAL_FUNC` and `VAL_SEQ` 1-based functions) so hybrid GPU+CPU liveness reconstructs authentic `VAL_SET` elements (`FuncSet` exact 7 distinct states parity on GPU + hybrid liveness).
+- **Recursive guard-bounded `IF`/`CASE`/function-`EXCEPT` span inference (`src/gpu_mlir.ll`)**:
+  - Replaced flat `IF` checking in `@gm_check_conj_guards` with recursive `@gm_guard_check_rhs` + `@gm_is_self_ref`, handling nested `IF` (`IF mode = 1 THEN 0 ELSE IF waitT2 < 3 THEN waitT2 + 1 ELSE waitT2`), swapped `>=`/`>` guards, `CASE` arms, and multi-slot function `EXCEPT`/`FUNC_DEF` counters (`[waitF EXCEPT ![1] = IF @ < 3 THEN @ + 1 ELSE @]`). Reduced `WaitT` bitset from `32,768` (`3` defaulted slots) to `512` (`0` defaulted slots).
+- **Documented GPU Supported-Subset Table (`README.md`)**:
+  - Added a construct-by-construct Supported / Unsupported table covering state limits, scalar/constant values, sets/tuple sets, functions/records/tuples, quantifiers/control flow, span inference, `.cfg` directives, and `--gpu-report` / `--gpu-report=json` schema stability.
+- **Validation**:
+  - `make all-targets && make gpu && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).
+  - All 9 core regression suites PASS (including new `GpuFuncSet` and `GpuGuardIf` regressions in `tests/test_upstream_fixes.sh`).
