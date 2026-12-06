@@ -681,3 +681,19 @@ Eliminated the remaining combinatorial `Init`/`CHOOSE`/`ASSUME` bottlenecks and 
 - **Validation**:
   - `make all-targets && make gpu && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).
   - All 9 core regression suites PASS (including new `GpuFuncSet` and `GpuGuardIf` regressions in `tests/test_upstream_fixes.sh`).
+
+## GPU `RECURSIVE` Operator Unrolling, Multi-Slot `IF` Assignments, & `tests/gpu_corpus/` Harness (`src/gpu_mlir.ll`, `tests/gpu_corpus/`, `Makefile`)
+
+- **`RECURSIVE` operator unrolling (`src/gpu_mlir.ll`)**:
+  - Tracked compile-time constant local parameter values (`@g_gpu_loc_has_const` / `@g_gpu_loc_const_val`), remaining finite-set cardinality bounds (`@g_gpu_loc_set_rem`, decremented on `S \ {x}`), and recursion depth (`@g_gpu_call_depth`, max 16) in `@gm_bind_call_args` and `@gm_fold_int`.
+  - Added `@gm_fold_cond_static` and wired it into `k_if` of `@gm_emit_i32`, `@gm_emit_i1`, and `@gm_emit_set_mask` so `IF cond THEN T ELSE E` statically prunes dead branches whenever `cond` folds to constant `TRUE`/`FALSE` or `S = {}` with `set_rem == 0`.
+  - Supports both constant-argument recursion (`RECURSIVE F(_)`, `F(n) == IF n = 0 THEN 0 ELSE 1 + F(n - 1)`, `F(3)`) and dynamic finite-set `CHOOSE` fold recursion (`RECURSIVE SumSet(_)`, `SumSet(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN x + SumSet(S \ {x})`, called on dynamic sets like `f[s]`).
+- **Multi-slot `IF` assignment (`ab_eq_ms_if` & `@gm_track_func_rhs`, `src/gpu_mlir.ll`)**:
+  - Lowered `f' = IF cond THEN fn1 ELSE fn2` (e.g. `f' = IF f[s] = {} THEN f ELSE f` or `f' = IF f[s] = {} THEN [f EXCEPT ![s] = {1, 2}] ELSE f`) into `scf.if` dispatching each branch through `@gm_emit_action_one`, and updated `@gm_track_func_rhs` to recurse into both `IF` branches.
+- **Dedicated GPU Regression Corpus Harness (`tests/gpu_corpus/`, `tests/test_gpu_corpus.sh`, `Makefile`)**:
+  - Added `tests/gpu_corpus/` with `README.md`, `RecAndIf` (`eligible=true`, `bitset_states=512`, `distinct=5`, GPU==CPU), `SeqUnsupported` (`eligible=false`, `rc=1`), and `make test-gpu-corpus`.
+  - Documented stable `--gpu-report` / `--gpu-report=json` exit codes (`0` = eligible, `1` = ineligible) and updated the GPU Supported-Subset table in `README.md`.
+- **Validation**:
+  - `make test-gpu-corpus`: 2/2 PASS (`RecAndIf` GPU==CPU 5 distinct, `SeqUnsupported` rc=1).
+  - `bash tests/test_upstream_fixes.sh`: PASS.
+  - `make all-targets && make test-runtime && make verify-ir`: all 22 `.ll` modules pass `verify-ir`, all 6 `no_std` targets build with **0 undefined libc/CRT symbols**, `test-runtime` PASS (`cnt=150001`).

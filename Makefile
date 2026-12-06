@@ -174,5 +174,8 @@ $(GPU_RUNNER): gpu/irontla_gpu_runner.ll
 
 gpu: $(GPU_RUNNER)
 
+test-gpu-corpus: $(BIN)
+	bash tests/test_gpu_corpus.sh
+
 clean:
 	rm -rf $(BUILD_DIR)
