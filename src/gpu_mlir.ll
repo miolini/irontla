@@ -17389,7 +17389,8 @@ ab_fd_eval1d:
 ab_fd_ev_set:
   %fdi32 = trunc i64 %fdi to i32
   %r_fdv_set = call i64 @gm_emit_set_mask(ptr %ctx, ptr %fdbody, i32 0, i32 %fdi32)
-  br label %ab_fd_ev_join
+  %fdv_sok = icmp sge i64 %r_fdv_set, 0
+  br i1 %fdv_sok, label %ab_fd_ev_join, label %ab_fd_ev_sc
 ab_fd_ev_sc:
   %r_fdv_sc = call i64 @gm_emit_i32(ptr %ctx, ptr %fdbody, i32 0)
   br label %ab_fd_ev_join
@@ -17695,7 +17696,8 @@ exs_fn_ev_set:
   store i32 %efi32, ptr @g_gpu_at_set_slot, align 4
   %r_ef_nv_s = call i64 @gm_emit_set_mask(ptr %ctx, ptr %spv_f, i32 0, i32 %efi32)
   store i32 %old_at_sl, ptr @g_gpu_at_set_slot, align 4
-  br label %exs_fn_ev_join
+  %ef_sok = icmp sge i64 %r_ef_nv_s, 0
+  br i1 %ef_sok, label %exs_fn_ev_join, label %exs_fn_ev_sc
 exs_fn_ev_sc:
   %ef_rfp2 = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_rfld, i64 0, i64 %efi
   %ef_rfs2 = load i32, ptr %ef_rfp2, align 4
@@ -18077,7 +18079,38 @@ ab_in_chk_fset:
 ab_in_fset:
   %p_fsc_in = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 6
   %fsc_in = load ptr, ptr %p_fsc_in, align 8
-  ; Collect exact finite codomain elements into scratch slot 32 to handle non-contiguous enum sets (e.g. {"NO", "YES"})
+  ; Check for f \in [D -> SUBSET S]: each slot loops 0 .. (1 << |S|) - 1
+  %fsc_ink = load i32, ptr %fsc_in, align 4
+  %fsc_in_un = icmp eq i32 %fsc_ink, 10
+  br i1 %fsc_in_un, label %ab_in_fset_sub, label %ab_in_fset_col
+ab_in_fset_sub:
+  %fsc_uop = getelementptr inbounds %AstNode, ptr %fsc_in, i32 0, i32 1
+  %fsc_uo = load i32, ptr %fsc_uop, align 4
+  %fsc_iss = icmp eq i32 %fsc_uo, 3
+  br i1 %fsc_iss, label %ab_in_fset_sub2, label %ab_in_fset_col
+ab_in_fset_sub2:
+  %fsc_sc0p = getelementptr inbounds %AstNode, ptr %fsc_in, i32 0, i32 5
+  %fsc_sc0 = load ptr, ptr %fsc_sc0p, align 8
+  %fs_sub_cp = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 128
+  store i32 0, ptr %fs_sub_cp, align 4
+  %fs_sub_tk = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 128
+  store i32 0, ptr %fs_sub_tk, align 4
+  call void @gm_collect_const_set_into(ptr %ctx, ptr %fsc_sc0, i32 128, i32 0)
+  %fs_scnt32 = load i32, ptr %fs_sub_cp, align 4
+  %fs_scnt = sext i32 %fs_scnt32 to i64
+  %fs_s1 = icmp sge i64 %fs_scnt, 1
+  %fs_s2 = icmp sle i64 %fs_scnt, 8
+  %fs_sok = and i1 %fs_s1, %fs_s2
+  br i1 %fs_sok, label %ab_in_fset_sub3, label %fail
+ab_in_fset_sub3:
+  %fs_pow = shl i64 1, %fs_scnt
+  %fs_shi = sub i64 %fs_pow, 1
+  %r_fs_slo = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %r_fs_shi = call i64 @gm_emit_const_i32(ptr %ctx, i64 %fs_shi)
+  %r_fsl_sub = call i64 @gm_emit_func_in_loops(ptr %ctx, i32 %ivs, i64 0, i64 %r_fs_slo, i64 %r_fs_shi, ptr %rest, i64 %r_idx, i64 %r_cnt, i32 %is_init, i64 %gen_in)
+  ret i64 %r_fsl_sub
+ab_in_fset_col:
+  ; Collect exact finite codomain elements into scratch slot 128 to handle non-contiguous enum sets (e.g. {"NO", "YES"})
   %fs_cp32 = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 128
   store i32 0, ptr %fs_cp32, align 4
   %fs_tk32 = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 128
