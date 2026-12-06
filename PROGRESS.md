@@ -2,6 +2,17 @@
 
 Updated December 5, 2026.
 
+## GPU Tuple Components from Function Applications (`<<f[s], 1>>`) & Bound-Var Function-Def Span Inference (December 5, 2026)
+
+Closed the final narrow GPU gap reported on `c9d4ea9` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **Function-application, record-field, primed, and conditional range resolution (`@gm_expr_range`):**
+   - Extended `@gm_expr_range` to handle `AST_FUNC_APP (36)` (`f[s]`, `f'[s]` — union `[min..max]` across all slots of `f`), `AST_FIELD (32)` (`r.fld`, `r'.fld`), `AST_PRIME (5)`, and `AST_IF (14)` (`IF c THEN a ELSE b`), with Pass 3 (`@g_gpu_scan_pass == 2`) defaulted `[0..15]` fallback strictly scoped to post-`.cfg SPAN` set/tuple universe expansion (never widening unguarded dynamic scalars during Pass 2 range propagation).
+   - Routed `ke_fold` fallback in `@gm_collect_const_set_into` to `ke_chk_sv` so scalar set literals containing function applications or arithmetic (`d' = d \cup {f[s]}`, `d' = d \cup {s + 1}`) expand automatically alongside tuple literals (`d' = d \cup {<<f[s], 1>>}`).
+2. **Bound-variable `AST_FUNC_DEF` span inference (`@gm_track_func_rhs`):**
+   - Extended `do_fdef` in `@gm_track_func_rhs` to iterate bound variable `k \in D` for `[k \in 0..2 |-> k]` / `[k \in 0..2 |-> k + 1]`, inferring exact tight spans (`f:3, f:3, f:3`) without `TypeOK`.
+3. **Validation:** Verified 5 probes (`TupFapp`, `TupFappDyn`, `TupFappMut` with hybrid GPU+CPU liveness, `SetFapp`, and `TupFappFail` `EC=12`) with exact GPU/CPU parity and added `GpuTupFapp` (`s:4, f:3, f:3, f:3, d:8`, `4` distinct, `PROPERTY` + `WF_vars`) to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU Runtime-Built Tuple Indexing & Guard-Bounded / Multi-Slot Function `Init` Span Inference (December 5, 2026)
 
 Implemented both remaining user-reported GPU items 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
