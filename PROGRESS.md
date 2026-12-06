@@ -2,6 +2,24 @@
 
 Updated December 5, 2026.
 
+## GPU Complete Construct Matrix: 2D Functions/Tuples, Sets of Sets/Records, & Bounded String Concatenation (December 5, 2026)
+
+Implemented all 5 remaining construct-matrix items (2.3–2.7 from the user's consolidated inventory) 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **Sets of sets (2.5) & sets of records (2.6) (`@gm_fold_elem` + `k_fold_key` in `@gm_emit_i32`):**
+   - Folded constant finite set literals (`{}`, `{1}`, `{1, 2}`) to canonical order-independent bitmask keys (`0x40000000 | mask`) and constant record literals (`[a |-> 1]`) to order-independent canonical keys (`0x20000000 | hash`), enabling `f = {{}}`, `f' = f \cup {{1}}`, `{} \in f`, `f' = f \cup {[a |-> 1]}`, and `Cardinality(f)`.
+2. **2D functions of functions (2.4) & tuples of tuples (2.3) (`@gm_find_var_2d_dom`, `expand_2d`, `kfa_2d`, `ab_fd_eval2d`, `ab_tup_2d`):**
+   - Added 2D slot flattening (`@g_gpu_slot_d1_lo`, `@g_gpu_slot_d2_lo`, `@g_gpu_slot_d2_len`, up to `|D1| * |D2| <= 16` slots) supporting `f = [i \in 1..2 |-> [j \in 1..2 |-> expr]]`, `f = <<<<1, 2>>>>`, dynamic `f[i][j]` indexing, and per-element span tracking in `@gm_track_func_rhs`.
+3. **Bounded string concatenation (2.7) (`@gm_concat_enum_str` + `k_bin_cat` in `@gm_emit_i32`):**
+   - Lowered `BOP_CONCAT (25)` (`f \o "lit"`) via compile-time reachable-string pre-interning (up to 4 expansion rounds / 16 enum strings / 32 bytes) and a branch-free `arith.select` enum lookup table.
+4. **Validation:**
+   - Added 5 positive corpus specs (`FuncOfFuncs`, `SetOfRecords`, `SetOfSets`, `StringConcat`, `TupleOfTuples`) and replaced `SetOfSetsUnsupported` with `SymmetryUnsupported` in `tests/gpu_corpus/`.
+   - `make test-gpu-corpus`: **15 passed, 0 failed** (all 14 positive specs verified exact GPU == CPU distinct-state parity).
+   - `bash tests/test_upstream_fixes.sh`: **PASS**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+
 ## GPU `RECURSIVE` on `.cfg` Constant Sets, `Cardinality(DOMAIN x)` Fast-Paths, & `LAMBDA` / Higher-Order Operators (December 5, 2026)
 
 Closed the top-priority blocker (2.1) and two additional construct items (2.2, 2.8) from the user's consolidated inventory at `b8baa0c`, 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):

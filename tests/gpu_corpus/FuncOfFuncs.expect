@@ -1,0 +1,4 @@
+eligible=true
+max_bitset_states=1024
+distinct=3
+exit=0
