@@ -88,6 +88,9 @@
 @g_gpu_slot_set_is_enum = external global [128 x i32]
 @g_gpu_slot_set_tup_k  = external global [130 x i32]
 @g_gpu_slot_set_tup_vals = external global [8320 x i64]
+@g_gpu_slot_d1_lo      = external global [128 x i64]
+@g_gpu_slot_d2_lo      = external global [128 x i64]
+@g_gpu_slot_d2_len     = external global [128 x i64]
 
 declare i32 @llvm.cttz.i32(i32, i1)
 declare ptr @rt_memset(ptr, i8, i64)
@@ -13245,7 +13248,83 @@ fstep:
   %domv = call i64 @gpu_key_to_dom_val(ptr %fk)
   %fvt_tag = load i32, ptr %fv_t, align 4
   %fvt_is_rec = icmp eq i32 %fvt_tag, 6
-  br i1 %fvt_is_rec, label %fstep_frec, label %fstep_norm
+  br i1 %fvt_is_rec, label %fstep_frec, label %fstep_chk_2d
+fstep_chk_2d:
+  %fvt_is_fn = icmp eq i32 %fvt_tag, 7
+  br i1 %fvt_is_fn, label %fstep_2d, label %fstep_norm
+fstep_2d:
+  %p_f2len = getelementptr inbounds %Val, ptr %fv_t, i32 0, i32 3
+  %f2len = load i64, ptr %p_f2len, align 8
+  %p_f2data = getelementptr inbounds %Val, ptr %fv_t, i32 0, i32 5
+  %f2data = load ptr, ptr %p_f2data, align 8
+  %f2kvs = alloca [16 x %KVEntry], align 8
+  br label %f2_loop
+f2_loop:
+  %f2j = phi i64 [ 0, %fstep_2d ], [ %nf2j, %f2_put ]
+  %f2d = icmp sge i64 %f2j, %f2len
+  br i1 %f2d, label %f2_done, label %f2_step
+f2_step:
+  %f2k_p = getelementptr inbounds %KVEntry, ptr %f2data, i64 %f2j, i32 0
+  %f2v_p = getelementptr inbounds %KVEntry, ptr %f2data, i64 %f2j, i32 1
+  %f2k = load ptr, ptr %f2k_p, align 8
+  %f2v_t = load ptr, ptr %f2v_p, align 8
+  %domv2 = call i64 @gpu_key_to_dom_val(ptr %f2k)
+  br label %f2_sl_l
+f2_sl_l:
+  %f2si = phi i64 [ 0, %f2_step ], [ %nf2si, %f2_sl_n ]
+  %f2sd = icmp sge i64 %f2si, %snv
+  br i1 %f2sd, label %f2_sl_z, label %f2_sl_s
+f2_sl_s:
+  %f2s_vp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %f2si
+  %f2s_vs = load i32, ptr %f2s_vp, align 4
+  %f2s_fp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %f2si
+  %f2s_fs = load i32, ptr %f2s_fp, align 4
+  %f2s_lp = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d2_len, i64 0, i64 %f2si
+  %f2s_dl = load i64, ptr %f2s_lp, align 8
+  %f2s_m1 = icmp eq i32 %f2s_vs, %vsym
+  %f2s_m2 = icmp slt i32 %f2s_fs, 0
+  %f2s_m3 = icmp sgt i64 %f2s_dl, 0
+  %f2s_m12 = and i1 %f2s_m1, %f2s_m2
+  %f2s_m = and i1 %f2s_m12, %f2s_m3
+  br i1 %f2s_m, label %f2_sl_chk, label %f2_sl_n
+f2_sl_chk:
+  %f2s_neg = sub i32 0, %f2s_fs
+  %f2s_fl32 = sub i32 %f2s_neg, 1
+  %f2s_fl = sext i32 %f2s_fl32 to i64
+  %f2s_k1 = sdiv i64 %f2s_fl, %f2s_dl
+  %f2s_k2 = srem i64 %f2s_fl, %f2s_dl
+  %f2s_1p = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d1_lo, i64 0, i64 %f2si
+  %f2s_1lo = load i64, ptr %f2s_1p, align 8
+  %f2s_2p = getelementptr inbounds [128 x i64], ptr @g_gpu_slot_d2_lo, i64 0, i64 %f2si
+  %f2s_2lo = load i64, ptr %f2s_2p, align 8
+  %f2s_v1 = add i64 %f2s_1lo, %f2s_k1
+  %f2s_v2 = add i64 %f2s_2lo, %f2s_k2
+  %f2s_h1 = icmp eq i64 %f2s_v1, %domv
+  %f2s_h2 = icmp eq i64 %f2s_v2, %domv2
+  %f2s_hit = and i1 %f2s_h1, %f2s_h2
+  br i1 %f2s_hit, label %f2_sl_hit, label %f2_sl_n
+f2_sl_n:
+  %nf2si = add i64 %f2si, 1
+  br label %f2_sl_l
+f2_sl_z:
+  %f2dv0 = call ptr @gpu_decode_scalar(ptr %arena, ptr %f2v_t, i64 0)
+  br label %f2_put
+f2_sl_hit:
+  %f2_svp = getelementptr inbounds [128 x i64], ptr %slot_vals, i64 0, i64 %f2si
+  %f2_sv = load i64, ptr %f2_svp, align 8
+  %f2dv1 = call ptr @gpu_decode_scalar(ptr %arena, ptr %f2v_t, i64 %f2_sv)
+  br label %f2_put
+f2_put:
+  %f2dv = phi ptr [ %f2dv0, %f2_sl_z ], [ %f2dv1, %f2_sl_hit ]
+  %df2k_p = getelementptr inbounds [16 x %KVEntry], ptr %f2kvs, i64 0, i64 %f2j, i32 0
+  %df2v_p = getelementptr inbounds [16 x %KVEntry], ptr %f2kvs, i64 0, i64 %f2j, i32 1
+  store ptr %f2k, ptr %df2k_p, align 8
+  store ptr %f2dv, ptr %df2v_p, align 8
+  %nf2j = add i64 %f2j, 1
+  br label %f2_loop
+f2_done:
+  %fdv_2d = call ptr @val_make_func(ptr %arena, ptr %f2kvs, i64 %f2len)
+  br label %fstep_put
 fstep_frec:
   %p_frlen = getelementptr inbounds %Val, ptr %fv_t, i32 0, i32 3
   %frlen = load i64, ptr %p_frlen, align 8
@@ -13335,7 +13414,7 @@ fstep_sc:
   %fdv_c = call ptr @gpu_decode_scalar(ptr %arena, ptr %fv_t, i64 %fsv)
   br label %fstep_put
 fstep_put:
-  %fdv = phi ptr [ %fdv0, %fstep_zero ], [ %fdv_s, %fstep_set ], [ %fdv_c, %fstep_sc ], [ %fdv_fr, %fr_done ]
+  %fdv = phi ptr [ %fdv0, %fstep_zero ], [ %fdv_s, %fstep_set ], [ %fdv_c, %fstep_sc ], [ %fdv_fr, %fr_done ], [ %fdv_2d, %f2_done ]
   %dfk_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 0
   %dfv_p = getelementptr inbounds [16 x %KVEntry], ptr %fkvs, i64 0, i64 %fi, i32 1
   store ptr %fk, ptr %dfk_p, align 8
