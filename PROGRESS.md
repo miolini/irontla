@@ -2,6 +2,31 @@
 
 Updated December 5, 2026.
 
+## GPU Bounded Sequences, `CHOOSE` in `RECURSIVE`, Record State Literals, `DOMAIN f`, `^`, & `--gpu-report=json` `product_ok`/`construct_blockers` (December 5, 2026)
+
+Implemented the full GPU construct & diagnostics batch reported against `d1fe2e8` 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`, `src/checker.ll`):
+
+1. **`CHOOSE` inside `RECURSIVE` operator bodies (`bc_set_cmp` in `src/gpu_mlir.ll`):**
+   - Added an empty-set fast-path (`S = {}` / `{} = S`) and `sc_r_cand == 32` guard in `bc_set_cmp` so `IF T = {} THEN 0 ELSE LET x == CHOOSE e \in T : TRUE IN x + CSum(T \ {x})` never wipes scratch slot `32` during `CSum(1..3)` unrolling.
+2. **Flat record state literals (`Init == f = [a |-> 0, b |-> 1]`, `f.a`, `[f EXCEPT !.a = e]`):**
+   - Extended `@gm_resolve_rec_set`, `@gm_find_var_rec_set`, `expand_rec` (`fstep_lit`), `@gm_track_func_rhs` (`do_rec_fn`), and `@gm_emit_action_one` (`ab_eq_rec`) to support `AST_RECORD (30)` alongside `AST_REC_SET (31)`.
+   - Fixed `exs_s2` in `ab_eq_except` to match parser-emitted `AST_STR (3)` field paths in `[f EXCEPT !.a = e]` as well as `AST_FIELD (32)`.
+3. **`DOMAIN f` on fixed-domain state functions & integer exponentiation (`^`):**
+   - Added `@gm_find_func_dom_bounds` and wired `UOP_DOMAIN (5)` into `@gm_resolve_dom`, `@gm_is_set_expr`, `@gm_collect_const_set_into`, and `@gm_emit_set_mask` (`k_un_dom` -> `rng_mask`) so `Cardinality(DOMAIN f)` and `i \in DOMAIN f` lower natively on GPU.
+   - Added `BOP_EXP (16)` (`a ^ b`) in both `@gm_fold_int` and `@gm_emit_i32` (5-bit branch-free square-and-multiply for `0 <= b <= 31`).
+4. **Bounded sequences as GPU state (`q = <<>>`, `Append`, `Len`, `Head`, `Tail`, `q[i]`, `q = <<>>` / `q /= <<>>`):**
+   - Added `@gm_find_var_seq_init` and `@gm_infer_seq_cap` in `@gm_init_slots`, expanding `q = <<>>` into `q.len` (`fld_sym = -100`, tight span `0..L`) plus `L` 1-based element slots (`fld_sym = -1..-L`, `dlo = 1`, `L` inferred from `Len(q) < C` / `<= C`, default 4, cap 8).
+   - Lowered `Len(q)` and `Head(q)` in `@gm_emit_i32` (`k_call`), `q = <<>>` / `q /= <<>>` in `@gm_emit_func_eq`, `q' = Append(q, v)` and `q' = Tail(q)` in `@gm_emit_action_one`, element span tracking in `@gm_track_func_rhs`, and bounded-sequence `VAL_SEQ` reconstruction in `src/checker.ll` (`@gpu_find_slot_idx` + `do_seq`).
+5. **`--gpu-report=json` `"product_ok"` & `"construct_blockers"` split:**
+   - Added `"product_ok": true|false` and `"construct_blockers": [...]` to `--gpu-report=json` while keeping all existing keys (`eligible`, `bitset_states`, `reason`, `slots`, `blockers`) and exit codes (`0` = eligible, `1` = ineligible) 100% backwards-compatible.
+6. **Validation:**
+   - Added 4 positive corpus specs (`BoundedSeq`, `DomainAndPow`, `RecChooseSum`, `RecordState`) and replaced `SeqUnsupported` with `SetOfSetsUnsupported` in `tests/gpu_corpus/`.
+   - `make test-gpu-corpus`: **7 passed, 0 failed** (all positive specs verified exact GPU == CPU distinct-state parity).
+   - `bash tests/test_upstream_fixes.sh`: **PASS**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+
 ## GPU Parameterized Action Range Propagation, Non-Contiguous / Union Model-Value Domains, & General Function-Set Codomains (December 5, 2026)
 
 Resolved the model-specific residue reported on `a85ba06` (function mapping a small index set to a mixed model-value + sentinel codomain `Producers \cup {NONE}`, parameterized action `Deliver(i, p)` called inside `\E p \in Producers`, and `Inv == \A d \in delivered : d[1] = d[2]`) 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
