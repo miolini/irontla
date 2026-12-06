@@ -553,12 +553,12 @@ fi
 cat <<'EOF' > "$tmp_dir/GpuSpanProbe.tla"
 ---- MODULE GpuSpanProbe ----
 EXTENDS Naturals
-VARIABLES fixed, mode, arr, dyn_unb
-Init == fixed = 0 /\ mode = "idle" /\ arr = [k \in 1..2 |-> 0] /\ dyn_unb = 0
+VARIABLES fixed, mode, arr, dyn_if, unb
+Init == fixed = 0 /\ mode = "idle" /\ arr = [k \in 1..2 |-> 0] /\ dyn_if = 0 /\ unb = 0
 Step ==
-  \/ (mode = "idle" /\ mode' = "run" /\ UNCHANGED <<fixed, arr, dyn_unb>>)
-  \/ (mode = "run" /\ mode' = "done" /\ arr' = [arr EXCEPT ![1] = IF @ < 3 THEN @ + 1 ELSE @] /\ dyn_unb' = (IF dyn_unb < 2 THEN dyn_unb + 1 ELSE dyn_unb) /\ UNCHANGED fixed)
-  \/ UNCHANGED <<fixed, mode, arr, dyn_unb>>
+  \/ (mode = "idle" /\ mode' = "run" /\ UNCHANGED <<fixed, arr, dyn_if, unb>>)
+  \/ (mode = "run" /\ mode' = "done" /\ arr' = [arr EXCEPT ![1] = IF @ < 3 THEN @ + 1 ELSE @] /\ dyn_if' = (IF dyn_if < 2 THEN dyn_if + 1 ELSE dyn_if) /\ unb' = unb + 1 /\ UNCHANGED fixed)
+  \/ UNCHANGED <<fixed, mode, arr, dyn_if, unb>>
 Next == Step
 Inv == \A k \in 1..2 : arr[k] <= 3
 ====
@@ -570,9 +570,59 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSpanProbe.cfg" "$tmp_dir/GpuSpanProbe.tla" > "$tmp_dir/gpusp_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(fixed:1, mode:3, arr:5, arr:5, dyn_unb:16\[default\]\)' "$tmp_dir/gpusp_rep.log"; then
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=6 \(fixed:1, mode:3, arr:5, arr:5, dyn_if:3, unb:16\[default\]\)' "$tmp_dir/gpusp_rep.log"; then
   cat "$tmp_dir/gpusp_rep.log"
-  echo 'GpuSpanProbe must infer fixed:1, mode:3, arr:5, arr:5 and tag dyn_unb:16[default].' >&2
+  echo 'GpuSpanProbe must infer fixed:1, mode:3, arr:5, arr:5, dyn_if:3 and tag unb:16[default].' >&2
+  exit 1
+fi
+
+# 11. Runtime-built tuple indexing in Inv/liveness + guard-bounded counter & multi-slot Init span propagation.
+cat <<'EOF' > "$tmp_dir/GpuTupInvLive.tla"
+---- MODULE GpuTupInvLive ----
+EXTENDS Naturals
+VARIABLES s, d
+vars == <<s, d>>
+Init == s = 0 /\ d = {}
+Step == s < 3 /\ s' = s + 1 /\ d' = d \cup {<<s, s>>}
+Next == Step \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(Step)
+Inv == \A x \in d : x[1] = x[2]
+Live == <>(s = 3)
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuTupInvLive.cfg"
+SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Live
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuTupInvLive.cfg" "$tmp_dir/GpuTupInvLive.tla" > "$tmp_dir/gputil_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:4, d:16\)' "$tmp_dir/gputil_rep.log"; then
+  cat "$tmp_dir/gputil_rep.log"
+  echo 'GpuTupInvLive must infer s:4, d:16 and lower \A x \in d : x[1] = x[2].' >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$tmp_dir/GpuInitSpan.tla"
+---- MODULE GpuInitSpan ----
+EXTENDS Naturals
+VARIABLES nextId, gOf, done
+Init == nextId = 0 /\ gOf = [i \in 1..2 |-> 0] /\ done = FALSE
+Alloc(i) == nextId < 3 /\ nextId' = nextId + 1 /\ gOf' = [gOf EXCEPT ![i] = nextId] /\ done' = TRUE
+Next == (\E i \in 1..2 : Alloc(i)) \/ UNCHANGED <<nextId, gOf, done>>
+Inv == \A i \in 1..2 : gOf[i] <= nextId
+====
+EOF
+cat <<'EOF' > "$tmp_dir/GpuInitSpan.cfg"
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+"$bin" --gpu-report -config "$tmp_dir/GpuInitSpan.cfg" "$tmp_dir/GpuInitSpan.tla" > "$tmp_dir/gpuis_rep.log" 2>&1
+if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(nextId:4, gOf:4, gOf:4, done:2\)' "$tmp_dir/gpuis_rep.log"; then
+  cat "$tmp_dir/gpuis_rep.log"
+  echo 'GpuInitSpan must infer nextId:4, gOf:4, gOf:4, done:2 without TypeOK.' >&2
   exit 1
 fi
 
@@ -593,6 +643,18 @@ if [ -x ./build/irontla-gpu-runner ]; then
   if ! rg -q '3 distinct states found' "$tmp_dir/gpusp_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusp_ok.log"; then
     cat "$tmp_dir/gpusp_ok.log"
     echo 'GpuSpanProbe must pass on GPU with 3 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuTupInvLive.cfg" "$tmp_dir/GpuTupInvLive.tla" > "$tmp_dir/gputil_ok.log" 2>&1
+  if ! rg -q '4 distinct states found' "$tmp_dir/gputil_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputil_ok.log"; then
+    cat "$tmp_dir/gputil_ok.log"
+    echo 'GpuTupInvLive must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
+    exit 1
+  fi
+  "$bin" --gpu -config "$tmp_dir/GpuInitSpan.cfg" "$tmp_dir/GpuInitSpan.tla" > "$tmp_dir/gpuis_ok.log" 2>&1
+  if ! rg -q '8 distinct states found' "$tmp_dir/gpuis_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuis_ok.log"; then
+    cat "$tmp_dir/gpuis_ok.log"
+    echo 'GpuInitSpan must pass on GPU with 8 distinct states.' >&2
     exit 1
   fi
 fi

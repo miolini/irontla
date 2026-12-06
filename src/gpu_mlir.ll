@@ -71,6 +71,11 @@
 @g_gpu_slot_cmin       = internal global [32 x i64] zeroinitializer, align 8
 @g_gpu_slot_cmax       = internal global [32 x i64] zeroinitializer, align 8
 @g_gpu_slot_has_subset = internal global [32 x i32] zeroinitializer, align 4
+@g_gpu_scan_pass       = internal global i32 0, align 4
+@g_gpu_slot_gbad       = internal global [32 x i32] zeroinitializer, align 4
+@g_gpu_slot_ghas       = internal global [32 x i32] zeroinitializer, align 4
+@g_gpu_slot_gmin       = internal global [32 x i64] zeroinitializer, align 8
+@g_gpu_slot_gmax       = internal global [32 x i64] zeroinitializer, align 8
 @.gm_d_def             = private unnamed_addr constant [10 x i8] c"[default]\00"
 @.g_card_s             = private unnamed_addr constant [12 x i8] c"Cardinality\00"
 @.g_nm_edges           = private unnamed_addr constant [13 x i8] c"edges_kernel\00"
@@ -1509,6 +1514,83 @@ fail:
   ret i32 0
 }
 
+; Check if an expression references at most one scalar state variable.
+; Updates *io_sym with that variable's sym_id (initialized to 0 by caller).
+; Returns 0 if constant, 1 if single scalar state var, 2 if multi-var or unsupported.
+define internal i32 @gm_expr_find_var(ptr %ctx, ptr %node, ptr %io_sym) {
+entry:
+  %n0 = icmp eq ptr %node, null
+  br i1 %n0, label %ret_bad, label %sw
+sw:
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %ret_bad [
+    i32 1,  label %ret_c
+    i32 2,  label %ret_c
+    i32 3,  label %ret_c
+    i32 7,  label %ret_c
+    i32 4,  label %k_id
+    i32 10, label %k_un
+    i32 11, label %k_bin
+  ]
+k_id:
+  %ps = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %ps, align 4
+  %cv_p = alloca i64, align 8
+  %fc = call i32 @gm_find_const(ptr %ctx, i32 %sym, ptr %cv_p)
+  %hfc = icmp ne i32 %fc, 0
+  br i1 %hfc, label %ret_c, label %id_chk_v
+id_chk_v:
+  %vidx = call i32 @gm_find_slot(ptr %ctx, i32 %sym, i32 0)
+  %is_v = icmp sge i32 %vidx, 0
+  br i1 %is_v, label %id_v, label %id_chk_en
+id_v:
+  %vi64 = sext i32 %vidx to i64
+  %isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %vi64
+  %isv = load i32, ptr %isp, align 4
+  %not_s = icmp eq i32 %isv, 0
+  br i1 %not_s, label %id_v2, label %ret_bad
+id_v2:
+  %cur = load i32, ptr %io_sym, align 4
+  %is0 = icmp eq i32 %cur, 0
+  br i1 %is0, label %id_set, label %id_cmp
+id_set:
+  store i32 %sym, ptr %io_sym, align 4
+  ret i32 1
+id_cmp:
+  %same = icmp eq i32 %cur, %sym
+  br i1 %same, label %ret_1, label %ret_bad
+id_chk_en:
+  %fe = call i64 @gm_find_enum(ptr %ctx, i32 %sym)
+  %hfe = icmp sge i64 %fe, 0
+  br i1 %hfe, label %ret_c, label %ret_bad
+k_un:
+  %pc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %pc0, align 8
+  %ru = call i32 @gm_expr_find_var(ptr %ctx, ptr %c0, ptr %io_sym)
+  ret i32 %ru
+k_bin:
+  %pl = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %bl = load ptr, ptr %pl, align 8
+  %pr = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %brn = load ptr, ptr %pr, align 8
+  %rl = call i32 @gm_expr_find_var(ptr %ctx, ptr %bl, ptr %io_sym)
+  %bad_l = icmp sge i32 %rl, 2
+  br i1 %bad_l, label %ret_bad, label %k_bin_r
+k_bin_r:
+  %rr = call i32 @gm_expr_find_var(ptr %ctx, ptr %brn, ptr %io_sym)
+  %bad_r = icmp sge i32 %rr, 2
+  br i1 %bad_r, label %ret_bad, label %k_bin_ok
+k_bin_ok:
+  %any1 = or i32 %rl, %rr
+  ret i32 %any1
+ret_c:
+  ret i32 0
+ret_1:
+  ret i32 1
+ret_bad:
+  ret i32 2
+}
+
 ; =============================================================================
 ; Range & Literal Inference Pass (for Direct Bitset Sizing)
 ; =============================================================================
@@ -2061,7 +2143,12 @@ chk_r_dotdot:
   %vs = load i32, ptr %p_vs, align 4
   %vidx = call i32 @gm_find_slot(ptr %ctx, i32 %vs, i32 0)
   %is_v = icmp sge i32 %vidx, 0
-  br i1 %is_v, label %chk_set_assign, label %recurse_ch
+  br i1 %is_v, label %chk_set_assign, label %chk_func_assign
+chk_func_assign:
+  br i1 %is_eq, label %chk_fa_track, label %recurse_ch
+chk_fa_track:
+  call void @gm_track_func_rhs(ptr %ctx, i32 %vs, ptr %r)
+  br label %recurse_ch
 chk_set_assign:
   ; Check v = set_expr / v' = set_expr / v \subseteq S
   br i1 %is_set_chk, label %chk_sa2, label %chk_sub_in
@@ -2182,7 +2269,21 @@ chk_stut:
   %ps = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 1
   %sym = load i32, ptr %ps, align 4
   %is_self = icmp eq i32 %sym, %vsym
-  br i1 %is_self, label %done, label %try_fold
+  br i1 %is_self, label %done, label %chk_id_const
+chk_id_const:
+  %icv_p = alloca i64, align 8
+  %ifc = call i32 @gm_find_const(ptr %ctx, i32 %sym, ptr %icv_p)
+  %ihfc = icmp ne i32 %ifc, 0
+  br i1 %ihfc, label %upd_id_c, label %chk_id_enum
+upd_id_c:
+  %icv = load i64, ptr %icv_p, align 8
+  br label %upd_do
+chk_id_enum:
+  %ife = call i64 @gm_find_enum(ptr %ctx, i32 %sym)
+  %ihfe = icmp sge i64 %ife, 0
+  br i1 %ihfe, label %upd_id_e, label %try_erng
+upd_id_e:
+  br label %upd_do
 chk_if:
   %is_if = icmp eq i32 %k, 14
   br i1 %is_if, label %do_if, label %chk_case
@@ -2229,9 +2330,27 @@ try_fold:
   %fv_p = alloca i64, align 8
   %fok = call i32 @gm_fold_elem(ptr %ctx, ptr %rhs, ptr %fv_p)
   %fb = icmp ne i32 %fok, 0
-  br i1 %fb, label %upd_c, label %mark_dyn
+  br i1 %fb, label %upd_c, label %try_erng
+try_erng:
+  %sp_p2 = load i32, ptr @g_gpu_scan_pass, align 4
+  %is_p2 = icmp ne i32 %sp_p2, 0
+  br i1 %is_p2, label %try_erng2, label %mark_dyn
+try_erng2:
+  %elo_p = alloca i64, align 8
+  %ehi_p = alloca i64, align 8
+  %eok = call i32 @gm_expr_range(ptr %ctx, ptr %rhs, ptr %elo_p, ptr %ehi_p)
+  %eb = icmp ne i32 %eok, 0
+  br i1 %eb, label %upd_rng, label %mark_dyn
+upd_rng:
+  %elo_v = load i64, ptr %elo_p, align 8
+  %ehi_v = load i64, ptr %ehi_p, align 8
+  br label %upd_do
 upd_c:
   %fv = load i64, ptr %fv_p, align 8
+  br label %upd_do
+upd_do:
+  %u_lo = phi i64 [ %fv, %upd_c ], [ %elo_v, %upd_rng ], [ %icv, %upd_id_c ], [ %ife, %upd_id_e ]
+  %u_hi = phi i64 [ %fv, %upd_c ], [ %ehi_v, %upd_rng ], [ %icv, %upd_id_c ], [ %ife, %upd_id_e ]
   %hcp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_has_c, i64 0, i64 %vi64
   %hc = load i32, ptr %hcp, align 4
   %mn_p = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_cmin, i64 0, i64 %vi64
@@ -2239,23 +2358,714 @@ upd_c:
   %had = icmp ne i32 %hc, 0
   br i1 %had, label %upd_merge, label %upd_init
 upd_init:
-  store i64 %fv, ptr %mn_p, align 8
-  store i64 %fv, ptr %mx_p, align 8
+  store i64 %u_lo, ptr %mn_p, align 8
+  store i64 %u_hi, ptr %mx_p, align 8
   store i32 1, ptr %hcp, align 4
   ret void
 upd_merge:
   %old_mn = load i64, ptr %mn_p, align 8
   %old_mx = load i64, ptr %mx_p, align 8
-  %lt = icmp slt i64 %fv, %old_mn
-  %gt = icmp sgt i64 %fv, %old_mx
-  %new_mn = select i1 %lt, i64 %fv, i64 %old_mn
-  %new_mx = select i1 %gt, i64 %fv, i64 %old_mx
+  %lt = icmp slt i64 %u_lo, %old_mn
+  %gt = icmp sgt i64 %u_hi, %old_mx
+  %new_mn = select i1 %lt, i64 %u_lo, i64 %old_mn
+  %new_mx = select i1 %gt, i64 %u_hi, i64 %old_mx
   store i64 %new_mn, ptr %mn_p, align 8
   store i64 %new_mx, ptr %mx_p, align 8
   ret void
 mark_dyn:
   %dp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_dyn, i64 0, i64 %vi64
   store i32 1, ptr %dp, align 4
+  ret void
+done:
+  ret void
+}
+
+; Track constant/bounded-RHS assignments across all slots of a multi-slot function variable (f = [i \in D |-> body], f' = [f EXCEPT ![i] = val]).
+define internal void @gm_track_func_rhs(ptr %ctx, i32 %vsym, ptr %rhs) {
+entry:
+  %n0 = icmp eq ptr %rhs, null
+  br i1 %n0, label %done, label %chk_ms
+chk_ms:
+  %p_nv = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 4
+  %nv = load i32, ptr %p_nv, align 4
+  %nv64 = sext i32 %nv to i64
+  %rk = load i32, ptr %rhs, align 4
+  ; Ignore pure stutter f' = f
+  %is_id = icmp eq i32 %rk, 4
+  br i1 %is_id, label %chk_stut, label %loop_init
+chk_stut:
+  %ps = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 1
+  %rs = load i32, ptr %ps, align 4
+  %is_self = icmp eq i32 %rs, %vsym
+  br i1 %is_self, label %done, label %loop_init
+loop_init:
+  br label %sl_l
+sl_l:
+  %i = phi i64 [ 0, %loop_init ], [ %ni, %sl_n ]
+  %d = icmp sge i64 %i, %nv64
+  br i1 %d, label %done, label %sl_s
+sl_s:
+  %vp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 25, i64 %i
+  %v = load i32, ptr %vp, align 4
+  %m = icmp eq i32 %v, %vsym
+  br i1 %m, label %sl_hit, label %sl_n
+sl_hit:
+  %i32 = trunc i64 %i to i32
+  %is_fdef = icmp eq i32 %rk, 34
+  br i1 %is_fdef, label %do_fdef, label %chk_exc
+do_fdef:
+  %pb = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 5
+  %body = load ptr, ptr %pb, align 8
+  call void @gm_track_const_rhs(ptr %ctx, i32 %i32, i32 %vsym, ptr %body, i32 0)
+  br label %sl_n
+chk_exc:
+  %is_exc = icmp eq i32 %rk, 37
+  br i1 %is_exc, label %do_exc, label %do_dyn
+do_exc:
+  %pit = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 8
+  %it = load ptr, ptr %pit, align 8
+  %pcnt = getelementptr inbounds %AstNode, ptr %rhs, i32 0, i32 9
+  %cnt = load i64, ptr %pcnt, align 8
+  br label %ex_l
+ex_l:
+  %ei = phi i64 [ 0, %do_exc ], [ %nei, %ex_s ]
+  %ed = icmp sge i64 %ei, %cnt
+  br i1 %ed, label %sl_n, label %ex_s
+ex_s:
+  %up = getelementptr inbounds ptr, ptr %it, i64 %ei
+  %un = load ptr, ptr %up, align 8
+  %p_uv = getelementptr inbounds %AstNode, ptr %un, i32 0, i32 5
+  %uv = load ptr, ptr %p_uv, align 8
+  call void @gm_track_const_rhs(ptr %ctx, i32 %i32, i32 %vsym, ptr %uv, i32 0)
+  %nei = add i64 %ei, 1
+  br label %ex_l
+do_dyn:
+  %dp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_dyn, i64 0, i64 %i
+  store i32 1, ptr %dp, align 4
+  br label %sl_n
+sl_n:
+  %ni = add i64 %i, 1
+  br label %sl_l
+done:
+  ret void
+}
+
+; Helper: merge [lo..hi] into g_gpu_slot_gmin/gmax[vidx] and mark g_gpu_slot_ghas[vidx] = 1
+define internal void @gm_guard_merge(i32 %vidx, i64 %lo, i64 %hi) {
+entry:
+  %vi64 = sext i32 %vidx to i64
+  %hp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_ghas, i64 0, i64 %vi64
+  %hv = load i32, ptr %hp, align 4
+  %mnp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_gmin, i64 0, i64 %vi64
+  %mxp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_gmax, i64 0, i64 %vi64
+  %had = icmp ne i32 %hv, 0
+  br i1 %had, label %merge, label %init
+init:
+  store i64 %lo, ptr %mnp, align 8
+  store i64 %hi, ptr %mxp, align 8
+  store i32 1, ptr %hp, align 4
+  ret void
+merge:
+  %omn = load i64, ptr %mnp, align 8
+  %omx = load i64, ptr %mxp, align 8
+  %lt = icmp slt i64 %lo, %omn
+  %gt = icmp sgt i64 %hi, %omx
+  %nmn = select i1 %lt, i64 %lo, i64 %omn
+  %nmx = select i1 %gt, i64 %hi, i64 %omx
+  store i64 %nmn, ptr %mnp, align 8
+  store i64 %nmx, ptr %mxp, align 8
+  ret void
+}
+
+; Flatten a conjunction into up to 32 conjuncts in %arr (updating *%cnt_p)
+define internal void @gm_flatten_and(ptr %ctx, ptr %node, ptr %arr, ptr %cnt_p, i32 %depth) {
+entry:
+  %n0 = icmp eq ptr %node, null
+  %d0 = icmp sgt i32 %depth, 8
+  %c0 = load i64, ptr %cnt_p, align 8
+  %full = icmp sge i64 %c0, 32
+  %s1 = or i1 %n0, %d0
+  %stop = or i1 %s1, %full
+  br i1 %stop, label %done, label %sw
+sw:
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %push [
+    i32 4,  label %k_id
+    i32 11, label %k_bin
+    i32 12, label %k_andl
+    i32 17, label %k_let
+    i32 20, label %k_quant
+    i32 40, label %k_call
+  ]
+k_id:
+  %ps = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %ps, align 4
+  %pmod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
+  %mod = load ptr, ptr %pmod, align 8
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %hop = icmp ne ptr %op, null
+  br i1 %hop, label %k_id2, label %push
+k_id2:
+  %pnp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
+  %np = load i64, ptr %pnp, align 8
+  %is0 = icmp eq i64 %np, 0
+  br i1 %is0, label %k_id3, label %push
+k_id3:
+  %pob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %pob, align 8
+  %nd = add i32 %depth, 1
+  call void @gm_flatten_and(ptr %ctx, ptr %ob, ptr %arr, ptr %cnt_p, i32 %nd)
+  ret void
+k_call:
+  %pcs = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %csym = load i32, ptr %pcs, align 4
+  %pcmod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
+  %cmod = load ptr, ptr %pcmod, align 8
+  %cop = call ptr @module_find_op(ptr %cmod, i32 %csym)
+  %hcop = icmp ne ptr %cop, null
+  br i1 %hcop, label %k_call2, label %push
+k_call2:
+  %pcob = getelementptr inbounds %AstNode, ptr %cop, i32 0, i32 5
+  %cob = load ptr, ptr %pcob, align 8
+  %ndc = add i32 %depth, 1
+  call void @gm_flatten_and(ptr %ctx, ptr %cob, ptr %arr, ptr %cnt_p, i32 %ndc)
+  ret void
+k_let:
+  %plb = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %lb = load ptr, ptr %plb, align 8
+  %ndl = add i32 %depth, 1
+  call void @gm_flatten_and(ptr %ctx, ptr %lb, ptr %arr, ptr %cnt_p, i32 %ndl)
+  ret void
+k_quant:
+  %pqk = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %qk = load i32, ptr %pqk, align 4
+  %is_ex = icmp eq i32 %qk, 2
+  br i1 %is_ex, label %k_q2, label %push
+k_q2:
+  %pqb = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %qb = load ptr, ptr %pqb, align 8
+  %ndq = add i32 %depth, 1
+  call void @gm_flatten_and(ptr %ctx, ptr %qb, ptr %arr, ptr %cnt_p, i32 %ndq)
+  ret void
+k_bin:
+  %pbo = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %bo = load i32, ptr %pbo, align 4
+  %is_and = icmp eq i32 %bo, 1
+  br i1 %is_and, label %k_bin_and, label %push
+k_bin_and:
+  %pl = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %bl = load ptr, ptr %pl, align 8
+  %pr = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %brn = load ptr, ptr %pr, align 8
+  %ndb = add i32 %depth, 1
+  call void @gm_flatten_and(ptr %ctx, ptr %bl, ptr %arr, ptr %cnt_p, i32 %ndb)
+  call void @gm_flatten_and(ptr %ctx, ptr %brn, ptr %arr, ptr %cnt_p, i32 %ndb)
+  ret void
+k_andl:
+  %pit = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %it = load ptr, ptr %pit, align 8
+  %pcnt = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %pcnt, align 8
+  %nda = add i32 %depth, 1
+  br label %al_l
+al_l:
+  %ai = phi i64 [ 0, %k_andl ], [ %nai, %al_s ]
+  %ad = icmp sge i64 %ai, %cnt
+  br i1 %ad, label %done, label %al_s
+al_s:
+  %ap = getelementptr inbounds ptr, ptr %it, i64 %ai
+  %an = load ptr, ptr %ap, align 8
+  call void @gm_flatten_and(ptr %ctx, ptr %an, ptr %arr, ptr %cnt_p, i32 %nda)
+  %nai = add i64 %ai, 1
+  br label %al_l
+push:
+  %cur = load i64, ptr %cnt_p, align 8
+  %ok = icmp slt i64 %cur, 32
+  br i1 %ok, label %push2, label %done
+push2:
+  %dp = getelementptr inbounds ptr, ptr %arr, i64 %cur
+  store ptr %node, ptr %dp, align 8
+  %ncur = add i64 %cur, 1
+  store i64 %ncur, ptr %cnt_p, align 8
+  ret void
+done:
+  ret void
+}
+
+; Analyze one flattened action conjunction for guarded counter updates (e.g. s < 3 /\ s' = s + 1 -> s <= 3).
+define internal void @gm_check_conj_guards(ptr %ctx, ptr %arr, i64 %nc) {
+entry:
+  %has_ub = alloca [32 x i32], align 4
+  %ub_v   = alloca [32 x i64], align 8
+  %has_lb = alloca [32 x i32], align 4
+  %lb_v   = alloca [32 x i64], align 8
+  call ptr @rt_memset(ptr %has_ub, i8 0, i64 128)
+  call ptr @rt_memset(ptr %has_lb, i8 0, i64 128)
+  %cv_p = alloca i64, align 8
+  %kv_p = alloca i64, align 8
+  ; Pass 1: collect comparison guards v < C, v <= C, v > C, v >= C (and reversed)
+  br label %g_l
+g_l:
+  %gi = phi i64 [ 0, %entry ], [ %ngi, %g_n ]
+  %gd = icmp sge i64 %gi, %nc
+  br i1 %gd, label %a_init, label %g_s
+g_s:
+  %gp = getelementptr inbounds ptr, ptr %arr, i64 %gi
+  %gn = load ptr, ptr %gp, align 8
+  %gk = load i32, ptr %gn, align 4
+  %gis_b = icmp eq i32 %gk, 11
+  br i1 %gis_b, label %g_bin, label %g_n
+g_bin:
+  %gpbo = getelementptr inbounds %AstNode, ptr %gn, i32 0, i32 1
+  %gbo = load i32, ptr %gpbo, align 4
+  %g_lt = icmp eq i32 %gbo, 7
+  %g_le = icmp eq i32 %gbo, 8
+  %g_gt = icmp eq i32 %gbo, 9
+  %g_ge = icmp eq i32 %gbo, 10
+  %g_fwd = or i1 %g_lt, %g_le
+  %g_rev = or i1 %g_gt, %g_ge
+  %g_cmp = or i1 %g_fwd, %g_rev
+  br i1 %g_cmp, label %g_chk, label %g_n
+g_chk:
+  %gpl = getelementptr inbounds %AstNode, ptr %gn, i32 0, i32 5
+  %gbl = load ptr, ptr %gpl, align 8
+  %gpr = getelementptr inbounds %AstNode, ptr %gn, i32 0, i32 6
+  %gbr = load ptr, ptr %gpr, align 8
+  %glk = load i32, ptr %gbl, align 4
+  %grk = load i32, ptr %gbr, align 4
+  %gl_id = icmp eq i32 %glk, 4
+  br i1 %gl_id, label %g_try_l, label %g_try_r_chk
+g_try_l:
+  %gl_ok = call i32 @gm_fold_int(ptr %ctx, ptr %gbr, ptr %cv_p)
+  %gl_b = icmp ne i32 %gl_ok, 0
+  br i1 %gl_b, label %g_apply_l, label %g_try_r_chk
+g_apply_l:
+  %glps = getelementptr inbounds %AstNode, ptr %gbl, i32 0, i32 1
+  %glsym = load i32, ptr %glps, align 4
+  %glvi = call i32 @gm_find_slot(ptr %ctx, i32 %glsym, i32 0)
+  %gl_isv = icmp sge i32 %glvi, 0
+  br i1 %gl_isv, label %g_set_l, label %g_n
+g_set_l:
+  %glcv = load i64, ptr %cv_p, align 8
+  %gl64 = sext i32 %glvi to i64
+  br i1 %g_fwd, label %g_set_ub, label %g_set_lb
+g_set_ub:
+  %ub_m1 = sub i64 %glcv, 1
+  %ub_val = select i1 %g_lt, i64 %ub_m1, i64 %glcv
+  %hubp = getelementptr inbounds [32 x i32], ptr %has_ub, i64 0, i64 %gl64
+  %hubv = load i32, ptr %hubp, align 4
+  %ubvp = getelementptr inbounds [32 x i64], ptr %ub_v, i64 0, i64 %gl64
+  %had_ub = icmp ne i32 %hubv, 0
+  %old_ub = load i64, ptr %ubvp, align 8
+  %ub_lt = icmp slt i64 %ub_val, %old_ub
+  %new_ub = select i1 %had_ub, i64 %old_ub, i64 %ub_val
+  %new_ub2 = select i1 %ub_lt, i64 %ub_val, i64 %new_ub
+  store i64 %new_ub2, ptr %ubvp, align 8
+  store i32 1, ptr %hubp, align 4
+  br label %g_n
+g_set_lb:
+  %lb_p1 = add i64 %glcv, 1
+  %lb_val = select i1 %g_gt, i64 %lb_p1, i64 %glcv
+  %hlbp = getelementptr inbounds [32 x i32], ptr %has_lb, i64 0, i64 %gl64
+  %hlbv = load i32, ptr %hlbp, align 4
+  %lbvp = getelementptr inbounds [32 x i64], ptr %lb_v, i64 0, i64 %gl64
+  %had_lb = icmp ne i32 %hlbv, 0
+  %old_lb = load i64, ptr %lbvp, align 8
+  %lb_gt = icmp sgt i64 %lb_val, %old_lb
+  %new_lb = select i1 %had_lb, i64 %old_lb, i64 %lb_val
+  %new_lb2 = select i1 %lb_gt, i64 %lb_val, i64 %new_lb
+  store i64 %new_lb2, ptr %lbvp, align 8
+  store i32 1, ptr %hlbp, align 4
+  br label %g_n
+g_try_r_chk:
+  %gr_id = icmp eq i32 %grk, 4
+  br i1 %gr_id, label %g_try_r, label %g_n
+g_try_r:
+  %gr_ok = call i32 @gm_fold_int(ptr %ctx, ptr %gbl, ptr %cv_p)
+  %gr_b = icmp ne i32 %gr_ok, 0
+  br i1 %gr_b, label %g_apply_r, label %g_n
+g_apply_r:
+  %grps = getelementptr inbounds %AstNode, ptr %gbr, i32 0, i32 1
+  %grsym = load i32, ptr %grps, align 4
+  %grvi = call i32 @gm_find_slot(ptr %ctx, i32 %grsym, i32 0)
+  %gr_isv = icmp sge i32 %grvi, 0
+  br i1 %gr_isv, label %g_set_r, label %g_n
+g_set_r:
+  %grcv = load i64, ptr %cv_p, align 8
+  %gr64 = sext i32 %grvi to i64
+  ; Reversed: C > v (g_gt) -> ub = C-1; C >= v (g_ge) -> ub = C; C < v -> lb = C+1; C <= v -> lb = C
+  br i1 %g_rev, label %g_set_rub, label %g_set_rlb
+g_set_rub:
+  %rub_m1 = sub i64 %grcv, 1
+  %rub_val = select i1 %g_gt, i64 %rub_m1, i64 %grcv
+  %rhubp = getelementptr inbounds [32 x i32], ptr %has_ub, i64 0, i64 %gr64
+  %rhubv = load i32, ptr %rhubp, align 4
+  %rubvp = getelementptr inbounds [32 x i64], ptr %ub_v, i64 0, i64 %gr64
+  %rhad_ub = icmp ne i32 %rhubv, 0
+  %rold_ub = load i64, ptr %rubvp, align 8
+  %rub_lt = icmp slt i64 %rub_val, %rold_ub
+  %rnew_ub = select i1 %rhad_ub, i64 %rold_ub, i64 %rub_val
+  %rnew_ub2 = select i1 %rub_lt, i64 %rub_val, i64 %rnew_ub
+  store i64 %rnew_ub2, ptr %rubvp, align 8
+  store i32 1, ptr %rhubp, align 4
+  br label %g_n
+g_set_rlb:
+  %rlb_p1 = add i64 %grcv, 1
+  %rlb_val = select i1 %g_lt, i64 %rlb_p1, i64 %grcv
+  %rhlbp = getelementptr inbounds [32 x i32], ptr %has_lb, i64 0, i64 %gr64
+  %rhlbv = load i32, ptr %rhlbp, align 4
+  %rlbvp = getelementptr inbounds [32 x i64], ptr %lb_v, i64 0, i64 %gr64
+  %rhad_lb = icmp ne i32 %rhlbv, 0
+  %rold_lb = load i64, ptr %rlbvp, align 8
+  %rlb_gt = icmp sgt i64 %rlb_val, %rold_lb
+  %rnew_lb = select i1 %rhad_lb, i64 %rold_lb, i64 %rlb_val
+  %rnew_lb2 = select i1 %rlb_gt, i64 %rlb_val, i64 %rnew_lb
+  store i64 %rnew_lb2, ptr %rlbvp, align 8
+  store i32 1, ptr %rhlbp, align 4
+  br label %g_n
+g_n:
+  %ngi = add i64 %gi, 1
+  br label %g_l
+
+  ; Pass 2: inspect primed assignments v' = rhs and v' \in D
+a_init:
+  br label %a_l
+a_l:
+  %ai = phi i64 [ 0, %a_init ], [ %nai, %a_n ]
+  %ad = icmp sge i64 %ai, %nc
+  br i1 %ad, label %done, label %a_s
+a_s:
+  %ap = getelementptr inbounds ptr, ptr %arr, i64 %ai
+  %an = load ptr, ptr %ap, align 8
+  %ak = load i32, ptr %an, align 4
+  %ais_b = icmp eq i32 %ak, 11
+  br i1 %ais_b, label %a_bin, label %a_n
+a_bin:
+  %apbo = getelementptr inbounds %AstNode, ptr %an, i32 0, i32 1
+  %abo = load i32, ptr %apbo, align 4
+  %a_eq = icmp eq i32 %abo, 5
+  %a_in = icmp eq i32 %abo, 18
+  %a_asgn = or i1 %a_eq, %a_in
+  br i1 %a_asgn, label %a_chk_pr, label %a_n
+a_chk_pr:
+  %apl = getelementptr inbounds %AstNode, ptr %an, i32 0, i32 5
+  %abl = load ptr, ptr %apl, align 8
+  %apr = getelementptr inbounds %AstNode, ptr %an, i32 0, i32 6
+  %abr = load ptr, ptr %apr, align 8
+  %alk = load i32, ptr %abl, align 4
+  %is_pr = icmp eq i32 %alk, 5
+  br i1 %is_pr, label %a_unw, label %a_n
+a_unw:
+  %apc = getelementptr inbounds %AstNode, ptr %abl, i32 0, i32 5
+  %ac = load ptr, ptr %apc, align 8
+  %ack = load i32, ptr %ac, align 4
+  %ac_id = icmp eq i32 %ack, 4
+  br i1 %ac_id, label %a_sl, label %a_n
+a_sl:
+  %aps = getelementptr inbounds %AstNode, ptr %ac, i32 0, i32 1
+  %asym = load i32, ptr %aps, align 4
+  %avi = call i32 @gm_find_slot(ptr %ctx, i32 %asym, i32 0)
+  %a_isv = icmp sge i32 %avi, 0
+  br i1 %a_isv, label %a_chk_in, label %a_n
+a_chk_in:
+  %a64 = sext i32 %avi to i64
+  %a_isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %a64
+  %a_is = load i32, ptr %a_isp, align 4
+  %a_notset = icmp eq i32 %a_is, 0
+  br i1 %a_notset, label %a_chk_eq, label %a_n
+a_chk_eq:
+  br i1 %a_eq, label %a_rhs, label %a_bad
+a_rhs:
+  %ark = load i32, ptr %abr, align 4
+  ; 1. Stutter v' = v
+  %ar_id = icmp eq i32 %ark, 4
+  br i1 %ar_id, label %a_chk_stut, label %a_try_const
+a_chk_stut:
+  %arps = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 1
+  %ars = load i32, ptr %arps, align 4
+  %ar_self = icmp eq i32 %ars, %asym
+  br i1 %ar_self, label %a_n, label %a_chk_id_c
+a_chk_id_c:
+  %aifc_fc = call i32 @gm_find_const(ptr %ctx, i32 %ars, ptr %cv_p)
+  %aifc_hb = icmp ne i32 %aifc_fc, 0
+  br i1 %aifc_hb, label %a_const_ok, label %a_chk_id_e
+a_chk_id_e:
+  %aife_v = call i64 @gm_find_enum(ptr %ctx, i32 %ars)
+  %aife_hb = icmp sge i64 %aife_v, 0
+  br i1 %aife_hb, label %a_enum_ok, label %a_bad
+a_enum_ok:
+  call void @gm_guard_merge(i32 %avi, i64 %aife_v, i64 %aife_v)
+  br label %a_n
+a_try_const:
+  ; 2. Constant v' = C
+  %afok = call i32 @gm_fold_elem(ptr %ctx, ptr %abr, ptr %cv_p)
+  %afb = icmp ne i32 %afok, 0
+  br i1 %afb, label %a_const_ok, label %a_try_step
+a_const_ok:
+  %afv = load i64, ptr %cv_p, align 8
+  call void @gm_guard_merge(i32 %avi, i64 %afv, i64 %afv)
+  br label %a_n
+a_try_step:
+  ; 3. Guarded step v' = v + k (with has_ub) or v' = v - k (with has_lb)
+  %ar_bin = icmp eq i32 %ark, 11
+  br i1 %ar_bin, label %a_step_bin, label %a_try_if
+a_step_bin:
+  %asbo_p = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 1
+  %asbo = load i32, ptr %asbo_p, align 4
+  %as_add = icmp eq i32 %asbo, 11
+  %as_sub = icmp eq i32 %asbo, 12
+  %as_ok0 = or i1 %as_add, %as_sub
+  br i1 %as_ok0, label %a_step_chk, label %a_bad
+a_step_chk:
+  %aspl = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 5
+  %asbl = load ptr, ptr %aspl, align 8
+  %aspr = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 6
+  %asbr = load ptr, ptr %aspr, align 8
+  %aslk = load i32, ptr %asbl, align 4
+  %asl_id = icmp eq i32 %aslk, 4
+  br i1 %asl_id, label %a_step_sym, label %a_bad
+a_step_sym:
+  %aslps = getelementptr inbounds %AstNode, ptr %asbl, i32 0, i32 1
+  %asls = load i32, ptr %aslps, align 4
+  %asl_m = icmp eq i32 %asls, %asym
+  br i1 %asl_m, label %a_step_k, label %a_bad
+a_step_k:
+  %ask_ok = call i32 @gm_fold_int(ptr %ctx, ptr %asbr, ptr %kv_p)
+  %ask_b = icmp ne i32 %ask_ok, 0
+  br i1 %ask_b, label %a_step_kv, label %a_bad
+a_step_kv:
+  %kv = load i64, ptr %kv_p, align 8
+  %kv_pos = icmp sgt i64 %kv, 0
+  br i1 %kv_pos, label %a_step_dir, label %a_bad
+a_step_dir:
+  br i1 %as_add, label %a_step_up, label %a_step_dn
+a_step_up:
+  %auhp = getelementptr inbounds [32 x i32], ptr %has_ub, i64 0, i64 %a64
+  %auhv = load i32, ptr %auhp, align 4
+  %au_has = icmp ne i32 %auhv, 0
+  br i1 %au_has, label %a_step_up2, label %a_bad
+a_step_up2:
+  %auvp = getelementptr inbounds [32 x i64], ptr %ub_v, i64 0, i64 %a64
+  %auv = load i64, ptr %auvp, align 8
+  %umax = add i64 %auv, %kv
+  call void @gm_guard_merge(i32 %avi, i64 %umax, i64 %umax)
+  br label %a_n
+a_step_dn:
+  %adhp = getelementptr inbounds [32 x i32], ptr %has_lb, i64 0, i64 %a64
+  %adhv = load i32, ptr %adhp, align 4
+  %ad_has = icmp ne i32 %adhv, 0
+  br i1 %ad_has, label %a_step_dn2, label %a_bad
+a_step_dn2:
+  %advp = getelementptr inbounds [32 x i64], ptr %lb_v, i64 0, i64 %a64
+  %adv = load i64, ptr %advp, align 8
+  %dmin = sub i64 %adv, %kv
+  call void @gm_guard_merge(i32 %avi, i64 %dmin, i64 %dmin)
+  br label %a_n
+a_try_if:
+  ; 4. IF v < C THEN v + k ELSE v (or const)
+  %ar_if = icmp eq i32 %ark, 14
+  br i1 %ar_if, label %a_if2, label %a_bad
+a_if2:
+  %aifc_p = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 5
+  %aifc = load ptr, ptr %aifc_p, align 8
+  %aift_p = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 6
+  %aift = load ptr, ptr %aift_p, align 8
+  %aife_p = getelementptr inbounds %AstNode, ptr %abr, i32 0, i32 7
+  %aife = load ptr, ptr %aife_p, align 8
+  %ick = load i32, ptr %aifc, align 4
+  %ic_bin = icmp eq i32 %ick, 11
+  br i1 %ic_bin, label %a_if3, label %a_bad
+a_if3:
+  %icbo_p = getelementptr inbounds %AstNode, ptr %aifc, i32 0, i32 1
+  %icbo = load i32, ptr %icbo_p, align 4
+  %ic_lt = icmp eq i32 %icbo, 7
+  %ic_le = icmp eq i32 %icbo, 8
+  %ic_ub = or i1 %ic_lt, %ic_le
+  br i1 %ic_ub, label %a_if4, label %a_bad
+a_if4:
+  %icl_p = getelementptr inbounds %AstNode, ptr %aifc, i32 0, i32 5
+  %icl = load ptr, ptr %icl_p, align 8
+  %icr_p = getelementptr inbounds %AstNode, ptr %aifc, i32 0, i32 6
+  %icr = load ptr, ptr %icr_p, align 8
+  %iclk = load i32, ptr %icl, align 4
+  %icl_id = icmp eq i32 %iclk, 4
+  br i1 %icl_id, label %a_if5, label %a_bad
+a_if5:
+  %iclps = getelementptr inbounds %AstNode, ptr %icl, i32 0, i32 1
+  %icls = load i32, ptr %iclps, align 4
+  %icl_m = icmp eq i32 %icls, %asym
+  %icr_ok = call i32 @gm_fold_int(ptr %ctx, ptr %icr, ptr %cv_p)
+  %icr_b = icmp ne i32 %icr_ok, 0
+  %ic_ok = and i1 %icl_m, %icr_b
+  br i1 %ic_ok, label %a_if_then, label %a_bad
+a_if_then:
+  %itk = load i32, ptr %aift, align 4
+  %it_bin = icmp eq i32 %itk, 11
+  br i1 %it_bin, label %a_if_t2, label %a_bad
+a_if_t2:
+  %itbo_p = getelementptr inbounds %AstNode, ptr %aift, i32 0, i32 1
+  %itbo = load i32, ptr %itbo_p, align 4
+  %it_add = icmp eq i32 %itbo, 11
+  br i1 %it_add, label %a_if_t3, label %a_bad
+a_if_t3:
+  %itl_p = getelementptr inbounds %AstNode, ptr %aift, i32 0, i32 5
+  %itl = load ptr, ptr %itl_p, align 8
+  %itr_p = getelementptr inbounds %AstNode, ptr %aift, i32 0, i32 6
+  %itr = load ptr, ptr %itr_p, align 8
+  %itlk = load i32, ptr %itl, align 4
+  %itl_id = icmp eq i32 %itlk, 4
+  br i1 %itl_id, label %a_if_t4, label %a_bad
+a_if_t4:
+  %itlps = getelementptr inbounds %AstNode, ptr %itl, i32 0, i32 1
+  %itls = load i32, ptr %itlps, align 4
+  %itl_m = icmp eq i32 %itls, %asym
+  %itr_ok = call i32 @gm_fold_int(ptr %ctx, ptr %itr, ptr %kv_p)
+  %itr_b = icmp ne i32 %itr_ok, 0
+  %it_ok = and i1 %itl_m, %itr_b
+  br i1 %it_ok, label %a_if_else, label %a_bad
+a_if_else:
+  ; Else must be v (stutter) or constant
+  %iek = load i32, ptr %aife, align 4
+  %ie_id = icmp eq i32 %iek, 4
+  br i1 %ie_id, label %a_if_es, label %a_if_ec
+a_if_es:
+  %ieps = getelementptr inbounds %AstNode, ptr %aife, i32 0, i32 1
+  %ies = load i32, ptr %ieps, align 4
+  %ie_m = icmp eq i32 %ies, %asym
+  br i1 %ie_m, label %a_if_ok, label %a_if_ec
+a_if_ec:
+  %iec_ok = call i32 @gm_fold_elem(ptr %ctx, ptr %aife, ptr %kv_p)
+  %iec_b = icmp ne i32 %iec_ok, 0
+  br i1 %iec_b, label %a_if_ok2, label %a_bad
+a_if_ok2:
+  %iecv = load i64, ptr %kv_p, align 8
+  call void @gm_guard_merge(i32 %avi, i64 %iecv, i64 %iecv)
+  %itr_ok2 = call i32 @gm_fold_int(ptr %ctx, ptr %itr, ptr %kv_p)
+  br label %a_if_ok
+a_if_ok:
+  %if_cv = load i64, ptr %cv_p, align 8
+  %if_kv = load i64, ptr %kv_p, align 8
+  %if_ubm1 = sub i64 %if_cv, 1
+  %if_ub = select i1 %ic_lt, i64 %if_ubm1, i64 %if_cv
+  %if_max = add i64 %if_ub, %if_kv
+  call void @gm_guard_merge(i32 %avi, i64 %if_max, i64 %if_max)
+  br label %a_n
+a_bad:
+  %gbp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_gbad, i64 0, i64 %a64
+  store i32 1, ptr %gbp, align 4
+  br label %a_n
+a_n:
+  %nai = add i64 %ai, 1
+  br label %a_l
+done:
+  ret void
+}
+
+; Recursively split Next into action disjuncts and run @gm_check_conj_guards on each.
+define internal void @gm_scan_action_guards(ptr %ctx, ptr %node, i32 %depth) {
+entry:
+  %n0 = icmp eq ptr %node, null
+  %d0 = icmp sgt i32 %depth, 8
+  %stop = or i1 %n0, %d0
+  br i1 %stop, label %done, label %sw
+sw:
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %do_conj [
+    i32 4,  label %k_id
+    i32 11, label %k_bin
+    i32 13, label %k_orl
+    i32 17, label %k_let
+    i32 20, label %k_quant
+    i32 40, label %k_call
+  ]
+k_id:
+  %ps = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %ps, align 4
+  %pmod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
+  %mod = load ptr, ptr %pmod, align 8
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %hop = icmp ne ptr %op, null
+  br i1 %hop, label %k_id2, label %done
+k_id2:
+  %pnp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 9
+  %np = load i64, ptr %pnp, align 8
+  %is0 = icmp eq i64 %np, 0
+  br i1 %is0, label %k_id3, label %done
+k_id3:
+  %pob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %ob = load ptr, ptr %pob, align 8
+  %nd = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %ob, i32 %nd)
+  ret void
+k_call:
+  %pcs = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %csym = load i32, ptr %pcs, align 4
+  %pcmod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
+  %cmod = load ptr, ptr %pcmod, align 8
+  %cop = call ptr @module_find_op(ptr %cmod, i32 %csym)
+  %hcop = icmp ne ptr %cop, null
+  br i1 %hcop, label %k_call2, label %done
+k_call2:
+  %pcob = getelementptr inbounds %AstNode, ptr %cop, i32 0, i32 5
+  %cob = load ptr, ptr %pcob, align 8
+  %ndc = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %cob, i32 %ndc)
+  ret void
+k_let:
+  %plb = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %lb = load ptr, ptr %plb, align 8
+  %ndl = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %lb, i32 %ndl)
+  ret void
+k_quant:
+  %pqk = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %qk = load i32, ptr %pqk, align 4
+  %is_ex = icmp eq i32 %qk, 2
+  br i1 %is_ex, label %k_q2, label %done
+k_q2:
+  %pqb = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %qb = load ptr, ptr %pqb, align 8
+  %ndq = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %qb, i32 %ndq)
+  ret void
+k_bin:
+  %pbo = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %bo = load i32, ptr %pbo, align 4
+  %is_or = icmp eq i32 %bo, 2
+  br i1 %is_or, label %k_bin_or, label %do_conj
+k_bin_or:
+  %pl = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %bl = load ptr, ptr %pl, align 8
+  %pr = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %brn = load ptr, ptr %pr, align 8
+  %ndb = add i32 %depth, 1
+  call void @gm_scan_action_guards(ptr %ctx, ptr %bl, i32 %ndb)
+  call void @gm_scan_action_guards(ptr %ctx, ptr %brn, i32 %ndb)
+  ret void
+k_orl:
+  %pit = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %it = load ptr, ptr %pit, align 8
+  %pcnt = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %pcnt, align 8
+  %ndo = add i32 %depth, 1
+  br label %ol_l
+ol_l:
+  %oi = phi i64 [ 0, %k_orl ], [ %noi, %ol_s ]
+  %od = icmp sge i64 %oi, %cnt
+  br i1 %od, label %done, label %ol_s
+ol_s:
+  %op_p = getelementptr inbounds ptr, ptr %it, i64 %oi
+  %on = load ptr, ptr %op_p, align 8
+  call void @gm_scan_action_guards(ptr %ctx, ptr %on, i32 %ndo)
+  %noi = add i64 %oi, 1
+  br label %ol_l
+do_conj:
+  %carr = alloca [32 x ptr], align 8
+  %ccnt = alloca i64, align 8
+  store i64 0, ptr %ccnt, align 8
+  call void @gm_flatten_and(ptr %ctx, ptr %node, ptr %carr, ptr %ccnt, i32 0)
+  %nc = load i64, ptr %ccnt, align 8
+  call void @gm_check_conj_guards(ptr %ctx, ptr %carr, i64 %nc)
   ret void
 done:
   ret void
@@ -3258,10 +4068,108 @@ ke_tup2:
   %tlos = alloca [4 x i64], align 8
   %this = alloca [4 x i64], align 8
   %tvals = alloca [4 x i64], align 8
+  ; Fast diagonal path: if all components reference at most ONE scalar state var (e.g. <<s, s>>, <<s, s+1>>, <<s, 1>>),
+  ; iterate that single variable once instead of taking a Cartesian product!
+  %diag_sym_p = alloca i32, align 4
+  store i32 0, ptr %diag_sym_p, align 4
+  br label %ke_df_l
+ke_df_l:
+  %dfi = phi i64 [ 0, %ke_tup2 ], [ %ndfi, %ke_df_s ]
+  %dfd = icmp sge i64 %dfi, %tcnt
+  br i1 %dfd, label %ke_df_done, label %ke_df_s
+ke_df_s:
+  %dfep = getelementptr inbounds ptr, ptr %tit, i64 %dfi
+  %dfen = load ptr, ptr %dfep, align 8
+  %dfr = call i32 @gm_expr_find_var(ptr %ctx, ptr %dfen, ptr %diag_sym_p)
+  %df_bad = icmp sge i32 %dfr, 2
+  %ndfi = add i64 %dfi, 1
+  br i1 %df_bad, label %ke_tl_entry, label %ke_df_l
+ke_df_done:
+  %diag_sym = load i32, ptr %diag_sym_p, align 4
+  %has_diag = icmp ne i32 %diag_sym, 0
+  br i1 %has_diag, label %ke_diag_chk, label %ke_tl_entry
+ke_diag_chk:
+  %dg_slt32 = icmp slt i32 %slot, 32
+  br i1 %dg_slt32, label %ke_diag_hs, label %ke_diag_rng
+ke_diag_hs:
+  %dg_s64 = sext i32 %slot to i64
+  %dg_hsp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_has_subset, i64 0, i64 %dg_s64
+  %dg_hs = load i32, ptr %dg_hsp, align 4
+  %dg_skip = icmp ne i32 %dg_hs, 0
+  br i1 %dg_skip, label %ke_n, label %ke_diag_rng
+ke_diag_rng:
+  %dg_vi = call i32 @gm_find_slot(ptr %ctx, i32 %diag_sym, i32 0)
+  %dg_vi64 = sext i32 %dg_vi to i64
+  %dg_hp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 21, i64 %dg_vi64
+  %dg_hv = load i32, ptr %dg_hp, align 4
+  %dg_hasr = icmp ne i32 %dg_hv, 0
+  br i1 %dg_hasr, label %ke_diag_use, label %ke_diag_p2
+ke_diag_use:
+  %dg_mp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 19, i64 %dg_vi64
+  %dg_lo0 = load i64, ptr %dg_mp, align 8
+  %dg_sp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 20, i64 %dg_vi64
+  %dg_sv = load i64, ptr %dg_sp, align 8
+  %dg_ok1 = icmp sge i64 %dg_sv, 1
+  %dg_ok2 = icmp sle i64 %dg_sv, 16
+  %dg_ok = and i1 %dg_ok1, %dg_ok2
+  %dg_hi0 = add i64 %dg_lo0, %dg_sv
+  %dg_hi1 = sub i64 %dg_hi0, 1
+  br i1 %dg_ok, label %ke_diag_nc, label %ke_n
+ke_diag_p2:
+  %sp_pass = load i32, ptr @g_gpu_scan_pass, align 4
+  %is_p2 = icmp ne i32 %sp_pass, 0
+  br i1 %is_p2, label %ke_diag_nc, label %ke_n
+ke_diag_nc:
+  %dg_lo = phi i64 [ %dg_lo0, %ke_diag_use ], [ 0, %ke_diag_p2 ]
+  %dg_hi = phi i64 [ %dg_hi1, %ke_diag_use ], [ 15, %ke_diag_p2 ]
+  %p_dgnc = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 11
+  %dgnc = load i32, ptr %p_dgnc, align 4
+  %dgnc_ok = icmp slt i32 %dgnc, 32
+  br i1 %dgnc_ok, label %ke_diag_l0, label %ke_n
+ke_diag_l0:
+  %dgnc64 = sext i32 %dgnc to i64
+  %dgnc1 = add i32 %dgnc, 1
+  %dg_tk32 = trunc i64 %tcnt to i32
+  br label %ke_diag_l
+ke_diag_l:
+  %dg_v = phi i64 [ %dg_lo, %ke_diag_l0 ], [ %ndg_v, %ke_diag_next ]
+  %dg_d = icmp sgt i64 %dg_v, %dg_hi
+  br i1 %dg_d, label %ke_n, label %ke_diag_s
+ke_diag_s:
+  %dg_csp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 15, i64 %dgnc64
+  %dg_cvp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 16, i64 %dgnc64
+  store i32 %diag_sym, ptr %dg_csp, align 4
+  store i64 %dg_v, ptr %dg_cvp, align 8
+  store i32 %dgnc1, ptr %p_dgnc, align 4
+  br label %ke_diag_cl
+ke_diag_cl:
+  %dgc = phi i64 [ 0, %ke_diag_s ], [ %ndgc, %ke_diag_cn ]
+  %dgcd = icmp sge i64 %dgc, %tcnt
+  br i1 %dgcd, label %ke_diag_add, label %ke_diag_cs
+ke_diag_cs:
+  %dgep = getelementptr inbounds ptr, ptr %tit, i64 %dgc
+  %dgen = load ptr, ptr %dgep, align 8
+  %dgvp = getelementptr inbounds [4 x i64], ptr %tvals, i64 0, i64 %dgc
+  %dgfok = call i32 @gm_fold_elem(ptr %ctx, ptr %dgen, ptr %dgvp)
+  %dgfb = icmp ne i32 %dgfok, 0
+  br i1 %dgfb, label %ke_diag_cn, label %ke_diag_unb
+ke_diag_cn:
+  %ndgc = add i64 %dgc, 1
+  br label %ke_diag_cl
+ke_diag_add:
+  call void @gm_slot_add_tup(i32 %slot, i32 %dg_tk32, ptr %tvals)
+  br label %ke_diag_unb
+ke_diag_unb:
+  store i32 %dgnc, ptr %p_dgnc, align 4
+  br label %ke_diag_next
+ke_diag_next:
+  %ndg_v = add i64 %dg_v, 1
+  br label %ke_diag_l
+ke_tl_entry:
   br label %ke_tl
 ke_tl:
-  %tc = phi i64 [ 0, %ke_tup2 ], [ %ntc, %ke_tn ]
-  %tprod = phi i64 [ 1, %ke_tup2 ], [ %ntprod, %ke_tn ]
+  %tc = phi i64 [ 0, %ke_tl_entry ], [ %ntc, %ke_tn ]
+  %tprod = phi i64 [ 1, %ke_tl_entry ], [ %ntprod, %ke_tn ]
   %td = icmp sge i64 %tc, %tcnt
   br i1 %td, label %ke_tinit, label %ke_ts
 ke_ts:
@@ -8430,6 +9338,11 @@ entry:
   call ptr @rt_memset(ptr @g_gpu_slot_cmin, i8 0, i64 256)
   call ptr @rt_memset(ptr @g_gpu_slot_cmax, i8 0, i64 256)
   call ptr @rt_memset(ptr @g_gpu_slot_has_subset, i8 0, i64 128)
+  call ptr @rt_memset(ptr @g_gpu_slot_gbad, i8 0, i64 128)
+  call ptr @rt_memset(ptr @g_gpu_slot_ghas, i8 0, i64 128)
+  call ptr @rt_memset(ptr @g_gpu_slot_gmin, i8 0, i64 256)
+  call ptr @rt_memset(ptr @g_gpu_slot_gmax, i8 0, i64 256)
+  store i32 0, ptr @g_gpu_scan_pass, align 4
   %m_null = icmp eq ptr %mod, null
   %c_null = icmp eq ptr %cfg, null
   %o_null = icmp eq ptr %out_path, null
@@ -8749,12 +9662,115 @@ co_next:
   %ncoi = add i64 %coi, 1
   br label %co_loop
 co_done:
+  ; Sound guard-bounded counter inference (e.g. Init x = 0 /\ Next: x < C /\ x' = x + 1 -> x \in 0..C)
+  call void @gm_scan_action_guards(ptr %ctx, ptr %next_node, i32 0)
+  br label %gb_loop
+gb_loop:
+  %gbi = phi i64 [ 0, %co_done ], [ %ngbi, %gb_next ]
+  %gbd = icmp sge i64 %gbi, %nv64
+  br i1 %gbd, label %gb_done, label %gb_step
+gb_step:
+  %gb_hp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 21, i64 %gbi
+  %gb_hv = load i32, ptr %gb_hp, align 4
+  %gb_isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %gbi
+  %gb_is = load i32, ptr %gb_isp, align 4
+  %gb_bp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_gbad, i64 0, i64 %gbi
+  %gb_bv = load i32, ptr %gb_bp, align 4
+  %gb_gp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_ghas, i64 0, i64 %gbi
+  %gb_gv = load i32, ptr %gb_gp, align 4
+  %gb_hcp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_has_c, i64 0, i64 %gbi
+  %gb_hc = load i32, ptr %gb_hcp, align 4
+  %gb_o1 = icmp eq i32 %gb_hv, 0
+  %gb_o2 = icmp eq i32 %gb_is, 0
+  %gb_o3 = icmp eq i32 %gb_bv, 0
+  %gb_o4 = icmp ne i32 %gb_gv, 0
+  %gb_o5 = icmp ne i32 %gb_hc, 0
+  %gb_a = and i1 %gb_o1, %gb_o2
+  %gb_b = and i1 %gb_o3, %gb_o4
+  %gb_ab = and i1 %gb_a, %gb_b
+  %gb_ok = and i1 %gb_ab, %gb_o5
+  br i1 %gb_ok, label %gb_set, label %gb_next
+gb_set:
+  %gb_cmnp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_cmin, i64 0, i64 %gbi
+  %gb_cmxp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_cmax, i64 0, i64 %gbi
+  %gb_gmnp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_gmin, i64 0, i64 %gbi
+  %gb_gmxp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_gmax, i64 0, i64 %gbi
+  %gb_cmn = load i64, ptr %gb_cmnp, align 8
+  %gb_cmx = load i64, ptr %gb_cmxp, align 8
+  %gb_gmn = load i64, ptr %gb_gmnp, align 8
+  %gb_gmx = load i64, ptr %gb_gmxp, align 8
+  %gb_lt = icmp slt i64 %gb_gmn, %gb_cmn
+  %gb_gt = icmp sgt i64 %gb_gmx, %gb_cmx
+  %gb_lo = select i1 %gb_lt, i64 %gb_gmn, i64 %gb_cmn
+  %gb_hi = select i1 %gb_gt, i64 %gb_gmx, i64 %gb_cmx
+  %gbi32 = trunc i64 %gbi to i32
+  call void @gm_update_var_rng(ptr %ctx, i32 %gbi32, i64 %gb_lo, i64 %gb_hi)
+  br label %gb_next
+gb_next:
+  %ngbi = add i64 %gbi, 1
+  br label %gb_loop
+gb_done:
+  ; Pass 2: propagate inferred scalar ranges to multi-slot functions (e.g. gOf = [i |-> 0], gOf' = [gOf EXCEPT ![i] = nextId])
+  call ptr @rt_memset(ptr @g_gpu_slot_dyn, i8 0, i64 128)
+  call ptr @rt_memset(ptr @g_gpu_slot_has_c, i8 0, i64 128)
+  call ptr @rt_memset(ptr @g_gpu_slot_cmin, i8 0, i64 256)
+  call ptr @rt_memset(ptr @g_gpu_slot_cmax, i8 0, i64 256)
+  store i32 1, ptr @g_gpu_scan_pass, align 4
+  call void @gm_scan_ranges(ptr %ctx, ptr %init_node, i32 0)
+  call void @gm_scan_ranges(ptr %ctx, ptr %next_node, i32 0)
+  br label %mops2_loop
+mops2_loop:
+  %m2i = phi i64 [ 0, %gb_done ], [ %nm2i, %mops2_step ]
+  %m2d = icmp sge i64 %m2i, %nmops
+  br i1 %m2d, label %co2_loop, label %mops2_step
+mops2_step:
+  %m2s = getelementptr inbounds ptr, ptr %mops, i64 %m2i
+  %m2op = load ptr, ptr %m2s, align 8
+  %p_m2ob = getelementptr inbounds %AstNode, ptr %m2op, i32 0, i32 5
+  %m2ob = load ptr, ptr %p_m2ob, align 8
+  call void @gm_scan_ranges(ptr %ctx, ptr %m2ob, i32 0)
+  %nm2i = add i64 %m2i, 1
+  br label %mops2_loop
+co2_loop:
+  %co2i = phi i64 [ 0, %mops2_loop ], [ %nco2i, %co2_next ]
+  %co2d = icmp sge i64 %co2i, %nv64
+  br i1 %co2d, label %co2_done, label %co2_step
+co2_step:
+  %co2_hp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 21, i64 %co2i
+  %co2_hv = load i32, ptr %co2_hp, align 4
+  %co2_isp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_is_set, i64 0, i64 %co2i
+  %co2_is = load i32, ptr %co2_isp, align 4
+  %co2_dp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_dyn, i64 0, i64 %co2i
+  %co2_dv = load i32, ptr %co2_dp, align 4
+  %co2_hcp = getelementptr inbounds [32 x i32], ptr @g_gpu_slot_has_c, i64 0, i64 %co2i
+  %co2_hc = load i32, ptr %co2_hcp, align 4
+  %co2_ok1 = icmp eq i32 %co2_hv, 0
+  %co2_ok2 = icmp eq i32 %co2_is, 0
+  %co2_ok3 = icmp eq i32 %co2_dv, 0
+  %co2_ok4 = icmp ne i32 %co2_hc, 0
+  %co2_a = and i1 %co2_ok1, %co2_ok2
+  %co2_b = and i1 %co2_ok3, %co2_ok4
+  %co2_ok = and i1 %co2_a, %co2_b
+  br i1 %co2_ok, label %co2_set, label %co2_next
+co2_set:
+  %co2_mnp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_cmin, i64 0, i64 %co2i
+  %co2_mxp = getelementptr inbounds [32 x i64], ptr @g_gpu_slot_cmax, i64 0, i64 %co2i
+  %co2_mn = load i64, ptr %co2_mnp, align 8
+  %co2_mx = load i64, ptr %co2_mxp, align 8
+  %co2i32 = trunc i64 %co2i to i32
+  call void @gm_update_var_rng(ptr %ctx, i32 %co2i32, i64 %co2_mn, i64 %co2_mx)
+  br label %co2_next
+co2_next:
+  %nco2i = add i64 %co2i, 1
+  br label %co2_loop
+co2_done:
+  store i32 0, ptr @g_gpu_scan_pass, align 4
   ; Apply explicit .cfg SPAN var = lo..hi overrides to matching slots
   %csp_cnt32 = load i32, ptr @g_cfg_span_cnt, align 4
   %csp_cnt = sext i32 %csp_cnt32 to i64
   br label %csp_loop
 csp_loop:
-  %cspi = phi i64 [ 0, %co_done ], [ %ncspi, %csp_next ]
+  %cspi = phi i64 [ 0, %co2_done ], [ %ncspi, %csp_next ]
   %cspd = icmp sge i64 %cspi, %csp_cnt
   br i1 %cspd, label %csp_done, label %csp_step
 csp_step:
@@ -8792,9 +9808,11 @@ csp_next:
   %ncspi = add i64 %cspi, 1
   br label %csp_loop
 csp_done:
-  ; Second pass: now that scalar ranges are known, expand set/tuple literals containing state vars (e.g. {<<s, 1>>}, {s})
+  ; Second pass: now that scalar ranges are known, expand set/tuple literals containing state vars (e.g. {<<s, s>>}, {<<s, 1>>}, {s})
+  store i32 1, ptr @g_gpu_scan_pass, align 4
   call void @gm_scan_ranges(ptr %ctx, ptr %init_node, i32 0)
   call void @gm_scan_ranges(ptr %ctx, ptr %next_node, i32 0)
+  store i32 0, ptr @g_gpu_scan_pass, align 4
   ; Finalize set-valued state variable bitmask spans: 0 .. (1 << set_cnt) - 1
   br label %set_sp_loop
 set_sp_loop:

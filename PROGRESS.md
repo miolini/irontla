@@ -2,6 +2,17 @@
 
 Updated December 5, 2026.
 
+## GPU Runtime-Built Tuple Indexing & Guard-Bounded / Multi-Slot Function `Init` Span Inference (December 5, 2026)
+
+Implemented both remaining user-reported GPU items 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
+
+1. **Runtime-built tuple indexing in invariants & hybrid liveness (`Step == s < 3 /\ s' = s + 1 /\ d' = d \cup {<<s, s>>}`, `Inv == \A x \in d : x[1] = x[2]`):**
+   - Added `@gm_expr_find_var` and a fast **single-variable diagonal expansion path** in `ke_tup2` (`@gm_collect_const_set_into`) so tuples referencing a single scalar state variable (`<<s, s>>`, `<<s, s + 1>>`, `<<s, 1>>`) iterate that variable once (producing `span(s) <= 16` tuples instead of a `span(s)^2` Cartesian product, and still populating the tuple universe even if `s` defaulted to `0..15`), while 2-variable tuples (`<<s, t>>`) use the Cartesian odometer path.
+2. **Sound guard-bounded counter inference & multi-slot function `Init` span propagation (`nextId = 0`, `gOf = [i \in 1..2 |-> 0]`):**
+   - Added `@gm_scan_action_guards` / `@gm_flatten_and` / `@gm_check_conj_guards` analyzing each action disjunct in `Next` (including `\E` and parameterized action calls) for guarded increments (`v < C` / `v <= C` with `v' = v + k`), guarded decrements (`v > C` / `v >= C` with `v' = v - k`), and guarded `IF v < C THEN v + k ELSE v` updates, inferring exact sound ranges (`nextId = 0` + `nextId < 3 /\ nextId' = nextId + 1` -> `nextId:4`).
+   - Added `@gm_track_func_rhs` and a Pass 2 propagation scan (`mops2_loop` + `co2_loop`) tracking `AST_FUNC_DEF` (`[i \in 1..2 |-> 0]`) and `AST_EXCEPT` (`[gOf EXCEPT ![i] = nextId]`) across all slots of multi-slot function variables (fixing `AST_IDENT` const checking so state variables are never interned as model values by `@gm_fold_elem`), inferring `gOf:4, gOf:4` (or `gOf:1, gOf:1` when unchanged) with zero manual `TypeOK`.
+3. **Validation:** Audited 6 edge-case probes (`TupInvFail` `EC=12`, `TupTwoVar` `<<s, t>>` `19` distinct, `TupInvLive` hybrid GPU+CPU liveness `4` distinct, `Unguarded` `EC=12` soundness, `DecGuard` `s:4`, `FuncFixed` `gOf:1, gOf:1`) and added `GpuTupInvLive` (`s:4, d:16`, `4` distinct) and `GpuInitSpan` (`nextId:4, gOf:4, gOf:4, done:2`, `8` distinct) to `tests/test_upstream_fixes.sh`. All **6/6** `no_std` targets (`0` undefined libc/CRT symbols), `make gpu`, `make test-runtime` (`150001`), `make verify-ir` (`22/22`), and all **10/10** regression suites PASS.
+
 ## GPU State-Var Tuple/Set Literals, Full Set-Map Lowering, Sound Constant-Only & Quantified `INVARIANT` Span Inference, & `[default]` Report Tags (December 5, 2026)
 
 Implemented all remaining user-reported GPU gaps + span-inference request 100% in pure `no_std` LLVM IR and MLIR (`src/gpu_mlir.ll`):
