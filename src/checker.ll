@@ -83,6 +83,8 @@
 @g_gpu_hash_export     = external global i32
 @g_gpu_slot_is_set     = external global [128 x i32]
 @g_gpu_slot_is_enum    = external global [128 x i32]
+@g_gpu_slot_is_bool    = external global [128 x i32]
+@g_gpu_slot_is_rec_tag = external global [128 x i32]
 @g_gpu_slot_rfld       = external global [128 x i32]
 @g_gpu_slot_rfld_k     = external global [128 x i32]
 @g_gpu_slot_set_cnt    = external global [130 x i32]
@@ -13422,6 +13424,102 @@ vstep:
   %is_rec = icmp eq i32 %tv_tag, 6
   br i1 %is_rec, label %do_rec, label %chk_fn
 do_rec:
+  ; Check if this record var has a sentinel tag slot (e.g. s \in {top} \cup [id: ..., ctxt: ..., val: ...])
+  br label %dr_tag_l
+dr_tag_l:
+  %dti = phi i64 [ 0, %do_rec ], [ %ndti, %dr_tag_n ]
+  %dtd = icmp sge i64 %dti, %snv
+  br i1 %dtd, label %do_rec_norm, label %dr_tag_s
+dr_tag_s:
+  %dt_vp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %dti
+  %dt_vs = load i32, ptr %dt_vp, align 4
+  %dt_tp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_rec_tag, i64 0, i64 %dti
+  %dt_tv = load i32, ptr %dt_tp, align 4
+  %dt_m1 = icmp eq i32 %dt_vs, %vsym
+  %dt_m2 = icmp ne i32 %dt_tv, 0
+  %dt_m = and i1 %dt_m1, %dt_m2
+  br i1 %dt_m, label %dr_tag_hit, label %dr_tag_n
+dr_tag_n:
+  %ndti = add i64 %dti, 1
+  br label %dr_tag_l
+dr_tag_hit:
+  %dt_svp = getelementptr inbounds [128 x i64], ptr %slot_vals, i64 0, i64 %dti
+  %dt_sv = load i64, ptr %dt_svp, align 8
+  %dt_act = icmp ne i64 %dt_sv, 0
+  br i1 %dt_act, label %dr_ret_tmpl, label %dr_build_alt
+dr_ret_tmpl:
+  br label %vstore
+dr_build_alt:
+  %akvs = alloca [16 x %KVEntry], align 8
+  br label %dr_alt_l
+dr_alt_l:
+  %dai = phi i64 [ 0, %dr_build_alt ], [ %ndai, %dr_alt_n ]
+  %dak = phi i64 [ 0, %dr_build_alt ], [ %ndak, %dr_alt_n ]
+  %dad = icmp sge i64 %dai, %snv
+  br i1 %dad, label %dr_alt_done, label %dr_alt_s
+dr_alt_s:
+  %da_vp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_var_sym, i64 0, i64 %dai
+  %da_vs = load i32, ptr %da_vp, align 4
+  %da_fp = getelementptr inbounds [128 x i32], ptr @g_gpu_last_fld_sym, i64 0, i64 %dai
+  %da_fs = load i32, ptr %da_fp, align 4
+  %da_tp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_rec_tag, i64 0, i64 %dai
+  %da_tv = load i32, ptr %da_tp, align 4
+  %da_m1 = icmp eq i32 %da_vs, %vsym
+  %da_m2 = icmp sgt i32 %da_fs, 0
+  %da_m3 = icmp eq i32 %da_tv, 0
+  %da_m12 = and i1 %da_m1, %da_m2
+  %da_m = and i1 %da_m12, %da_m3
+  br i1 %da_m, label %dr_alt_add, label %dr_alt_n
+dr_alt_add:
+  %da_fk = call ptr @val_make_str(ptr %arena, i32 %da_fs)
+  %da_svp = getelementptr inbounds [128 x i64], ptr %slot_vals, i64 0, i64 %dai
+  %da_sv = load i64, ptr %da_svp, align 8
+  %da_ep = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_enum, i64 0, i64 %dai
+  %da_ev = load i32, ptr %da_ep, align 4
+  %da_ise = icmp ne i32 %da_ev, 0
+  br i1 %da_ise, label %dr_alt_en, label %dr_alt_chk_b
+dr_alt_en:
+  %da_esp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %da_sv
+  %da_esym = load i32, ptr %da_esp, align 4
+  %da_emp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %da_sv
+  %da_emv = load i32, ptr %da_emp, align 4
+  %da_ism = icmp ne i32 %da_emv, 0
+  br i1 %da_ism, label %dr_alt_mod, label %dr_alt_str
+dr_alt_mod:
+  %da_vm = call ptr @val_make_model(ptr %arena, i32 %da_esym)
+  br label %dr_alt_put
+dr_alt_str:
+  %da_vs2 = call ptr @val_make_str(ptr %arena, i32 %da_esym)
+  br label %dr_alt_put
+dr_alt_chk_b:
+  %da_bp = getelementptr inbounds [128 x i32], ptr @g_gpu_slot_is_bool, i64 0, i64 %dai
+  %da_bv = load i32, ptr %da_bp, align 4
+  %da_isb = icmp ne i32 %da_bv, 0
+  br i1 %da_isb, label %dr_alt_bool, label %dr_alt_int
+dr_alt_bool:
+  %da_b1 = icmp ne i64 %da_sv, 0
+  %da_b8 = zext i1 %da_b1 to i8
+  %da_vb = call ptr @val_make_bool(ptr %arena, i8 %da_b8)
+  br label %dr_alt_put
+dr_alt_int:
+  %da_vi = call ptr @val_make_int(ptr %arena, i64 %da_sv)
+  br label %dr_alt_put
+dr_alt_put:
+  %da_val = phi ptr [ %da_vm, %dr_alt_mod ], [ %da_vs2, %dr_alt_str ], [ %da_vb, %dr_alt_bool ], [ %da_vi, %dr_alt_int ]
+  %dak_p = getelementptr inbounds [16 x %KVEntry], ptr %akvs, i64 0, i64 %dak, i32 0
+  %dav_p = getelementptr inbounds [16 x %KVEntry], ptr %akvs, i64 0, i64 %dak, i32 1
+  store ptr %da_fk, ptr %dak_p, align 8
+  store ptr %da_val, ptr %dav_p, align 8
+  %dak1 = add i64 %dak, 1
+  br label %dr_alt_n
+dr_alt_n:
+  %ndak = phi i64 [ %dak, %dr_alt_s ], [ %dak1, %dr_alt_put ]
+  %ndai = add i64 %dai, 1
+  br label %dr_alt_l
+dr_alt_done:
+  %arval = call ptr @val_make_record(ptr %arena, ptr %akvs, i64 %dak)
+  br label %vstore
+do_rec_norm:
   %p_rlen = getelementptr inbounds %Val, ptr %tv, i32 0, i32 3
   %rlen = load i64, ptr %p_rlen, align 8
   %p_rdata = getelementptr inbounds %Val, ptr %tv, i32 0, i32 5
@@ -13429,7 +13527,7 @@ do_rec:
   %rkvs = alloca [16 x %KVEntry], align 8
   br label %rloop
 rloop:
-  %ri = phi i64 [ 0, %do_rec ], [ %nri, %rstep_put ]
+  %ri = phi i64 [ 0, %do_rec_norm ], [ %nri, %rstep_put ]
   %rd = icmp sge i64 %ri, %rlen
   br i1 %rd, label %rdone, label %rstep
 rstep:
@@ -14146,7 +14244,7 @@ do_sc:
   %sval = call ptr @gpu_decode_scalar(ptr %arena, ptr %tv, i64 %scv)
   br label %vstore
 vstore:
-  %vout = phi ptr [ %rval, %rdone ], [ %fval, %fdone ], [ %sqval, %sdone ], [ %emp_s, %ds_empty ], [ %setval, %ds_decode ], [ %sval, %do_sc ]
+  %vout = phi ptr [ %rval, %rdone ], [ %tv, %dr_ret_tmpl ], [ %arval, %dr_alt_done ], [ %fval, %fdone ], [ %sqval, %sdone ], [ %emp_s, %ds_empty ], [ %setval, %ds_decode ], [ %sval, %do_sc ]
   %vslot = getelementptr inbounds ptr, ptr %vals, i64 %vi
   store ptr %vout, ptr %vslot, align 8
   %nvi = add i64 %vi, 1
