@@ -2,6 +2,34 @@
 
 Updated December 5, 2026.
 
+## GPU `dedup=1` Wait-Free CAS Hash Table, `tlaplus/Examples` Parity Sweep (37/37 Finite Eligible, 0 Diffs), & Construct Expansion (December 5, 2026)
+
+Implemented lock-free GPU hash-table deduplication (`dedup=1`) plus 8 soundness & construct-coverage upgrades across `src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`, and `src/checker.ll` (100% pure `no_std` LLVM IR / MLIR):
+
+1. **Wait-free 56-bit GPU CAS hash table (`dedup=1`, `src/gpu_mlir.ll` + `gpu/irontla_gpu_runner.ll`):**
+   - Eliminated the `2^30` (`1,073,741,824`-state) dense bitset wall for safety-only GPU specs (`PROPERTY` count == 0): when `prod(spans) > 2^30`, `@gpu_mlir_emit_file` automatically switches to `dedup=1` (`16,777,216` single-`i32` slots = `64 MB` VRAM, 24-bit bucket index + 32-bit non-zero tag = 56-bit effective hash, 64-probe linear probing, no slot range-bounds restriction).
+   - Lowered `memref.atomic_rmw minu` in `@extract_spirv_module` (`gpu/irontla_gpu_runner.ll`) to native `spirv.AtomicCompareExchange <Device> <AcquireRelease|UniformMemory> <Acquire|UniformMemory> %ptr, %tag, %cst0` for wait-free atomic slot claiming on Vulkan/MoltenVK.
+   - Verified exact GPU == CPU parity on a `21^8 = 37.8B`-state synthetic model (`34,993` gen / `6,561` distinct at `1.23M states/s` in `28.5 ms`) and `HashDedup` (`256` distinct) in `tests/gpu_corpus/`.
+2. **TLA+ floor division & Euclidean modulo (`b_div` / `b_mod` in `src/gpu_mlir.ll`):**
+   - Replaced C truncating `divsi`/`remsi` with TLA+ floor division and Euclidean modulo (`r = remsi(a, b); select(r < 0, r + b, r)`), fixing `TeachingConcurrency/Simple.tla` (`x[(self-1) % N]`: now exact `723` distinct / `1,842` gen vs CPU).
+3. **Hybrid GPU+CPU action-property verification (`@checker_run_gpu_liveness` in `src/checker.ll`):**
+   - Added `@checker_check_action_props` over all GPU-extracted `(u, v)` edges before Tarjan SCC liveness checking, fixing `SpecificationRefinement/bad.tla` (`rc=13`, `Error: Action property Refinement is violated.`, exact CPU parity).
+4. **Range-inference & decoding soundness fixes (`src/gpu_mlir.ll` + `src/checker.ll`):**
+   - Added `AST_CALL (40)` handling with recursion guard in `@gm_expr_range` (fixing `DiningPhilosophers_anim.tla`: exact `58` distinct / `174` gen vs CPU).
+   - Fixed Pass-1 `co_step` to always union constant-RHS assignments (`curCmd = "Empty"`) into existing guard-derived slot ranges (fixing `APGermanControl.tla` `1,461` distinct and `APGermanCMPWithMutex.tla` `2,163` distinct `rc=152` overflow while keeping `NestedExceptAndGuards` tight at `2,048` states).
+   - Tracked `@g_gpu_last_enum_is_model[64]` so `@gpu_decode_set_slot` reconstructs model-value sets (`@val_make_model`) vs string sets (`@val_make_str`) accurately for hybrid liveness (`SimpleAllocator.tla`: exact `400` distinct / `1,633` gen + all 3 liveness properties PASS).
+5. **High-leverage TLA+ construct lowering (`src/gpu_mlir.ll`):**
+   - Generalized record-set field domains (`fstep_rset`, `bc_in_rstep3`, `@gm_emit_rec_in_loops`) via `@gm_resolve_dom` and fixed `as_guard` to pass `use_next = %is_init` (unlocking `AsynchronousInterface/Channel`, `APChannel`, `Composing/APChannel`, `FIFO/APChannel` with 100% exact GPU == CPU parity).
+   - Added `[A]_v` stuttering action boxes (`AST_STUTTER = 45`), scalar set-filter membership (`now' \in {r \in Real : r > now}`), `UNION { f[c] : c \in D }` / `UNION { S1, ... }` in `@gm_emit_set_mask`, and `Nat` / `Int` membership (`x \in Nat`, `f \in [D -> Nat]`) in `bc_in` (unlocking `MCRealTimeHourClock.tla` `216` distinct `rc=13` and `SimpleAllocator.tla` `400` distinct `rc=0`).
+6. **Validation:**
+   - **`tlaplus/Examples` GPU audit (`206` `.cfg`/`.tla` pairs):** `39` GPU-eligible (**`37/37` finite specs PASS with `0` differential mismatches**; `2` infinite-state Apalache BMC specs timeout on CPU as well).
+   - `make test-gpu-corpus`: **22 passed, 0 failed** (added `HashDedup`, `EuclideanMod`, `StutterUnionNat`).
+   - `bash tests/test_upstream_fixes.sh`: **PASS**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+   - *Remaining gap for 192/192 `tlaplus/Examples` on GPU:* `167` of `206` pairs remain CPU-only due to `SYMMETRY` (`12`), `0`-var/`>32`-var specs (`12`), `>32` expanded slots (`8`), and complex dynamic constructs (`\X`, `Seq(S)` / sequence `\o` / `SubSeq`, `ENABLED`, `TLCGet`/`TLCSet`, `CommunityModules`, nested function-of-records, `M!Op` instances). Reaching all 192/192 on GPU would require a general GPU bytecode VM or higher slot cap + full dynamic-value representation.
+
 ## GPU Differential Soundness Fixes, Named Invariant Violations, Zero-State Failure, & Set-Slot `SPAN` Overrides (December 5, 2026)
 
 Addressed the differential CPU-vs-GPU bug report and all 4 follow-up requests 100% in pure `no_std` LLVM IR / MLIR (`src/gpu_mlir.ll`, `gpu/irontla_gpu_runner.ll`, `tests/test_gpu_corpus.sh`):

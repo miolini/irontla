@@ -95,9 +95,9 @@ Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'dense bitset product > 1,073,741,824' "$tmp_dir/gpu8u.log" || ! rg -q 's1:5' "$tmp_dir/gpu8u.log" || ! rg -q 's2:16\[default\]' "$tmp_dir/gpu8u.log"; then
+if ! rg -q 'GPU kernel time:' "$tmp_dir/gpu8u.log" || ! rg -q '4 distinct states found' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
-  echo 'Unbounded 8-slot GPU fallback must report per-slot spans and dense bitset cap.' >&2
+  echo 'Unbounded 8-slot safety spec must now run on GPU via dedup=1 CAS hash table (4 distinct states).' >&2
   exit 1
 fi
 cat <<'EOF' > "$tmp_dir/GpuFullApp.tla"

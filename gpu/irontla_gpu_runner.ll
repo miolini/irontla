@@ -105,6 +105,7 @@ declare ptr  @strchr(ptr, i32)
 declare ptr  @strtok(ptr, ptr)
 declare i64  @atoll(ptr)
 declare i32  @printf(ptr, ...)
+declare i32  @fprintf(ptr, ptr, ...)
 declare i32  @snprintf(ptr, i64, ptr, ...)
 declare i32  @fflush(ptr)
 declare ptr  @fopen(ptr, ptr)
@@ -202,6 +203,11 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_mlir_tr       = private unnamed_addr constant [15 x i8] c"mlir-translate\00"
 @.s_llc           = private unnamed_addr constant [4 x i8]  c"llc\00"
 @.s_spirv_mod     = private unnamed_addr constant [13 x i8] c"spirv.module\00"
+@.s_spv_umin      = private unnamed_addr constant [58 x i8] c"spirv.AtomicUMin <Device> <AcquireRelease|UniformMemory> \00"
+@.s_spv_cas       = private unnamed_addr constant [93 x i8] c"spirv.AtomicCompareExchange <Device> <AcquireRelease|UniformMemory> <Acquire|UniformMemory> \00"
+@.s_spv_ptr       = private unnamed_addr constant [14 x i8] c" : !spirv.ptr\00"
+@.s_spv_cz_fmt    = private unnamed_addr constant [43 x i8] c"      %%cas_z_%d = spirv.Constant 0 : i32\0A\00"
+@.s_spv_cz_arg    = private unnamed_addr constant [13 x i8] c", %%cas_z_%d\00"
 @.s_gpu_mod       = private unnamed_addr constant [11 x i8] c"gpu.module\00"
 @.s_attrs         = private unnamed_addr constant [11 x i8] c"attributes\00"
 @.s_mod_pfx       = private unnamed_addr constant [8 x i8]  c"module \00"
@@ -614,10 +620,57 @@ write_out:
   %fok = icmp ne ptr %f, null
   br i1 %fok, label %do_w, label %fail_f
 do_w:
+  ; Write spirv.module block, rewriting spirv.AtomicUMin -> spirv.AtomicCompareExchange(..., 0) for dedup=1 CAS hash table
+  store i8 0, ptr %pn, align 1
+  br label %rw_loop
+rw_loop:
+  %rw_cur = phi ptr [ %s, %do_w ], [ %rw_next, %rw_hit ]
+  %rw_id  = phi i32 [ 0, %do_w ], [ %rw_nid, %rw_hit ]
+  %rw_pos = call ptr @strstr(ptr %rw_cur, ptr @.s_spv_umin)
+  %rw_has = icmp ne ptr %rw_pos, null
+  br i1 %rw_has, label %rw_find_ls, label %rw_tail
+rw_find_ls:
+  br label %rw_ls_l
+rw_ls_l:
+  %ls_p = phi ptr [ %rw_pos, %rw_find_ls ], [ %ls_prev, %rw_ls_back ]
+  %ls_at_s = icmp ule ptr %ls_p, %rw_cur
+  br i1 %ls_at_s, label %rw_ls_done, label %rw_ls_chk
+rw_ls_chk:
+  %ls_prev = getelementptr inbounds i8, ptr %ls_p, i64 -1
+  %ls_ch = load i8, ptr %ls_prev, align 1
+  %ls_nl = icmp eq i8 %ls_ch, 10
+  br i1 %ls_nl, label %rw_ls_done, label %rw_ls_back
+rw_ls_back:
+  br label %rw_ls_l
+rw_ls_done:
+  %rw_after = getelementptr inbounds i8, ptr %rw_pos, i64 57
+  %rw_col = call ptr @strstr(ptr %rw_after, ptr @.s_spv_ptr)
+  %rw_cok = icmp ne ptr %rw_col, null
+  br i1 %rw_cok, label %rw_hit, label %rw_tail
+rw_hit:
+  %len1 = sub i64 0, 0
+  %ls_i = ptrtoint ptr %ls_p to i64
+  %cur_i = ptrtoint ptr %rw_cur to i64
+  %pos_i = ptrtoint ptr %rw_pos to i64
+  %aft_i = ptrtoint ptr %rw_after to i64
+  %col_i = ptrtoint ptr %rw_col to i64
+  %pre_len = sub i64 %ls_i, %cur_i
+  %ind_len = sub i64 %pos_i, %ls_i
+  %arg_len = sub i64 %col_i, %aft_i
+  call i64 @fwrite(ptr %rw_cur, i64 1, i64 %pre_len, ptr %f)
+  call i32 (ptr, ptr, ...) @fprintf(ptr %f, ptr @.s_spv_cz_fmt, i32 %rw_id)
+  call i64 @fwrite(ptr %ls_p, i64 1, i64 %ind_len, ptr %f)
+  call i64 @fwrite(ptr @.s_spv_cas, i64 1, i64 92, ptr %f)
+  call i64 @fwrite(ptr %rw_after, i64 1, i64 %arg_len, ptr %f)
+  call i32 (ptr, ptr, ...) @fprintf(ptr %f, ptr @.s_spv_cz_arg, i32 %rw_id)
+  %rw_next = getelementptr inbounds i8, ptr %rw_col, i64 0
+  %rw_nid = add i32 %rw_id, 1
+  br label %rw_loop
+rw_tail:
   %ei = ptrtoint ptr %pn to i64
-  %si = ptrtoint ptr %s to i64
-  %wlen = sub i64 %ei, %si
-  call i64 @fwrite(ptr %s, i64 1, i64 %wlen, ptr %f)
+  %ti = ptrtoint ptr %rw_cur to i64
+  %tlen = sub i64 %ei, %ti
+  call i64 @fwrite(ptr %rw_cur, i64 1, i64 %tlen, ptr %f)
   call i32 @fputc(i32 10, ptr %f)
   call i32 @fclose(ptr %f)
   call void @free(ptr %buf)

@@ -79,6 +79,7 @@
 @g_gpu_last_dlo        = external global [32 x i64]
 @g_gpu_last_nenums     = external global i32
 @g_gpu_last_enum_syms  = external global [64 x i32]
+@g_gpu_last_enum_is_model = external global [64 x i32]
 @g_gpu_slot_is_set     = external global [32 x i32]
 @g_gpu_slot_set_cnt    = external global [34 x i32]
 @g_gpu_slot_set_elems  = external global [544 x i64]
@@ -13043,13 +13044,21 @@ mk_sc:
 mk_str:
   %sp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_syms, i64 0, i64 %ev
   %sym = load i32, ptr %sp, align 4
+  %imp = getelementptr inbounds [64 x i32], ptr @g_gpu_last_enum_is_model, i64 0, i64 %ev
+  %imv = load i32, ptr %imp, align 4
+  %is_mv = icmp ne i32 %imv, 0
+  br i1 %is_mv, label %mk_mod, label %mk_str2
+mk_mod:
+  %vm2 = call ptr @val_make_model(ptr %arena, i32 %sym)
+  br label %put
+mk_str2:
   %vs2 = call ptr @val_make_str(ptr %arena, i32 %sym)
   br label %put
 mk_int:
   %vi = call ptr @val_make_int(ptr %arena, i64 %ev)
   br label %put
 put:
-  %val = phi ptr [ %vseq, %tfin ], [ %vs2, %mk_str ], [ %vi, %mk_int ]
+  %val = phi ptr [ %vseq, %tfin ], [ %vm2, %mk_mod ], [ %vs2, %mk_str2 ], [ %vi, %mk_int ]
   %dst = getelementptr inbounds [16 x ptr], ptr %els, i64 0, i64 %k
   store ptr %val, ptr %dst, align 8
   %k1 = add i64 %k, 1
@@ -13838,6 +13847,63 @@ run_live:
   %p_eub = getelementptr inbounds %Buf, ptr %edge_u_buf, i32 0, i32 1
   %eu_bytes = load i64, ptr %p_eub, align 8
   %num_edges = ashr i64 %eu_bytes, 2
+  ; Verify action properties ([][A]_v) on all GPU-extracted transitions before SCC liveness
+  %ap_vsym = alloca i32, align 4
+  store i32 0, ptr %ap_vsym, align 4
+  br label %ap_edge_loop
+ap_edge_loop:
+  %apei = phi i64 [ 0, %run_live ], [ %napei, %ap_edge_next ]
+  %aped = icmp sge i64 %apei, %num_edges
+  br i1 %aped, label %ap_edge_done, label %ap_edge_step
+ap_edge_step:
+  %apu_p = getelementptr inbounds i32, ptr %eu_fin, i64 %apei
+  %apv_p = getelementptr inbounds i32, ptr %ev_fin, i64 %apei
+  %apu32 = load i32, ptr %apu_p, align 4
+  %apv32 = load i32, ptr %apv_p, align 4
+  %apu64 = zext i32 %apu32 to i64
+  %apv64 = zext i32 %apv32 to i64
+  %ap_usp = getelementptr inbounds ptr, ptr %sb_fin, i64 %apu64
+  %ap_vsp = getelementptr inbounds ptr, ptr %sb_fin, i64 %apv64
+  %ap_ust = load ptr, ptr %ap_usp, align 8
+  %ap_vst = load ptr, ptr %ap_vsp, align 8
+  call void @arena_reset(ptr %scratch_arena)
+  %ap_rc = call i32 @checker_check_action_props(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %ap_ust, ptr %ap_vst, ptr %ap_vsym)
+  %ap_is1 = icmp eq i32 %ap_rc, 1
+  br i1 %ap_is1, label %ap_viol_13, label %ap_chk_inv
+ap_chk_inv:
+  %ap_is2 = icmp eq i32 %ap_rc, 2
+  br i1 %ap_is2, label %ap_viol_12, label %ap_edge_next
+ap_edge_next:
+  %napei = add i64 %apei, 1
+  br label %ap_edge_loop
+ap_viol_13:
+  %ap_sym13 = load i32, ptr %ap_vsym, align 4
+  call void @checker_tool_start(i64 2110, i64 1)
+  call void @io_write_cstr(i32 1, ptr @.str_err_actprop1)
+  call void @checker_print_sym(i32 1, i32 %ap_sym13)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv2)
+  call void @checker_tool_end(i64 2110)
+  call void @checker_print_stats(i64 %gpu_gen, i64 %fin_dist, i64 0, i64 %gpu_depth)
+  call void @buf_free(ptr %edge_u_buf)
+  call void @buf_free(ptr %edge_v_buf)
+  call void @buf_free(ptr %states_buf)
+  call void @arena_destroy(ptr %scratch_arena)
+  ret i32 13
+ap_viol_12:
+  %ap_sym12 = load i32, ptr %ap_vsym, align 4
+  call void @checker_tool_start(i64 2110, i64 1)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv1)
+  call void @checker_print_sym(i32 1, i32 %ap_sym12)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv2)
+  call void @checker_tool_end(i64 2110)
+  call void @checker_print_stats(i64 %gpu_gen, i64 %fin_dist, i64 0, i64 %gpu_depth)
+  call void @buf_free(ptr %edge_u_buf)
+  call void @buf_free(ptr %edge_v_buf)
+  call void @buf_free(ptr %states_buf)
+  call void @arena_destroy(ptr %scratch_arena)
+  ret i32 12
+ap_edge_done:
+  call void @arena_reset(ptr %scratch_arena)
   %live_rc = call i32 @checker_check_liveness(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr null, ptr %sb_fin, i64 %fin_dist, ptr %eu_fin, ptr %ev_fin, i64 %num_edges, ptr %edge_u_buf, ptr %edge_v_buf)
   %is_ok = icmp eq i32 %live_rc, 0
   br i1 %is_ok, label %live_ok, label %live_fail
