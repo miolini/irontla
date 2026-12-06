@@ -13163,7 +13163,7 @@ init_st:
   %p_sdp = getelementptr inbounds %State, ptr %st, i32 0, i32 2
   store i32 1, ptr %p_sdp, align 4
   %p_spr = getelementptr inbounds %State, ptr %st, i32 0, i32 4
-  store i64 -1, ptr %p_spr, align 8
+  store i64 0, ptr %p_spr, align 8
   br label %vloop
 vloop:
   %vi = phi i64 [ 0, %init_st ], [ %nvi, %vstore ]

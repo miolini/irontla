@@ -6069,6 +6069,8 @@ step:
   store i32 0, ptr %phc, align 4
   %psr = getelementptr inbounds [16 x i32], ptr @g_gpu_loc_set_rem, i64 0, i64 %i
   store i32 -1, ptr %psr, align 4
+  %pop = getelementptr inbounds [16 x ptr], ptr @g_gpu_loc_op_ptr, i64 0, i64 %i
+  store ptr null, ptr %pop, align 8
   %ni = add i64 %i, 1
   br label %loop
 done:
@@ -6163,7 +6165,9 @@ eval_def:
   %db = load ptr, ptr %p_db, align 8
   %dbk = load i32, ptr %db, align 4
   %db_is_ex = icmp eq i32 %dbk, 37
-  br i1 %db_is_ex, label %store_let_ex, label %eval_def_v
+  %db_is_fd = icmp eq i32 %dbk, 34
+  %db_is_sp = or i1 %db_is_ex, %db_is_fd
+  br i1 %db_is_sp, label %store_let_ex, label %eval_def_v
 store_let_ex:
   %cnl64_e = sext i32 %cnl to i64
   %lsp_e = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 17, i64 %cnl64_e
@@ -8866,6 +8870,121 @@ kfa_arg:
   %p_fas = getelementptr inbounds %AstNode, ptr %fabase, i32 0, i32 1
   %fas0 = load i32, ptr %p_fas, align 4
   %fa_argn = load ptr, ptr %fai, align 8
+  ; Check for LET-bound (possibly recursive) function: LET f[x \in D] == body IN f[arg]
+  %fa_lfd_i = call i32 @gm_find_local_idx(ptr %ctx, i32 %fas0)
+  %fa_lfd_h = icmp sge i32 %fa_lfd_i, 0
+  br i1 %fa_lfd_h, label %kfa_chk_lfd, label %kfa_arg_ev
+kfa_chk_lfd:
+  %fa_lfd64 = sext i32 %fa_lfd_i to i64
+  %fa_lfd_p = getelementptr inbounds [16 x ptr], ptr @g_gpu_loc_op_ptr, i64 0, i64 %fa_lfd64
+  %fa_lfd_n = load ptr, ptr %fa_lfd_p, align 8
+  %fa_lfd_nn = icmp ne ptr %fa_lfd_n, null
+  br i1 %fa_lfd_nn, label %kfa_chk_lfd2, label %kfa_arg_ev
+kfa_chk_lfd2:
+  %fa_lfd_k = load i32, ptr %fa_lfd_n, align 4
+  %fa_lfd_34 = icmp eq i32 %fa_lfd_k, 34
+  br i1 %fa_lfd_34, label %kfa_let_fdef, label %kfa_arg_ev
+kfa_let_fdef:
+  %lfd_dep = load i32, ptr @g_gpu_call_depth, align 4
+  %lfd_dok = icmp slt i32 %lfd_dep, 16
+  br i1 %lfd_dok, label %kfa_lfd2, label %fail
+kfa_lfd2:
+  %p_lfdbc = getelementptr inbounds %AstNode, ptr %fa_lfd_n, i32 0, i32 9
+  %lfdbc = load i64, ptr %p_lfdbc, align 8
+  %lfd_bc1 = icmp eq i64 %lfdbc, 1
+  br i1 %lfd_bc1, label %kfa_lfd3, label %fail
+kfa_lfd3:
+  %p_lfdbi = getelementptr inbounds %AstNode, ptr %fa_lfd_n, i32 0, i32 8
+  %lfdbi = load ptr, ptr %p_lfdbi, align 8
+  %lfdb0 = load ptr, ptr %lfdbi, align 8
+  %p_lfdps = getelementptr inbounds %AstNode, ptr %lfdb0, i32 0, i32 1
+  %lfdps = load i32, ptr %p_lfdps, align 4
+  %p_lfdbody = getelementptr inbounds %AstNode, ptr %fa_lfd_n, i32 0, i32 5
+  %lfdbody = load ptr, ptr %p_lfdbody, align 8
+  %p_lfdnl = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 12
+  %lfd_onl = load i32, ptr %p_lfdnl, align 4
+  %lfd_fit = icmp slt i32 %lfd_onl, 16
+  br i1 %lfd_fit, label %kfa_lfd_bind, label %fail
+kfa_lfd_bind:
+  %lfd_is_se = call i1 @gm_is_set_expr(ptr %ctx, ptr %fa_argn, i32 0)
+  br i1 %lfd_is_se, label %kfa_lfd_set, label %kfa_lfd_i32
+kfa_lfd_set:
+  %lfd_ref0 = call i32 @gm_find_set_ref_slot(ptr %ctx, ptr %fa_argn, i32 0)
+  %lfd_reft = icmp slt i32 %lfd_ref0, 0
+  br i1 %lfd_reft, label %kfa_lfd_spop, label %kfa_lfd_sm
+kfa_lfd_spop:
+  %lfd_tcp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 32
+  store i32 0, ptr %lfd_tcp, align 4
+  call void @gm_collect_const_set_into(ptr %ctx, ptr %fa_argn, i32 32, i32 0)
+  br label %kfa_lfd_sm
+kfa_lfd_sm:
+  %lfd_ref = phi i32 [ %lfd_ref0, %kfa_lfd_set ], [ 32, %kfa_lfd_spop ]
+  %lfd_reg_s = call i64 @gm_emit_set_mask(ptr %ctx, ptr %fa_argn, i32 %use_next, i32 %lfd_ref)
+  %lfd_sok = icmp sge i64 %lfd_reg_s, 0
+  br i1 %lfd_sok, label %kfa_lfd_srem, label %fail
+kfa_lfd_srem:
+  %lfd_r64 = sext i32 %lfd_ref to i64
+  %lfd_rcp = getelementptr inbounds [34 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 %lfd_r64
+  %lfd_rdef = load i32, ptr %lfd_rcp, align 4
+  %lfd_ak = load i32, ptr %fa_argn, align 4
+  %lfd_abin = icmp eq i32 %lfd_ak, 11
+  br i1 %lfd_abin, label %kfa_lfd_srb, label %kfa_lfd_go
+kfa_lfd_srb:
+  %lfd_pbo = getelementptr inbounds %AstNode, ptr %fa_argn, i32 0, i32 1
+  %lfd_bo = load i32, ptr %lfd_pbo, align 4
+  %lfd_sm = icmp eq i32 %lfd_bo, 23
+  br i1 %lfd_sm, label %kfa_lfd_srl, label %kfa_lfd_go
+kfa_lfd_srl:
+  %lfd_pl = getelementptr inbounds %AstNode, ptr %fa_argn, i32 0, i32 5
+  %lfd_l = load ptr, ptr %lfd_pl, align 8
+  %lfd_lnn = icmp ne ptr %lfd_l, null
+  br i1 %lfd_lnn, label %kfa_lfd_srl2, label %kfa_lfd_go
+kfa_lfd_srl2:
+  %lfd_lk = load i32, ptr %lfd_l, align 4
+  %lfd_lid = icmp eq i32 %lfd_lk, 4
+  br i1 %lfd_lid, label %kfa_lfd_srl3, label %kfa_lfd_go
+kfa_lfd_srl3:
+  %lfd_pls = getelementptr inbounds %AstNode, ptr %lfd_l, i32 0, i32 1
+  %lfd_ls = load i32, ptr %lfd_pls, align 4
+  %lfd_li = call i32 @gm_find_local_idx(ptr %ctx, i32 %lfd_ls)
+  %lfd_hli = icmp sge i32 %lfd_li, 0
+  br i1 %lfd_hli, label %kfa_lfd_srl4, label %kfa_lfd_go
+kfa_lfd_srl4:
+  %lfd_li64 = sext i32 %lfd_li to i64
+  %lfd_rp = getelementptr inbounds [16 x i32], ptr @g_gpu_loc_set_rem, i64 0, i64 %lfd_li64
+  %lfd_prev = load i32, ptr %lfd_rp, align 4
+  %lfd_pos = icmp sgt i32 %lfd_prev, 0
+  %lfd_dec = sub i32 %lfd_prev, 1
+  %lfd_fin = select i1 %lfd_pos, i32 %lfd_dec, i32 0
+  %lfd_val = icmp sge i32 %lfd_prev, 0
+  %lfd_ruse = select i1 %lfd_val, i32 %lfd_fin, i32 %lfd_rdef
+  br label %kfa_lfd_go
+kfa_lfd_i32:
+  %lfd_reg_i = call i64 @gm_emit_i32(ptr %ctx, ptr %fa_argn, i32 %use_next)
+  %lfd_iok = icmp sge i64 %lfd_reg_i, 0
+  br i1 %lfd_iok, label %kfa_lfd_go, label %fail
+kfa_lfd_go:
+  %lfd_reg = phi i64 [ %lfd_reg_s, %kfa_lfd_srem ], [ %lfd_reg_s, %kfa_lfd_srb ], [ %lfd_reg_s, %kfa_lfd_srl ], [ %lfd_reg_s, %kfa_lfd_srl2 ], [ %lfd_reg_s, %kfa_lfd_srl3 ], [ %lfd_reg_s, %kfa_lfd_srl4 ], [ %lfd_reg_i, %kfa_lfd_i32 ]
+  %lfd_ssl = phi i32 [ %lfd_ref, %kfa_lfd_srem ], [ %lfd_ref, %kfa_lfd_srb ], [ %lfd_ref, %kfa_lfd_srl ], [ %lfd_ref, %kfa_lfd_srl2 ], [ %lfd_ref, %kfa_lfd_srl3 ], [ %lfd_ref, %kfa_lfd_srl4 ], [ -1, %kfa_lfd_i32 ]
+  %lfd_rem = phi i32 [ %lfd_rdef, %kfa_lfd_srem ], [ %lfd_rdef, %kfa_lfd_srb ], [ %lfd_rdef, %kfa_lfd_srl ], [ %lfd_rdef, %kfa_lfd_srl2 ], [ %lfd_rdef, %kfa_lfd_srl3 ], [ %lfd_ruse, %kfa_lfd_srl4 ], [ -1, %kfa_lfd_i32 ]
+  %lfd_nl64 = sext i32 %lfd_onl to i64
+  %lfd_lsp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 17, i64 %lfd_nl64
+  %lfd_lrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 18, i64 %lfd_nl64
+  %lfd_lssp = getelementptr inbounds [16 x i32], ptr @g_gpu_loc_set_slot, i64 0, i64 %lfd_nl64
+  %lfd_lremp = getelementptr inbounds [16 x i32], ptr @g_gpu_loc_set_rem, i64 0, i64 %lfd_nl64
+  store i32 %lfdps, ptr %lfd_lsp, align 4
+  store i64 %lfd_reg, ptr %lfd_lrp, align 8
+  store i32 %lfd_ssl, ptr %lfd_lssp, align 4
+  store i32 %lfd_rem, ptr %lfd_lremp, align 4
+  %lfd_nl1 = add i32 %lfd_onl, 1
+  store i32 %lfd_nl1, ptr %p_lfdnl, align 4
+  %lfd_dep1 = add i32 %lfd_dep, 1
+  store i32 %lfd_dep1, ptr @g_gpu_call_depth, align 4
+  %r_lfd_res = call i64 @gm_emit_i32(ptr %ctx, ptr %lfdbody, i32 %use_next)
+  store i32 %lfd_dep, ptr @g_gpu_call_depth, align 4
+  call void @gm_unbind_locals(ptr %ctx, i32 %lfd_onl)
+  ret i64 %r_lfd_res
+kfa_arg_ev:
   %r_fidx = call i64 @gm_emit_i32(ptr %ctx, ptr %fa_argn, i32 %use_next)
   %ok_fidx = icmp sge i64 %r_fidx, 0
   br i1 %ok_fidx, label %kfa_chk_ltup, label %fail
