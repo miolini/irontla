@@ -257,6 +257,9 @@ declare ptr  @eval_expr(ptr, ptr, ptr)
 declare i32  @eval_bool(ptr, ptr, ptr)
 declare void @eval_set_early_constraints(ptr, ptr)
 declare i32  @eval_action_prop(ptr, ptr, ptr, ptr, ptr)
+declare void @state_list_push(ptr, ptr, ptr)
+declare i32  @aot_cpu_get_mode()
+declare i32  @aot_cpu_run(ptr, ptr, ptr, ptr, ptr, ptr, i64, i32, i32, i64)
 declare i32  @eval_init(ptr, ptr, ptr, ptr)
 declare i32  @eval_next(ptr, ptr, ptr, ptr, ptr)
 declare i64  @eval_next_cb(ptr, ptr, ptr, ptr, ptr, ptr)
@@ -6970,6 +6973,12 @@ bfs_alloc_locals:
   %cur_dst_arena_p = alloca ptr, align 8
   %cur_old_arena_p = alloca ptr, align 8
   %level_end_p = alloca i64, align 8
+  %aot_tried_p = alloca i32, align 4
+  store i32 0, ptr %aot_tried_p, align 4
+  %aot_auto_elig_p = alloca i32, align 4
+  store i32 0, ptr %aot_auto_elig_p, align 4
+  %aot_init_list = alloca %StateList, align 8
+  call ptr @rt_memset(ptr %aot_init_list, i8 0, i64 24)
   %seq_cb_ctx = alloca %SeqCbCtx, align 8
   %states_buf = alloca %Buf, align 8
   %sym_buf = alloca %Buf, align 8
@@ -7324,13 +7333,70 @@ err_init_eval:
   br label %exit_75
 
 process_init_check:
+  %aot_m = call i32 @aot_cpu_get_mode()
+  %aot_force = icmp eq i32 %aot_m, 1
+  %aot_auto  = icmp eq i32 %aot_m, 0
+  %aot_c1 = xor i1 %record_graph, true
+  %aot_c2 = xor i1 %force_seq, true
+  %aot_c3 = xor i1 %has_view_f, true
+  %p_ncon_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
+  %ncon_a = load i64, ptr %p_ncon_a, align 8
+  %aot_c4 = icmp eq i64 %ncon_a, 0
+  %aot_e0 = and i1 %aot_c1, %aot_c2
+  %aot_e1 = and i1 %aot_e0, %aot_c3
+  %aot_elig = and i1 %aot_e1, %aot_c4
+  %aot_auto_elig = and i1 %aot_auto, %aot_elig
+  %aot_ae32 = zext i1 %aot_auto_elig to i32
+  store i32 %aot_ae32, ptr %aot_auto_elig_p, align 4
+  %aot_ok3 = and i1 %aot_force, %aot_elig
+  br i1 %aot_ok3, label %try_aot_cpu, label %save_aot_init_chk
+
+save_aot_init_chk:
+  %si_len = load i64, ptr %il_p1, align 8
+  %si_ok0 = icmp sgt i64 %si_len, 0
+  %si_ok1 = icmp sle i64 %si_len, 16
+  %si_ok2 = and i1 %si_ok0, %si_ok1
+  %si_do  = and i1 %aot_auto_elig, %si_ok2
+  br i1 %si_do, label %save_aot_init_loop_init, label %process_init_check_go
+
+save_aot_init_loop_init:
+  %si_src_it = load ptr, ptr %il_p0, align 8
+  br label %save_aot_init_loop
+
+save_aot_init_loop:
+  %sii_a = phi i64 [ 0, %save_aot_init_loop_init ], [ %sii_a1, %save_aot_init_body ]
+  %sii_d = icmp sge i64 %sii_a, %si_len
+  br i1 %sii_d, label %process_init_check_go, label %save_aot_init_body
+
+save_aot_init_body:
+  %si_sp = getelementptr inbounds ptr, ptr %si_src_it, i64 %sii_a
+  %si_st = load ptr, ptr %si_sp, align 8
+  %si_cp = call ptr @state_deep_copy(ptr %perm_arena, ptr %si_st)
+  call void @state_list_push(ptr %perm_arena, ptr %aot_init_list, ptr %si_cp)
+  %sii_a1 = add i64 %sii_a, 1
+  br label %save_aot_init_loop
+
+try_aot_cpu:
+  %p_cdl_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
+  %cdl_a = load i32, ptr %p_cdl_a, align 4
+  %p_md_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
+  %md_a = load i64, ptr %p_md_a, align 8
+  %aot_rc = call i32 @aot_cpu_run(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %perms_arr, i64 %num_perms, i32 %workers, i32 %cdl_a, i64 %md_a)
+  %aot_done = icmp sge i32 %aot_rc, 0
+  br i1 %aot_done, label %aot_ret, label %process_init_check_go
+
+aot_ret:
+  call void @io_flush_all()
+  ret i32 %aot_rc
+
+process_init_check_go:
   %init_items = load ptr, ptr %il_p0, align 8
   %init_len   = load i64, ptr %il_p1, align 8
   %has_init_states = icmp sgt i64 %init_len, 0
   br i1 %has_init_states, label %init_loop, label %init_done
 
 init_loop:
-  %ii = phi i64 [ 0, %process_init_check ], [ %ii_next, %init_cont ]
+  %ii = phi i64 [ 0, %process_init_check_go ], [ %ii_next, %init_cont ]
   %st_slot = getelementptr inbounds ptr, ptr %init_items, i64 %ii
   %st = load ptr, ptr %st_slot, align 8
 
@@ -7669,7 +7735,44 @@ bfs_loop:
   %head = load i64, ptr %head_p, align 8
   %cur_dist = load i64, ptr %distinct_p, align 8
   %bfs_more = icmp slt i64 %head, %cur_dist
-  br i1 %bfs_more, label %bfs_maybe_recycle, label %bfs_complete
+  br i1 %bfs_more, label %bfs_chk_aot_promote, label %bfs_complete
+
+bfs_chk_aot_promote:
+  %aot_ae_v = load i32, ptr %aot_auto_elig_p, align 4
+  %aot_ae_b = icmp ne i32 %aot_ae_v, 0
+  %aot_ge = icmp sge i64 %cur_dist, 4096
+  %aot_p0 = and i1 %aot_ae_b, %aot_ge
+  br i1 %aot_p0, label %bfs_chk_aot_tried, label %bfs_maybe_recycle
+
+bfs_chk_aot_tried:
+  %aot_tr = load i32, ptr %aot_tried_p, align 4
+  %aot_nt = icmp eq i32 %aot_tr, 0
+  %ail_len_p = getelementptr inbounds %StateList, ptr %aot_init_list, i32 0, i32 1
+  %ail_len = load i64, ptr %ail_len_p, align 8
+  %ail_ok = icmp sgt i64 %ail_len, 0
+  %aot_go = and i1 %aot_nt, %ail_ok
+  br i1 %aot_go, label %bfs_do_aot_promote, label %bfs_maybe_recycle
+
+bfs_do_aot_promote:
+  store i32 1, ptr %aot_tried_p, align 4
+  %p_cdl_a2 = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
+  %cdl_a2 = load i32, ptr %p_cdl_a2, align 4
+  %p_md_a2 = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
+  %md_a2 = load i64, ptr %p_md_a2, align 8
+  %aot_rc2 = call i32 @aot_cpu_run(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %aot_init_list, ptr %next_node, ptr %perms_arr, i64 %num_perms, i32 %workers, i32 %cdl_a2, i64 %md_a2)
+  %aot_ok_p = icmp sge i32 %aot_rc2, 0
+  br i1 %aot_ok_p, label %bfs_aot_exit, label %bfs_maybe_recycle
+
+bfs_aot_exit:
+  %pc_ex = load ptr, ptr %par_ctrl_p, align 8
+  %has_pc_ex = icmp ne ptr %pc_ex, null
+  br i1 %has_pc_ex, label %bfs_aot_shut, label %bfs_aot_ret
+bfs_aot_shut:
+  call void @checker_par_shutdown_workers(ptr %pc_ex, ptr %pids_arr, ptr %cur_gen_p, ptr %workers_forked_p, ptr %actual_spawned_p, i32 %workers)
+  br label %bfs_aot_ret
+bfs_aot_ret:
+  call void @io_flush_all()
+  ret i32 %aot_rc2
 
 bfs_maybe_recycle:
   br i1 %can_pp_rec, label %bfs_chk_rec_d, label %bfs_dispatch

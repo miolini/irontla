@@ -104,6 +104,7 @@ declare i32  @tlatex_render(ptr, ptr, i64, ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
 declare i32  @checker_run_gpu_liveness(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
+declare void @aot_cpu_set_mode(i32)
 
 ; -----------------------------------------------------------------------------
 ; String Constants
@@ -126,6 +127,8 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 @.fl_workers       = private unnamed_addr constant [9 x i8] c"-workers\00"
 @.fl_noTrace       = private unnamed_addr constant [9 x i8] c"-noTrace\00"
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
+@.fl_aot_cpu       = private unnamed_addr constant [10 x i8] c"--aot-cpu\00"
+@.fl_no_aot        = private unnamed_addr constant [9 x i8] c"--no-aot\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
 @.fl_gpu_report_json = private unnamed_addr constant [18 x i8] c"--gpu-report=json\00"
@@ -1529,7 +1532,27 @@ do_no_trace:
 
 chk_aot:
   %is_aot = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aot)
-  br i1 %is_aot, label %do_aot, label %chk_gpu
+  br i1 %is_aot, label %do_aot, label %chk_aot_cpu
+
+chk_aot_cpu:
+  %is_acpu = call i1 @rt_cstreq(ptr %arg, ptr @.fl_aot_cpu)
+  br i1 %is_acpu, label %do_aot_cpu, label %chk_no_aot
+
+do_aot_cpu:
+  call void @aot_cpu_set_mode(i32 1)
+  %idx_ac1 = add i32 %idx, 1
+  store i32 %idx_ac1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_no_aot:
+  %is_naot = call i1 @rt_cstreq(ptr %arg, ptr @.fl_no_aot)
+  br i1 %is_naot, label %do_no_aot, label %chk_gpu
+
+do_no_aot:
+  call void @aot_cpu_set_mode(i32 -1)
+  %idx_na1 = add i32 %idx, 1
+  store i32 %idx_na1, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 chk_gpu:
   %is_gpu = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu)

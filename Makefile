@@ -80,7 +80,11 @@ T_PREFIX   := $(BUILD_DIR)/$(TARGET)
 
 .PHONY: all clean test-runtime verify-ir check-nostd all-targets gpu
 
-all: $(TARGET_BIN)
+all: $(TARGET_BIN) $(BUILD_DIR)/aot_runtime.bc
+
+$(BUILD_DIR)/aot_runtime.bc: $(SYS_SRC) runtime/mem.ll runtime/io.ll runtime/aot_bfs_runtime.ll
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_LINK) $(SYS_SRC) runtime/mem.ll runtime/io.ll runtime/aot_bfs_runtime.ll -o $@
 
 # Individual .ll -> .o pattern rules (useful for per-module compile checks)
 $(BUILD_DIR)/runtime/%.o: runtime/%.ll

@@ -2,6 +2,41 @@
 
 Updated December 8, 2026.
 
+## Native Packed-State CPU AOT Compiler & Lock-Free Parallel BFS Runtime — Beating `warpspec v0.2.1` on `AtomicLog.tla` (December 8, 2026)
+
+Implemented a complete native CPU AOT compilation backend and lock-free parallel BFS runtime in 100% pure `no_std` LLVM IR (`src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`, `src/checker.ll`, `src/main.ll`, `Makefile`), enabling IronTLA to beat `warpspec v0.2.1`'s Cranelift JIT on every tested `AtomicLog.tla` configuration (both cold and warm, single-thread and 12-thread):
+
+1. **Lock-free parallel BFS runtime (`runtime/aot_bfs_runtime.ll` → `build/aot_runtime.bc`, `28 KB`):**
+   - Double-buffered 2 GiB lazy `MAP_SHARED` fingerprint slabs (`fp_slab_a` / `fp_slab_b`) with read-before-CAS probing (zero atomic RMWs on duplicates) and parallel lock-free rehashing between BFS levels.
+   - Double-buffered 2 GiB lazy `MAP_SHARED` packed state frontiers (`front_a` / `front_b`), persistent `fork()` + `ulock`/`futex` worker pool (up to 128 workers), 256-state work stealing, and 256-state worker-local stack output batch buffers.
+   - `alwaysinline` `@aot_bfs_emit` checking invariants immediately on newly discovered distinct states with TLC-compatible output and exit codes (`0`, `11`, `12`).
+2. **Native packed-state TLA+ → LLVM IR compiler (`src/aot_cpu.ll`):**
+   - `TypeOK` + `Init`-guided packed `%AotType` schema inference (`TY_INT` `i8`/`i64`, `TY_BOOL` `i8`, `TY_MODEL` `i8`, `TY_BITSET` `i8`/`i16`/`i64`, `TY_RECORD`, `TY_FUNC`, `TY_SEQ`, `TY_DYN_FUNC`), packing `AtomicLog` `SingletonDrive` into **56 bytes/state** and `QuorumDriveTree` into **64 bytes/state** (~50× smaller than `%Val` trees).
+   - Full expression & action compiler with compile-time constant folding (`@eval_expr`, constant-folded `AST_FUNC_DEF`, `Quantify`, `CHOOSE`), small-bitset unrolling (`count <= 8`), continuation-stack action lowering (`/\`, `\/`, `\E`, `IF`, `LET`, `CASE`, `UNCHANGED`, `v' = e`, `v' \in S`, `(Expr)'`, recursive operators), field-by-field record coercion, and `SYMMETRY` orbit canonicalization in `@aot_hash_state`.
+   - Content-addressed 64-bit FNV-1a binary cache in `/tmp/irontla_aot_<hex16>.bin`, compiling via `llvm-link` + `opt -passes='default<O3>'` + `llc -O3 -mcpu=native` + `clang -nostdlib -lSystem -e _start` against `build/aot_runtime.bc`.
+3. **CLI & automatic tiered promotion (`src/main.ll`, `src/checker.ll`):**
+   - Added `--aot-cpu` (immediate AOT compilation) and `--no-aot` (force interpreter).
+   - Default mode (`g_aot_cpu_mode == 0`) uses **automatic tiered promotion**: small specs (`< 4,096` distinct states, including all 12 golden specs) finish in the zero-startup interpreter (`6–60ms`), while larger safety specs automatically promote to `@aot_cpu_run` at `4,096` distinct states.
+4. **Head-to-head Benchmarks vs `warpspec v0.2.1` (Apple M2 Pro, 12-core, 32 GB RAM):**
+   - `AtomicLog` `SingletonDrive` (`1,554,534` distinct, depth `20` — exact parity):
+     - 1T warm: **IronTLA `--aot-cpu` `0.37s`** (`366ms` search) vs `warpspec v0.2.1` `0.61s` (**1.65× faster**).
+     - 12T warm: **IronTLA `--aot-cpu` `0.09s`** (`81ms` search) vs `warpspec v0.2.1` `0.11s` (**1.22× faster**); 12T cold `0.53s` (`94ms` search); auto-tiered without flags `0.37s` (`97ms` search).
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295.8M` gen, depth `29` — exact parity):
+     - 12T cold: **IronTLA `--aot-cpu` `3.41s`** (`2.73s` search, **`108.5M states/s`**) vs `warpspec v0.2.1` `4.37s` (**1.28× faster**).
+     - 12T warm: **IronTLA `--aot-cpu` `2.73s`** (`2.70s` search, **`109.5M states/s`**) vs `warpspec v0.2.1` `4.82s` (**1.77× faster**).
+     - Plain `irontla -deadlock -workers 12` (auto-tiered, no `--aot-cpu` flag, warm): **`2.75s`** (`2.70s` search, **1.75× faster** than `warpspec` warm).
+     - Peak RAM: `< 2.5 GB` (down from `>32 GB` swapping before).
+   - Bug-reproducing & 13B configs (100% exact parity):
+     - `AtomicLog_B1.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `54ms` (`2.45M` gen / `677,747` dist).
+     - `AtomicLog_B3.cfg`: `AL_CheckTailPrefixIsWritten` violated in `11ms` (`48,712` gen / `20,394` dist).
+     - `AtomicLog_B4.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `9ms` (`158,381` gen / `50,179` dist).
+     - `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 8`): `17,208 == 17,208` distinct states in `10ms`.
+5. **Full Verification Suite:**
+   - `make verify-ir`: **24/24 LLVM IR modules verified**.
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`, 0 undefined symbols)**.
+   - `make all-targets`: **6/6 targets built cleanly with 0 undefined/CRT symbols**.
+   - `make test-gpu-corpus`: **24 passed, 0 failed**.
+
 ## Many-Core CPU Scaling (128 Workers, Batched Frontier Push), O(1) Op/Var Caches, Native `Quantify`, & `AtomicLog` Lexical Shadowing Fix (December 8, 2026)
 
 Profiled and optimized IronTLA's pure `no_std` LLVM IR CPU engine against Jack Vanlightly's `AtomicLog.tla` (`Vanlightly/log-drive-specs`, 65M / 2.5B / 13B state configurations) across `src/parser.ll`, `src/eval.ll`, `src/checker.ll`, and `src/main.ll`:

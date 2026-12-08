@@ -18,7 +18,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 73,076 lines of hand-written modern LLVM IR across 21 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 101,215 lines of hand-written modern LLVM IR across 23 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native CPU AOT + MLIR GPU)
 </p>
 
 <p>
@@ -85,6 +85,18 @@ All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java T
 | `inner_fifo` | `4` | 733.1 | 31.08 | **56.29** | **13.0×** | 0.6× | 146.1 / 23.4 / **17.69** |
 | `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `1` | 245,019.1 | `TIMEOUT` | **5,741.9** | **42.7×** | — | 3,085.6 / — / **453.8** |
 | `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `4` | 198,061.3 | `TIMEOUT` | **4,347.3** | **45.6×** | — | 3,008.0 / — / **464.3** |
+
+### Large-Scale Native CPU AOT (`AtomicLog.tla`, Apple M2 Pro 12-Core, 32 GB RAM)
+
+On Jack Vanlightly's real-world [`AtomicLog.tla`](https://github.com/Vanlightly/log-drive-specs) specs, IronTLA's automatic tiered **Native Packed-State CPU AOT compiler** (`src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`, 100% `no_std` LLVM IR, packing states to `56–64 B` with lock-free read-before-CAS deduplication) reaches **`109.5M states/s`** and beats `warpspec v0.2.1` (Cranelift JIT) both cold and warm:
+
+| `AtomicLog.tla` Config | Distinct States | Mode | `warpspec 0.2.1` | **IronTLA (`--aot-cpu`)** | Speedup vs `warpspec` |
+| :--- | ---: | :--- | ---: | ---: | ---: |
+| `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 1T Warm | `0.61s` | **`0.37s`** (`366ms` search) | **1.65× faster** |
+| `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 12T Warm | `0.11s` | **`0.09s`** (`81ms` search) | **1.22× faster** |
+| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28× faster** |
+| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77× faster** |
+| `QuorumDriveTree` (`-deadlock`, auto-tiered) | `65,606,927` | 12T Warm (no flag) | `4.82s` | **`2.75s`** (`2.70s` search, `<2.5 GB` RAM) | **1.75× faster** |
 
 > **Takeaways & Footprint:**
 > - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
@@ -276,6 +288,7 @@ make test-runtime TARGET=x86_64-darwin
 | `-dump dot\|json <file>` | Export reachable state graph to Graphviz `.dot` or structured JSON (`{"states":[...],"edges":[[u,v],...]}`) |
 | `-maxSetSize <N>` | Cap maximum materialized set size (default `1,000,000`, matching TLC) |
 | `--aot <out.ll>` | Emit standalone target-agnostic specialized LLVM IR `.ll` module (`@aot_init_native`/`@aot_next_native`) |
+| `--aot-cpu` / `--no-aot` | Force immediate native packed-state CPU AOT compilation (`--aot-cpu`, `src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`) or disable automatic tiered AOT promotion (`--no-aot`; default auto-promotes safety specs at `4,096` distinct states) |
 | `--gpu` / `--gpu-backend <b\>` | Execute BFS on any GPU via portable MLIR (`vulkan`\|`spirv`\|`nvptx`\|`rocdl`); auto-falls back to CPU for non-flat specs |
 | `--emit-mlir <out.mlir>` | Emit portable MLIR `gpu` dialect module directly from the `no_std` binary |
 | `tlc2.TLC` / `sany` / `pcal` / `tlatex` / `repl` | Drop-in companion subcommands (TLC, SANY level checker, PlusCal transpiler, TLATeX LaTeX renderer, interactive REPL) |
