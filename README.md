@@ -18,7 +18,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 101,215 lines of hand-written modern LLVM IR across 23 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native CPU AOT + MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 105,908 lines of hand-written modern LLVM IR across 24 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native 1B+ CPU AOT + Portable MLIR GPU)
 </p>
 
 <p>
@@ -268,9 +268,11 @@ make test-runtime TARGET=x86_64-darwin
 # 4. Model-check a TLA+ spec (drop-in TLC CLI)
 ./build/irontla -config MySpec.cfg MySpec.tla
 
-# Multi-core parallel BFS, native packed-state CPU AOT, frontier-only low-RAM mode, or MLIR GPU mode
+# Multi-core parallel BFS, native packed-state CPU AOT, ultra-large 1B+ mode, or MLIR GPU mode
 ./build/irontla -workers auto -config MySpec.cfg MySpec.tla
 ./build/irontla --aot-cpu -workers auto -config MySpec.cfg MySpec.tla
+./build/irontla --aot-cpu --compact --fp-bits 31 -workers auto -deadlock -config Large.cfg Large.tla
+./build/irontla --aot-cpu --compact --fp-bits 35 --spill /fast/spill -workers auto -deadlock -config Huge13B.cfg Huge13B.tla
 ./build/irontla --no-aot -config MySpec.cfg MySpec.tla
 ./build/irontla -noTrace -config MySpec.cfg MySpec.tla
 ./build/irontla --aot /tmp/myspec_aot.ll -config MySpec.cfg MySpec.tla
@@ -300,6 +302,7 @@ make test-runtime TARGET=x86_64-darwin
 | `-maxSetSize <N>` | Cap maximum materialized set size (default `1,000,000`, matching TLC) |
 | `--aot <out.ll>` | Emit standalone target-agnostic specialized LLVM IR `.ll` module (`@aot_init_native`/`@aot_next_native`) |
 | `--aot-cpu` / `--no-aot` | Force immediate native packed-state CPU AOT compilation (`--aot-cpu`, `src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`) or disable automatic tiered AOT promotion (`--no-aot`; default auto-promotes safety specs at `4,096` distinct states) |
+| `--compact` / `--fp-bits <N>` / `--spill <dir>` | Ultra-large 1B–22B+ state mode: 4-byte/slot compact tag table (`N + 32` effective fp bits, `N = 20..35`, default `N = 31` = `8 GiB` for ~`1.5B` states, up to `128 GiB` at `N = 35`), zero rehashing, immediate `madvise(MADV_DONTNEED)` frontier reclamation, and optional sparse file-backed NVMe spill directory (`--spill <dir>`, auto-truncated to `0B` on exit) |
 | `--gpu` / `--gpu-backend <b\>` | Execute BFS on any GPU via portable MLIR (`vulkan`\|`spirv`\|`nvptx`\|`rocdl`); auto-falls back to CPU for non-flat specs |
 | `--emit-mlir <out.mlir>` | Emit portable MLIR `gpu` dialect module directly from the `no_std` binary |
 | `tlc2.TLC` / `sany` / `pcal` / `tlatex` / `repl` | Drop-in companion subcommands (TLC, SANY level checker, PlusCal transpiler, TLATeX LaTeX renderer, interactive REPL) |
