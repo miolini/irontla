@@ -4209,15 +4209,65 @@ fail:
 ; =============================================================================
 ; Module Lookup Helpers
 ; =============================================================================
+declare ptr @rt_memset(ptr, i8, i64)
+
+@g_op_cache_en  = internal global i32 0, align 4
+@g_op_cache_mod = internal global [8192 x ptr] zeroinitializer, align 8
+@g_op_cache_sym = internal global [8192 x i32] zeroinitializer, align 4
+@g_op_cache_op  = internal global [8192 x ptr] zeroinitializer, align 8
+@g_var_cache_mod = internal global [512 x ptr] zeroinitializer, align 8
+@g_var_cache_sym = internal global [512 x i32] zeroinitializer, align 4
+@g_var_cache_idx = internal global [512 x i32] zeroinitializer, align 4
+
+define void @module_op_cache_enable() #0 {
+entry:
+  call ptr @rt_memset(ptr @g_op_cache_mod, i8 0, i64 65536)
+  call ptr @rt_memset(ptr @g_var_cache_mod, i8 0, i64 4096)
+  store i32 1, ptr @g_op_cache_en, align 4
+  ret void
+}
+
 define ptr @module_find_op(ptr %mod, i32 %sym_id) #0 {
 entry:
   %is_null = icmp eq ptr %mod, null
   br i1 %is_null, label %not_found, label %chk_sym
 chk_sym:
   %is_zero = icmp eq i32 %sym_id, 0
-  br i1 %is_zero, label %not_found, label %scan_ops
+  br i1 %is_zero, label %not_found, label %chk_cache
+
+chk_cache:
+  %cen = load i32, ptr @g_op_cache_en, align 4
+  %cen_b = icmp ne i32 %cen, 0
+  br i1 %cen_b, label %cache_probe, label %scan_ops
+
+cache_probe:
+  %m_i = ptrtoint ptr %mod to i64
+  %m_sh = lshr i64 %m_i, 4
+  %s_z = zext i32 %sym_id to i64
+  %s_mul = mul i64 %s_z, 2654435761
+  %h0 = xor i64 %m_sh, %s_mul
+  %h1 = lshr i64 %h0, 16
+  %h2 = xor i64 %h0, %h1
+  %cidx = and i64 %h2, 8191
+  %cm_p = getelementptr inbounds [8192 x ptr], ptr @g_op_cache_mod, i64 0, i64 %cidx
+  %cm = load ptr, ptr %cm_p, align 8
+  %cm_eq = icmp eq ptr %cm, %mod
+  br i1 %cm_eq, label %cache_chk_s, label %scan_ops
+
+cache_chk_s:
+  %cs_p = getelementptr inbounds [8192 x i32], ptr @g_op_cache_sym, i64 0, i64 %cidx
+  %cs = load i32, ptr %cs_p, align 4
+  %cs_eq = icmp eq i32 %cs, %sym_id
+  br i1 %cs_eq, label %cache_hit, label %scan_ops
+
+cache_hit:
+  %co_p = getelementptr inbounds [8192 x ptr], ptr @g_op_cache_op, i64 0, i64 %cidx
+  %co = load ptr, ptr %co_p, align 8
+  ret ptr %co
 
 scan_ops:
+  %cidx_save = phi i64 [ 0, %chk_cache ], [ %cidx, %cache_probe ], [ %cidx, %cache_chk_s ]
+  %use_c = phi i1 [ false, %chk_cache ], [ true, %cache_probe ], [ true, %cache_chk_s ]
   %p_ops = getelementptr inbounds %Module, ptr %mod, i32 0, i32 8
   %p_num = getelementptr inbounds %Module, ptr %mod, i32 0, i32 9
   %ops = load ptr, ptr %p_ops, align 8
@@ -4238,7 +4288,7 @@ op_chk:
   br i1 %match, label %found, label %op_next
 
 found:
-  ret ptr %op
+  br label %ret_store
 
 op_next:
   %i_next = add i64 %i, 1
@@ -4254,7 +4304,7 @@ scan_subs:
 sub_loop:
   %j = phi i64 [ 0, %scan_subs ], [ %j_next, %sub_next ]
   %sdone = icmp sge i64 %j, %nsub
-  br i1 %sdone, label %not_found, label %sub_chk
+  br i1 %sdone, label %miss_store, label %sub_chk
 
 sub_chk:
   %sslot = getelementptr inbounds ptr, ptr %subs, i64 %j
@@ -4264,11 +4314,30 @@ sub_chk:
   br i1 %found_sub, label %ret_sub, label %sub_next
 
 ret_sub:
-  ret ptr %res
+  br label %ret_store
 
 sub_next:
   %j_next = add i64 %j, 1
   br label %sub_loop
+
+miss_store:
+  br label %ret_store
+
+ret_store:
+  %final_res = phi ptr [ %op, %found ], [ %res, %ret_sub ], [ null, %miss_store ]
+  br i1 %use_c, label %do_store, label %do_ret
+
+do_store:
+  %sm_p = getelementptr inbounds [8192 x ptr], ptr @g_op_cache_mod, i64 0, i64 %cidx_save
+  %ss_p = getelementptr inbounds [8192 x i32], ptr @g_op_cache_sym, i64 0, i64 %cidx_save
+  %so_p = getelementptr inbounds [8192 x ptr], ptr @g_op_cache_op, i64 0, i64 %cidx_save
+  store ptr %mod, ptr %sm_p, align 8
+  store i32 %sym_id, ptr %ss_p, align 4
+  store ptr %final_res, ptr %so_p, align 8
+  br label %do_ret
+
+do_ret:
+  ret ptr %final_res
 
 not_found:
   ret ptr null
@@ -4277,8 +4346,36 @@ not_found:
 define i32 @module_find_var(ptr %mod, i32 %sym_id) #0 {
 entry:
   %is_null = icmp eq ptr %mod, null
-  br i1 %is_null, label %not_found, label %init
+  br i1 %is_null, label %not_found, label %chk_vc
+chk_vc:
+  %vcen = load i32, ptr @g_op_cache_en, align 4
+  %vcen_b = icmp ne i32 %vcen, 0
+  br i1 %vcen_b, label %vc_probe, label %init
+vc_probe:
+  %vm_i = ptrtoint ptr %mod to i64
+  %vm_sh = lshr i64 %vm_i, 4
+  %vs_z = zext i32 %sym_id to i64
+  %vs_mul = mul i64 %vs_z, 2654435761
+  %vh0 = xor i64 %vm_sh, %vs_mul
+  %vh1 = lshr i64 %vh0, 16
+  %vh2 = xor i64 %vh0, %vh1
+  %vidx = and i64 %vh2, 511
+  %vcm_p = getelementptr inbounds [512 x ptr], ptr @g_var_cache_mod, i64 0, i64 %vidx
+  %vcm = load ptr, ptr %vcm_p, align 8
+  %vcm_eq = icmp eq ptr %vcm, %mod
+  br i1 %vcm_eq, label %vc_chk_s, label %init
+vc_chk_s:
+  %vcs_p = getelementptr inbounds [512 x i32], ptr @g_var_cache_sym, i64 0, i64 %vidx
+  %vcs = load i32, ptr %vcs_p, align 4
+  %vcs_eq = icmp eq i32 %vcs, %sym_id
+  br i1 %vcs_eq, label %vc_hit, label %init
+vc_hit:
+  %vci_p = getelementptr inbounds [512 x i32], ptr @g_var_cache_idx, i64 0, i64 %vidx
+  %vci = load i32, ptr %vci_p, align 4
+  ret i32 %vci
 init:
+  %vidx_sv = phi i64 [ 0, %chk_vc ], [ %vidx, %vc_probe ], [ %vidx, %vc_chk_s ]
+  %vuse_c  = phi i1 [ false, %chk_vc ], [ true, %vc_probe ], [ true, %vc_chk_s ]
   %p_nv = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
   %p_vs = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
   %nv = load i32, ptr %p_nv, align 4
@@ -4288,7 +4385,7 @@ init:
 loop:
   %i = phi i32 [ 0, %init ], [ %i_next, %next ]
   %done = icmp sge i32 %i, %nv
-  br i1 %done, label %not_found, label %chk
+  br i1 %done, label %miss_v, label %chk
 
 chk:
   %i64 = sext i32 %i to i64
@@ -4298,11 +4395,30 @@ chk:
   br i1 %eq, label %found, label %next
 
 found:
-  ret i32 %i
+  br label %ret_vstore
 
 next:
   %i_next = add i32 %i, 1
   br label %loop
+
+miss_v:
+  br label %ret_vstore
+
+ret_vstore:
+  %vres = phi i32 [ %i, %found ], [ -1, %miss_v ]
+  br i1 %vuse_c, label %do_vstore, label %do_vret
+
+do_vstore:
+  %vsm_p = getelementptr inbounds [512 x ptr], ptr @g_var_cache_mod, i64 0, i64 %vidx_sv
+  %vss_p = getelementptr inbounds [512 x i32], ptr @g_var_cache_sym, i64 0, i64 %vidx_sv
+  %vsi_p = getelementptr inbounds [512 x i32], ptr @g_var_cache_idx, i64 0, i64 %vidx_sv
+  store ptr %mod, ptr %vsm_p, align 8
+  store i32 %sym_id, ptr %vss_p, align 4
+  store i32 %vres, ptr %vsi_p, align 4
+  br label %do_vret
+
+do_vret:
+  ret i32 %vres
 
 not_found:
   ret i32 -1

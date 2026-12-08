@@ -57,6 +57,32 @@
 %FairSpec  = type { i32, i32, ptr, ptr } ; { kind (10=WF,11=SF), pad, action_ast, vars_ast }
 
 @g_workers       = internal global i32 1, align 4
+@g_par_out_buf   = internal global [256 x ptr] zeroinitializer, align 8
+@g_par_out_cnt   = internal global i64 0, align 8
+@g_par_gen_acc   = internal global i64 0, align 8
+
+define internal i32 @checker_par_flush_out(ptr %ctrl, ptr %out_states) {
+entry:
+  %cnt = load i64, ptr @g_par_out_cnt, align 8
+  %has = icmp sgt i64 %cnt, 0
+  br i1 %has, label %do_flush, label %ret_ok
+do_flush:
+  store i64 0, ptr @g_par_out_cnt, align 8
+  %p_ocnt = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 2
+  %base = atomicrmw add ptr %p_ocnt, i64 %cnt monotonic, align 8
+  %end = add i64 %base, %cnt
+  %full = icmp sgt i64 %end, 536870912
+  br i1 %full, label %ret_oom, label %do_copy
+do_copy:
+  %dst = getelementptr inbounds ptr, ptr %out_states, i64 %base
+  %bytes = shl i64 %cnt, 3
+  call ptr @rt_memcpy(ptr %dst, ptr @g_par_out_buf, i64 %bytes)
+  br label %ret_ok
+ret_ok:
+  ret i32 0
+ret_oom:
+  ret i32 -1
+}
 @g_no_trace      = internal global i32 0, align 4
 @g_can_pp_rec    = internal global i32 0, align 4
 @g_par_view_body = internal global ptr null, align 8
@@ -192,6 +218,7 @@ declare void @io_write_nl(i32)
 declare void @io_flush_all()
 
 declare ptr  @module_find_op(ptr, i32)
+declare void @module_op_cache_enable()
 declare i32  @ast_get_span(ptr, ptr, ptr, ptr)
 declare i32  @cfg_get_action_constraint(ptr)
 declare i32  @cfg_get_view(ptr)
@@ -982,8 +1009,8 @@ define void @checker_set_workers(i32 %n) {
 entry:
   %lt1 = icmp slt i32 %n, 1
   %c1 = select i1 %lt1, i32 1, i32 %n
-  %gt16 = icmp sgt i32 %c1, 16
-  %c2 = select i1 %gt16, i32 16, i32 %c1
+  %gt128 = icmp sgt i32 %c1, 128
+  %c2 = select i1 %gt128, i32 128, i32 %c1
   store i32 %c2, ptr @g_workers, align 4
   ret void
 }
@@ -6371,15 +6398,21 @@ store_perm:
   %p_npf = getelementptr inbounds %State, ptr %nxt_perm, i32 0, i32 4
   store i64 %gidx, ptr %p_npf, align 8
 
-  %p_ocnt = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 2
-  %oidx = atomicrmw add ptr %p_ocnt, i64 1 monotonic, align 8
-  %out_full = icmp sge i64 %oidx, 67108864
-  br i1 %out_full, label %w_oom_out, label %store_out
+  %lcnt = load i64, ptr @g_par_out_cnt, align 8
+  %lslot = getelementptr inbounds [256 x ptr], ptr @g_par_out_buf, i64 0, i64 %lcnt
+  store ptr %nxt_perm, ptr %lslot, align 8
+  %lcnt1 = add i64 %lcnt, 1
+  store i64 %lcnt1, ptr @g_par_out_cnt, align 8
+  %need_fl = icmp sge i64 %lcnt1, 256
+  br i1 %need_fl, label %do_par_fl, label %store_out
+
+do_par_fl:
+  %out_states_fl = load ptr, ptr %p_out, align 8
+  %fl_rc = call i32 @checker_par_flush_out(ptr %ctrl, ptr %out_states_fl)
+  %fl_oom = icmp slt i32 %fl_rc, 0
+  br i1 %fl_oom, label %w_oom_out, label %store_out
 
 store_out:
-  %out_states = load ptr, ptr %p_out, align 8
-  %out_slot = getelementptr inbounds ptr, ptr %out_states, i64 %oidx
-  store ptr %nxt_perm, ptr %out_slot, align 8
 
   %vsym_p = load ptr, ptr %p_vsym, align 8
   %ninv_rc = call i32 @checker_check_invariants(ptr %sc, ptr %mod, ptr %cfg, ptr %nxt_perm, ptr %vsym_p)
@@ -6626,7 +6659,9 @@ eval_nxt:
   br i1 %has_lg, label %add_gen, label %chk_ne_rc
 
 add_gen:
-  %old_g = atomicrmw add ptr %p_gen_count, i64 %lgen monotonic, align 8
+  %gacc0 = load i64, ptr @g_par_gen_acc, align 8
+  %gacc1 = add i64 %gacc0, %lgen
+  store i64 %gacc1, ptr @g_par_gen_acc, align 8
   br label %chk_ne_rc
 
 chk_ne_rc:
@@ -6655,6 +6690,25 @@ w_err_75:
   br label %level_done
 
 level_done:
+  %fl_fin = call i32 @checker_par_flush_out(ptr %ctrl, ptr %out_states)
+  %fl_fin_oom = icmp slt i32 %fl_fin, 0
+  br i1 %fl_fin_oom, label %level_oom, label %level_flush_gen
+
+level_oom:
+  %e152_fl = cmpxchg ptr %p_err_code, i32 0, i32 152 acq_rel monotonic
+  br label %level_flush_gen
+
+level_flush_gen:
+  %gacc_fin = load i64, ptr @g_par_gen_acc, align 8
+  %has_gacc = icmp sgt i64 %gacc_fin, 0
+  br i1 %has_gacc, label %level_add_gen, label %level_ret
+
+level_add_gen:
+  store i64 0, ptr @g_par_gen_acc, align 8
+  %old_gf = atomicrmw add ptr %p_gen_count, i64 %gacc_fin monotonic, align 8
+  br label %level_ret
+
+level_ret:
   ret void
 }
 
@@ -6928,7 +6982,8 @@ bfs_alloc_locals:
   %lut_len_p = alloca i32, align 4
   %model_only_p = alloca i32, align 4
   %sym_factor = alloca %SymFactor, align 8
-  %pids_arr = alloca [16 x i32], align 4
+  call void @module_op_cache_enable()
+  %pids_arr = alloca [128 x i32], align 4
   %par_ctrl_p  = alloca ptr, align 8
   %par_front_p = alloca ptr, align 8
   %par_out_p   = alloca ptr, align 8
@@ -7000,8 +7055,11 @@ bfs_alloc_locals:
   store i64 0, ptr %sym_b2, align 8
 
   ; Build SYMMETRY permutation group and compile flat i32 LUTs (if configured)
+  ; Skip trivial 1-permutation group (e.g. Permutations({i1}) = {identity}) for zero overhead
   store i32 0, ptr %model_only_p, align 4
-  %num_perms = call i64 @checker_build_sym_group(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %sym_buf)
+  %num_perms_raw = call i64 @checker_build_sym_group(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %sym_buf)
+  %sym_triv = icmp sle i64 %num_perms_raw, 1
+  %num_perms = select i1 %sym_triv, i64 0, i64 %num_perms_raw
   %perms_arr = load ptr, ptr %sym_b0, align 8
   %luts_arr  = call ptr @checker_compile_sym_luts(ptr %perm_arena, ptr %perms_arr, i64 %num_perms, ptr %lut_len_p, ptr %model_only_p)
   %lut_len   = load i32, ptr %lut_len_p, align 4
@@ -7109,13 +7167,13 @@ alloc_par_fp:
   br i1 %fp_err_par, label %err_oom_early, label %alloc_par_front
 
 alloc_par_front:
-  %pfront = call ptr @sys_mmap_shared(i64 536870912)
+  %pfront = call ptr @sys_mmap_shared(i64 4294967296)
   %pfront_null = icmp eq ptr %pfront, null
   br i1 %pfront_null, label %err_oom_fp, label %alloc_par_out
 
 alloc_par_out:
   store ptr %pfront, ptr %par_front_p, align 8
-  %pout = call ptr @sys_mmap_shared(i64 536870912)
+  %pout = call ptr @sys_mmap_shared(i64 4294967296)
   %pout_null = icmp eq ptr %pout, null
   br i1 %pout_null, label %err_oom_fp, label %alloc_par_pool
 
@@ -7701,7 +7759,7 @@ spawn_done:
   br label %par_publish
 
 par_publish:
-  %front_oom = icmp sgt i64 %frontier, 67108864
+  %front_oom = icmp sgt i64 %frontier, 536870912
   br i1 %front_oom, label %exit_oom, label %par_publish_copy
 
 par_publish_copy:
@@ -7781,8 +7839,8 @@ par_retry_fp_full:
   call void @checker_par_shutdown_workers(ptr %pc, ptr %pids_arr, ptr %cur_gen_p, ptr %workers_forked_p, ptr %actual_spawned_p, i32 %workers)
   ; Preserve all valid d+1 states already discovered by workers before fp_full
   %rf_oc_raw = load i64, ptr %pc_ocnt, align 8
-  %rf_oc_hi = icmp sgt i64 %rf_oc_raw, 67108864
-  %rf_oc = select i1 %rf_oc_hi, i64 67108864, i64 %rf_oc_raw
+  %rf_oc_hi = icmp sgt i64 %rf_oc_raw, 536870912
+  %rf_oc = select i1 %rf_oc_hi, i64 536870912, i64 %rf_oc_raw
   %rf_has_o = icmp sgt i64 %rf_oc, 0
   br i1 %rf_has_o, label %rf_keep_loop, label %rf_grow_fp
 
@@ -7823,8 +7881,8 @@ par_collect_ok:
 
   ; Append all newly discovered states from par_out_states into states_buf (clamped to 33554432!)
   %ocnt_raw = load i64, ptr %pc_ocnt, align 8
-  %ocnt_hi = icmp sgt i64 %ocnt_raw, 67108864
-  %ocnt = select i1 %ocnt_hi, i64 67108864, i64 %ocnt_raw
+  %ocnt_hi = icmp sgt i64 %ocnt_raw, 536870912
+  %ocnt = select i1 %ocnt_hi, i64 536870912, i64 %ocnt_raw
   %err_st_ptr = load ptr, ptr %pc_est, align 8
   store i64 -1, ptr %err_st_idx_p, align 8
   %has_out = icmp sgt i64 %ocnt, 0
@@ -8167,7 +8225,7 @@ bfs_complete:
   br i1 %bf_has_pf, label %bf_unmap_pf, label %bf_chk_po
 
 bf_unmap_pf:
-  call i32 @sys_munmap(ptr %bf_pfront, i64 536870912)
+  call i32 @sys_munmap(ptr %bf_pfront, i64 4294967296)
   store ptr null, ptr %par_front_p, align 8
   br label %bf_chk_po
 
@@ -8177,7 +8235,7 @@ bf_chk_po:
   br i1 %bf_has_po, label %bf_unmap_po, label %bf_complete_go
 
 bf_unmap_po:
-  call i32 @sys_munmap(ptr %bf_pout, i64 536870912)
+  call i32 @sys_munmap(ptr %bf_pout, i64 4294967296)
   store ptr null, ptr %par_out_p, align 8
   br label %bf_complete_go
 
@@ -8404,7 +8462,7 @@ chk_pfront:
   br i1 %has_pfront, label %unmap_pfront, label %chk_pout
 
 unmap_pfront:
-  call i32 @sys_munmap(ptr %c_pfront, i64 536870912)
+  call i32 @sys_munmap(ptr %c_pfront, i64 4294967296)
   br label %chk_pout
 
 chk_pout:
@@ -8413,7 +8471,7 @@ chk_pout:
   br i1 %has_pout, label %unmap_pout, label %chk_ppool
 
 unmap_pout:
-  call i32 @sys_munmap(ptr %c_pout, i64 536870912)
+  call i32 @sys_munmap(ptr %c_pout, i64 4294967296)
   br label %chk_ppool
 
 chk_ppool:
@@ -11831,8 +11889,8 @@ alloc_shared:
 
 alloc_slabs:
   ; 1 GB per worker = 134,217,728 compact i32-pair edges per worker (demand-paged MAP_SHARED)
-  %slabs = alloca [16 x ptr], align 8
-  %pids  = alloca [16 x i32], align 4
+  %slabs = alloca [128 x ptr], align 8
+  %pids  = alloca [128 x i32], align 4
   br label %as_loop
 
 as_loop:

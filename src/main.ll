@@ -2310,8 +2310,8 @@ set_workers_auto:
   %ncpu0 = call i32 @sys_ncpu()
   %ncpu_lo = icmp slt i32 %ncpu0, 1
   %ncpu1 = select i1 %ncpu_lo, i32 1, i32 %ncpu0
-  %ncpu_hi = icmp sgt i32 %ncpu1, 8
-  %ncpu2 = select i1 %ncpu_hi, i32 8, i32 %ncpu1
+  %ncpu_hi = icmp sgt i32 %ncpu1, 128
+  %ncpu2 = select i1 %ncpu_hi, i32 128, i32 %ncpu1
   store i32 %ncpu2, ptr %workers_p, align 4
   %idx_wk_a = add i32 %idx, 2
   store i32 %idx_wk_a, ptr %arg_idx_p, align 4
@@ -2325,8 +2325,8 @@ parse_workers_num:
   %wpos = icmp sge i64 %wval, 1
   %wvalid = and i1 %wok, %wpos
   %wclamped1 = select i1 %wvalid, i64 %wval, i64 1
-  %wtoo_hi = icmp sgt i64 %wclamped1, 16
-  %wclamped2 = select i1 %wtoo_hi, i64 16, i64 %wclamped1
+  %wtoo_hi = icmp sgt i64 %wclamped1, 128
+  %wclamped2 = select i1 %wtoo_hi, i64 128, i64 %wclamped1
   %w32 = trunc i64 %wclamped2 to i32
   store i32 %w32, ptr %workers_p, align 4
   %idx_wk2 = add i32 %idx, 2

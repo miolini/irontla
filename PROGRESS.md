@@ -1,6 +1,31 @@
 # IronTLA Progress
 
-Updated December 6, 2026.
+Updated December 8, 2026.
+
+## Many-Core CPU Scaling (128 Workers, Batched Frontier Push), O(1) Op/Var Caches, Native `Quantify`, & `AtomicLog` Lexical Shadowing Fix (December 8, 2026)
+
+Profiled and optimized IronTLA's pure `no_std` LLVM IR CPU engine against Jack Vanlightly's `AtomicLog.tla` (`Vanlightly/log-drive-specs`, 65M / 2.5B / 13B state configurations) across `src/parser.ll`, `src/eval.ll`, `src/checker.ll`, and `src/main.ll`:
+
+1. **Many-core scaling (`src/main.ll` + `src/checker.ll`):**
+   - Raised `-workers auto` clamp from `8` → `128` (`sys_ncpu()`) and explicit `-workers N` / `@checker_set_workers` clamp from `16` → `128` (fixing 4×–16× under-utilization on 64-core / 128-thread Threadripper 9980X systems).
+   - Added 256-entry per-worker local `out_states` batch buffer (`@g_par_out_buf`, `@checker_par_flush_out`) and per-level `gen_count` accumulation (`@g_par_gen_acc`), reducing cross-CCD atomic contention on `ParCtrl` by `256×` for `out_cnt` and `~10^6×` for `gen_count`.
+   - Increased lazy `MAP_SHARED` parallel BFS frontier buffers (`pfront`/`pout`) from `512 MB` (`67M` states/level) to `4 GB` (`536M` states/level) for multi-billion-state frontiers.
+2. **O(1) interpreter lookup caches & trivial-symmetry skip (`src/parser.ll`, `src/eval.ll`, `src/checker.ll`):**
+   - Added an 8192-entry direct-mapped `(mod, sym_id) -> op` cache in `@module_find_op` and a 512-entry `(mod, sym_id) -> var_idx` cache in `@module_find_var` (enabled post-parse via `@module_op_cache_enable`), cutting `module_find_op` from ~20% of CPU samples to <1%.
+   - Split `@eval_init_syms` into an `alwaysinline` fast-guard + `noinline` `@eval_init_syms_slow` (eliminating 3.5% call overhead) and added a 4096-entry direct-mapped pointer cache in `@ast_has_prime_or_action`.
+   - Skipped symmetry canonicalization when `num_perms <= 1` (e.g., `Instances = {i1}` with `SYMMETRY Symmetry`), eliminating redundant permutation hashing on trivial symmetry groups.
+3. **Correctness & `FiniteSetsExt` (`src/eval.ll`):**
+   - Added native zero-allocation `FiniteSetsExt!Quantify(S, P(_))` (builtin `110`, `bi_quantify`).
+   - Fixed lexical parameter shadowing in `@eval_action_call_bind` by deferring `@loc_swap` until all arguments have been evaluated (matching `@eval_call_op_bind`), fixing a `Division by zero (line 63)` error on recursive `Write0` in `AtomicLog` `QuorumOverStrippedDriveTree` (13B-state config).
+4. **Validation & Benchmarks (Apple M2 Pro, 12-core):**
+   - `AtomicLog` `SingletonDrive` (`4,089,061` gen / `1,554,534` dist): `-workers 1` dropped `25.30s → 20.64s` (**+26% single-core**); `-workers 12 -noTrace` dropped `33.77s → 25.30s` user / `2.47s → 1.42s` sys (`3.36s–3.74s` wall).
+   - `AtomicLog` `QuorumDriveTree` (`65M` config, `-depth 12`, `-workers auto -noTrace`): `1,406,669` gen / `353,881` dist in `0.70s` (`2.01M gen/s`).
+   - `AtomicLog` `QuorumOverStrippedDriveTree` (`13B` config, `-depth 8`, `-workers auto -noTrace`): `67,698` gen / `17,208` dist in `0.40s` (0 errors).
+   - `make test-gpu-corpus`: **24 passed, 0 failed**.
+   - `make all-targets`: **6/6 targets** (`0` undefined libc/CRT symbols).
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED (`cnt=150001`)**.
+   - `make verify-ir`: **22/22 LLVM IR modules verified**.
+   - *Open scale note for 13B states in 256 GB RAM:* Parallel `-diskfp` (disk-backed/partitioned shared fingerprint table) is not yet wired into multi-worker mode (`2.5B` states fits in `32 GB` RAM in the current 8B/slot shared `FpSet`, whereas `13B` states exceeds `256 GB` during the `128 GB → 256 GB` table doubling).
 
 ## GPU Eligibility Expansion (39 → 141 / 206 `tlaplus/Examples`) & Full Differential CPU-vs-GPU Parity Verification (December 6, 2026)
 

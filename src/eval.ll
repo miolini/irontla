@@ -196,6 +196,7 @@ declare i64  @main_get_max_set_size()
 @.s_Snoc           = private unnamed_addr constant [4 x i8]  c"Snoc"
 @.s_Cons           = private unnamed_addr constant [4 x i8]  c"Cons"
 @.s_FoldSet        = private unnamed_addr constant [7 x i8]  c"FoldSet"
+@.s_Quantify       = private unnamed_addr constant [8 x i8]  c"Quantify"
 @.s_Max            = private unnamed_addr constant [3 x i8]  c"Max"
 @.s_Min            = private unnamed_addr constant [3 x i8]  c"Min"
 @.s_Restrict       = private unnamed_addr constant [8 x i8]  c"Restrict"
@@ -411,6 +412,7 @@ declare i64  @main_get_max_set_size()
 @g_sym_Snoc        = internal global i32 0
 @g_sym_Cons        = internal global i32 0
 @g_sym_FoldSet     = internal global i32 0
+@g_sym_Quantify    = internal global i32 0
 @g_sym_Max         = internal global i32 0
 @g_sym_Min         = internal global i32 0
 @g_sym_Restrict    = internal global i32 0
@@ -697,13 +699,23 @@ not_found:
 ; -----------------------------------------------------------------------------
 ; @eval_init_syms() -> void
 ; -----------------------------------------------------------------------------
-define internal void @eval_init_syms() {
+@g_has_act_node = internal global [4096 x ptr] zeroinitializer, align 8
+@g_has_act_res  = internal global [4096 x i8] zeroinitializer, align 1
+
+define internal void @eval_init_syms() alwaysinline {
 entry:
   %done = load i32, ptr @g_syms_inited, align 4
   %is_done = icmp ne i32 %done, 0
   br i1 %is_done, label %ret_blk, label %do_init
-
 do_init:
+  call void @eval_init_syms_slow()
+  br label %ret_blk
+ret_blk:
+  ret void
+}
+
+define internal void @eval_init_syms_slow() noinline {
+entry:
   store i32 1, ptr @g_syms_inited, align 4
   %s1  = call i32 @intern_str(ptr @.s_BOOLEAN, i64 7)
   store i32 %s1, ptr @g_sym_BOOLEAN, align 4
@@ -837,6 +849,8 @@ do_init:
   store i32 %s65, ptr @g_sym_Cons, align 4
   %s66 = call i32 @intern_str(ptr @.s_FoldSet, i64 7)
   store i32 %s66, ptr @g_sym_FoldSet, align 4
+  %s_qtf = call i32 @intern_str(ptr @.s_Quantify, i64 8)
+  store i32 %s_qtf, ptr @g_sym_Quantify, align 4
   %s67 = call i32 @intern_str(ptr @.s_Max, i64 3)
   store i32 %s67, ptr @g_sym_Max, align 4
   %s68 = call i32 @intern_str(ptr @.s_Min, i64 3)
@@ -4991,8 +5005,12 @@ t108: %s108 = load i32, ptr @g_sym_MkSeq, align 4
 r108: ret i32 108
 t109: %s109 = load i32, ptr @g_sym_SetAsFun, align 4
   %c109 = icmp eq i32 %sym_id, %s109
-  br i1 %c109, label %r109, label %r0
+  br i1 %c109, label %r109, label %t110
 r109: ret i32 109
+t110: %s110 = load i32, ptr @g_sym_Quantify, align 4
+  %c110 = icmp eq i32 %sym_id, %s110
+  br i1 %c110, label %r110, label %r0
+r110: ret i32 110
 r0:  ret i32 0
 }
 
@@ -6556,6 +6574,7 @@ fast_sw:
     i32 107, label %bi_apa_foldseq
     i32 108, label %bi_apa_mkseq
     i32 109, label %bi_apa_setasfun
+    i32 110, label %bi_quantify
   ]
 
   ; --- Sequences: Len(s) ---
@@ -8284,6 +8303,51 @@ bi_fs_ok:
 
 bi_fs_done:
   ret ptr %fsacc
+
+  ; --- FiniteSetsExt: Quantify(S, P(_)) == Cardinality({x \in S : P(x)}) ---
+bi_quantify:
+  store i32 1, ptr %out_handled, align 4
+  %a0_qf = load ptr, ptr %args, align 8
+  %a1_qf_p = getelementptr inbounds ptr, ptr %args, i64 1
+  %a1_qf = load ptr, ptr %a1_qf_p, align 8
+  %v0_qf = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_qf)
+  %qf_null = icmp eq ptr %v0_qf, null
+  br i1 %qf_null, label %ret_null, label %bi_qf_do
+
+bi_qf_do:
+  %qf_lp = alloca i64, align 8
+  %qf_arr = call ptr @val_set_to_array(ptr %arena, ptr %v0_qf, ptr %qf_lp)
+  %qf_len = load i64, ptr %qf_lp, align 8
+  br label %bi_qf_loop
+
+bi_qf_loop:
+  %qfi = phi i64 [ 0, %bi_qf_do ], [ %qfni, %bi_qf_next ]
+  %qfcnt = phi i64 [ 0, %bi_qf_do ], [ %nqfcnt, %bi_qf_next ]
+  %qfdone = icmp sge i64 %qfi, %qf_len
+  br i1 %qfdone, label %bi_qf_done, label %bi_qf_body
+
+bi_qf_body:
+  %qfs = getelementptr inbounds ptr, ptr %qf_arr, i64 %qfi
+  %qfe = load ptr, ptr %qfs, align 8
+  %qfr = call ptr @eval_apply_ho_op(ptr %arena, ptr %env, ptr %a1_qf, ptr %qfe, ptr null, i64 1, i32 %line)
+  %qf_err = icmp eq ptr %qfr, null
+  br i1 %qf_err, label %ret_null, label %bi_qf_chk
+
+bi_qf_chk:
+  %qf_bp = getelementptr inbounds %Val, ptr %qfr, i32 0, i32 3
+  %qf_bv = load i64, ptr %qf_bp, align 8
+  %qf_t = icmp ne i64 %qf_bv, 0
+  %qf_inc = zext i1 %qf_t to i64
+  %nqfcnt = add i64 %qfcnt, %qf_inc
+  br label %bi_qf_next
+
+bi_qf_next:
+  %qfni = add i64 %qfi, 1
+  br label %bi_qf_loop
+
+bi_qf_done:
+  %qf_res = call ptr @val_make_int(ptr %arena, i64 %qfcnt)
+  ret ptr %qf_res
 
   ; --- FiniteSetsExt: Max(S) / Min(S) ---
 bi_max:
@@ -10752,7 +10816,25 @@ entry:
 define internal i32 @ast_has_prime_or_action(ptr %node) {
 entry:
   %is_null = icmp eq ptr %node, null
-  br i1 %is_null, label %ret_0, label %sw
+  br i1 %is_null, label %ret_0_nc, label %chk_hc
+
+chk_hc:
+  %np_i = ptrtoint ptr %node to i64
+  %np_sh = lshr i64 %np_i, 4
+  %hc_idx = and i64 %np_sh, 4095
+  %hc_np = getelementptr inbounds [4096 x ptr], ptr @g_has_act_node, i64 0, i64 %hc_idx
+  %hc_n = load ptr, ptr %hc_np, align 8
+  %hc_hit = icmp eq ptr %hc_n, %node
+  br i1 %hc_hit, label %hc_ret, label %sw
+
+hc_ret:
+  %hc_rp = getelementptr inbounds [4096 x i8], ptr @g_has_act_res, i64 0, i64 %hc_idx
+  %hc_r8 = load i8, ptr %hc_rp, align 1
+  %hc_r32 = zext i8 %hc_r8 to i32
+  ret i32 %hc_r32
+
+ret_0_nc:
+  ret i32 0
 
 sw:
   %k = load i32, ptr %node, align 4
@@ -10864,9 +10946,15 @@ next:
   br label %loop
 
 ret_1:
+  store ptr %node, ptr %hc_np, align 8
+  %hc_r1p = getelementptr inbounds [4096 x i8], ptr @g_has_act_res, i64 0, i64 %hc_idx
+  store i8 1, ptr %hc_r1p, align 1
   ret i32 1
 
 ret_0:
+  store ptr %node, ptr %hc_np, align 8
+  %hc_r0p = getelementptr inbounds [4096 x i8], ptr @g_has_act_res, i64 0, i64 %hc_idx
+  store i8 0, ptr %hc_r0p, align 1
   ret i32 0
 }
 
@@ -15171,7 +15259,78 @@ entry:
   br i1 %done, label %run_body, label %bind_one
 
 run_body:
+  ; Apply loc_swap for all bound params AFTER all args have been evaluated (prevents shadowing bug)
+  %asw_syms = alloca [16 x i32], align 4
+  %asw_vals = alloca [16 x ptr], align 8
+  %asw_olds = alloca [16 x ptr], align 8
+  %asw_cap_ok = icmp sle i64 %nparams, 16
+  %asw_cnt = select i1 %asw_cap_ok, i64 %nparams, i64 0
+  br label %asw_collect
+
+asw_collect:
+  %asw_i = phi i64 [ 0, %run_body ], [ %asw_ni, %asw_col_step ]
+  %asw_cur = phi ptr [ %body_env, %run_body ], [ %asw_par, %asw_col_step ]
+  %asw_cdone = icmp sge i64 %asw_i, %asw_cnt
+  br i1 %asw_cdone, label %asw_apply_init, label %asw_col_step
+
+asw_col_step:
+  %p_aswv = getelementptr inbounds %Env, ptr %asw_cur, i32 0, i32 4
+  %aswv = load ptr, ptr %p_aswv, align 8
+  %p_asws = getelementptr inbounds %Env, ptr %asw_cur, i32 0, i32 5
+  %asws = load i32, ptr %p_asws, align 4
+  %p_aswf = getelementptr inbounds %Env, ptr %asw_cur, i32 0, i32 6
+  %aswf = load i32, ptr %p_aswf, align 4
+  %aswf_loc = and i32 %aswf, 78
+  %aswf_is_val = icmp eq i32 %aswf_loc, 0
+  %aswv_use = select i1 %aswf_is_val, ptr %aswv, ptr null
+  %asw_sp = getelementptr inbounds [16 x i32], ptr %asw_syms, i64 0, i64 %asw_i
+  store i32 %asws, ptr %asw_sp, align 4
+  %asw_vp = getelementptr inbounds [16 x ptr], ptr %asw_vals, i64 0, i64 %asw_i
+  store ptr %aswv_use, ptr %asw_vp, align 8
+  %p_aswpar = getelementptr inbounds %Env, ptr %asw_cur, i32 0, i32 3
+  %asw_par = load ptr, ptr %p_aswpar, align 8
+  %asw_ni = add i64 %asw_i, 1
+  br label %asw_collect
+
+asw_apply_init:
+  %asw_j0 = sub i64 %asw_cnt, 1
+  br label %asw_apply
+
+asw_apply:
+  %asw_j = phi i64 [ %asw_j0, %asw_apply_init ], [ %asw_nj, %asw_app_step ]
+  %asw_adone = icmp slt i64 %asw_j, 0
+  br i1 %asw_adone, label %asw_eval, label %asw_app_step
+
+asw_app_step:
+  %asw_asp = getelementptr inbounds [16 x i32], ptr %asw_syms, i64 0, i64 %asw_j
+  %asw_as = load i32, ptr %asw_asp, align 4
+  %asw_avp = getelementptr inbounds [16 x ptr], ptr %asw_vals, i64 0, i64 %asw_j
+  %asw_av = load ptr, ptr %asw_avp, align 8
+  %asw_old = call ptr @loc_swap(i32 %asw_as, ptr %asw_av)
+  %asw_op = getelementptr inbounds [16 x ptr], ptr %asw_olds, i64 0, i64 %asw_j
+  store ptr %asw_old, ptr %asw_op, align 8
+  %asw_nj = sub i64 %asw_j, 1
+  br label %asw_apply
+
+asw_eval:
   %res = call i32 @eval_action(ptr %arena, ptr %body_env, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  br label %asw_restore
+
+asw_restore:
+  %asw_k = phi i64 [ 0, %asw_eval ], [ %asw_nk, %asw_res_step ]
+  %asw_rdone = icmp sge i64 %asw_k, %asw_cnt
+  br i1 %asw_rdone, label %asw_done, label %asw_res_step
+
+asw_res_step:
+  %asw_rsp = getelementptr inbounds [16 x i32], ptr %asw_syms, i64 0, i64 %asw_k
+  %asw_rs = load i32, ptr %asw_rsp, align 4
+  %asw_rop = getelementptr inbounds [16 x ptr], ptr %asw_olds, i64 0, i64 %asw_k
+  %asw_ro = load ptr, ptr %asw_rop, align 8
+  call void @loc_restore(i32 %asw_rs, ptr %asw_ro)
+  %asw_nk = add i64 %asw_k, 1
+  br label %asw_restore
+
+asw_done:
   ret i32 %res
 
 bind_one:
@@ -15229,19 +15388,15 @@ push_prime_subst:
   store ptr %call_env, ptr %sb_pr_env, align 8
   %nenv_pr = alloca %Env, align 8
   call void @env_push(ptr %nenv_pr, ptr %body_env, i32 %psym, ptr %sb_pr, i32 4)
-  %old_apr = call ptr @loc_swap(i32 %psym, ptr null)
   %nidx_pr = add i64 %idx, 1
   %rpr = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv_pr, ptr %param_syms, i64 %nparams, i64 %nidx_pr, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
-  call void @loc_restore(i32 %psym, ptr %old_apr)
   ret i32 %rpr
 
 push_lam:
   %nenv_l = alloca %Env, align 8
   call void @env_push(ptr %nenv_l, ptr %body_env, i32 %psym, ptr %anode, i32 2)
-  %old_al = call ptr @loc_swap(i32 %psym, ptr null)
   %nidx_l = add i64 %idx, 1
   %rl = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv_l, ptr %param_syms, i64 %nparams, i64 %nidx_l, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
-  call void @loc_restore(i32 %psym, ptr %old_al)
   ret i32 %rl
 
 eval_arg_a:
@@ -15252,10 +15407,8 @@ eval_arg_a:
 push_arg:
   %nenv = alloca %Env, align 8
   call void @env_push(ptr %nenv, ptr %body_env, i32 %psym, ptr %aval, i32 0)
-  %old_ap = call ptr @loc_swap(i32 %psym, ptr %aval)
   %nidx = add i64 %idx, 1
   %r = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv, ptr %param_syms, i64 %nparams, i64 %nidx, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
-  call void @loc_restore(i32 %psym, ptr %old_ap)
   ret i32 %r
 
 ret_err:
