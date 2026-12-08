@@ -260,6 +260,7 @@ declare i32  @eval_action_prop(ptr, ptr, ptr, ptr, ptr)
 declare void @state_list_push(ptr, ptr, ptr)
 declare i32  @aot_cpu_get_mode()
 declare i32  @aot_cpu_run(ptr, ptr, ptr, ptr, ptr, ptr, i64, i32, i32, i64)
+declare i32  @aot_gpu_emit_mlir(ptr, ptr, ptr, ptr, ptr, ptr, i64, i32, i64, ptr)
 declare i32  @eval_init(ptr, ptr, ptr, ptr)
 declare i32  @eval_next(ptr, ptr, ptr, ptr, ptr)
 declare i64  @eval_next_cb(ptr, ptr, ptr, ptr, ptr, ptr)
@@ -15039,4 +15040,118 @@ cleanup_75:
   call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
   call void @arena_destroy(ptr %scratch_arena)
   ret i32 75
+}
+
+; =============================================================================
+; Packed-State GPU MLIR Fallback Wrapper (@checker_aot_gpu_emit_mlir)
+; =============================================================================
+; Called from main.ll when --gpu or --emit-mlir is requested and the flat-slot
+; gpu_mlir.ll emitter returns ineligible. Resolves Init/Next/SYMMETRY and emits
+; portable packed-state MLIR via @aot_gpu_emit_mlir (safety-only specs).
+; =============================================================================
+define i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %out_path) {
+entry:
+  ; Only safety-only specs (no PROPERTY / CONSTRAINT / ACTION_CONSTRAINT / VIEW)
+  %p_nprops = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
+  %nprops = load i64, ptr %p_nprops, align 8
+  %has_p = icmp sgt i64 %nprops, 0
+  br i1 %has_p, label %ret_fail, label %chk_con
+
+chk_con:
+  %p_ncon = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
+  %ncon = load i64, ptr %p_ncon, align 8
+  %has_con = icmp sgt i64 %ncon, 0
+  br i1 %has_con, label %ret_fail, label %chk_ext
+
+chk_ext:
+  %ac_sym = call i32 @cfg_get_action_constraint(ptr %cfg)
+  %vw_sym = call i32 @cfg_get_view(ptr %cfg)
+  %has_ac = icmp ne i32 %ac_sym, 0
+  %has_vw = icmp ne i32 %vw_sym, 0
+  %has_ex = or i1 %has_ac, %has_vw
+  br i1 %has_ex, label %ret_fail, label %resolve_spec
+
+resolve_spec:
+  call void @module_op_cache_enable()
+  %init_p = alloca ptr, align 8
+  %next_p = alloca ptr, align 8
+  store ptr null, ptr %init_p, align 8
+  store ptr null, ptr %next_p, align 8
+  %p_spec = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 2
+  %spec_sym = load i32, ptr %p_spec, align 4
+  %has_spec = icmp ne i32 %spec_sym, 0
+  br i1 %has_spec, label %do_spec, label %do_in
+
+do_spec:
+  %src = call i32 @eval_resolve_spec(ptr %mod, i32 %spec_sym, ptr %init_p, ptr %next_p)
+  %sok = icmp eq i32 %src, 0
+  br i1 %sok, label %eval_in, label %ret_fail
+
+do_in:
+  %p_isym = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 0
+  %p_nsym = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 1
+  %isym = load i32, ptr %p_isym, align 4
+  %nsym = load i32, ptr %p_nsym, align 4
+  %iok = icmp ne i32 %isym, 0
+  %nok = icmp ne i32 %nsym, 0
+  %inok = and i1 %iok, %nok
+  br i1 %inok, label %lk_in, label %ret_fail
+
+lk_in:
+  %iop = call ptr @module_find_op(ptr %mod, i32 %isym)
+  %nop = call ptr @module_find_op(ptr %mod, i32 %nsym)
+  %iok2 = icmp ne ptr %iop, null
+  %nok2 = icmp ne ptr %nop, null
+  %inok2 = and i1 %iok2, %nok2
+  br i1 %inok2, label %set_in, label %ret_fail
+
+set_in:
+  %ibp = getelementptr inbounds %AstNode, ptr %iop, i32 0, i32 5
+  %nbp = getelementptr inbounds %AstNode, ptr %nop, i32 0, i32 5
+  %ib = load ptr, ptr %ibp, align 8
+  %nb = load ptr, ptr %nbp, align 8
+  store ptr %ib, ptr %init_p, align 8
+  store ptr %nb, ptr %next_p, align 8
+  br label %eval_in
+
+eval_in:
+  %init_node = load ptr, ptr %init_p, align 8
+  %next_node = load ptr, ptr %next_p, align 8
+  %nn_ok = icmp ne ptr %next_node, null
+  br i1 %nn_ok, label %do_eval_init, label %ret_fail
+
+do_eval_init:
+  %scratch_ar = alloca %Arena, align 8
+  call i32 @arena_init(ptr %scratch_ar, i64 16777216)
+  %init_list = alloca %StateList, align 8
+  call ptr @rt_memset(ptr %init_list, i8 0, i64 24)
+  %erc = call i32 @eval_init(ptr %scratch_ar, ptr %mod, ptr %init_node, ptr %init_list)
+  %eok = icmp eq i32 %erc, 0
+  br i1 %eok, label %do_sym, label %fail_ar
+
+do_sym:
+  %sym_buf = alloca %Buf, align 8
+  call ptr @rt_memset(ptr %sym_buf, i8 0, i64 24)
+  %np_raw = call i64 @checker_build_sym_group(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %sym_buf)
+  %triv = icmp sle i64 %np_raw, 1
+  %num_perms = select i1 %triv, i64 0, i64 %np_raw
+  %sb0 = getelementptr inbounds %Buf, ptr %sym_buf, i32 0, i32 0
+  %perms_arr = load ptr, ptr %sb0, align 8
+
+  %p_cdl = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 3
+  %cdl = load i32, ptr %p_cdl, align 4
+  %p_md = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
+  %md = load i64, ptr %p_md, align 8
+
+  %rc = call i32 @aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %perms_arr, i64 %num_perms, i32 %cdl, i64 %md, ptr %out_path)
+  call void @buf_free(ptr %sym_buf)
+  call void @arena_destroy(ptr %scratch_ar)
+  ret i32 %rc
+
+fail_ar:
+  call void @arena_destroy(ptr %scratch_ar)
+  br label %ret_fail
+
+ret_fail:
+  ret i32 -1
 }

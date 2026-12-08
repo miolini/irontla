@@ -2,6 +2,32 @@
 
 Updated December 8, 2026.
 
+## Packed-State MLIR GPU Backend (`--gpu` / `--emit-mlir`) — `AtomicLog.tla` `65.6M` States at `103.1M states/s` on Metal/Vulkan + Verified NVPTX (`sm_80`) & ROCDL (`gfx90a`) (December 8, 2026)
+
+Extended IronTLA's pure `no_std` LLVM IR packed-state compiler (`src/aot_cpu.ll`, `src/checker.ll`, `src/main.ll`, `gpu/irontla_gpu_runner.ll`) with a **Packed-State MLIR GPU emitter** (`@aot_gpu_emit_mlir`) that automatically handles complex nested TLA+ specs (2D functions of records, `TY_DYN_FUNC`, `SYMMETRY`, `Quantify`, `CHOOSE`, recursive operators) whenever the flat-slot `src/gpu_mlir.ll` backend returns ineligible:
+
+1. **Dual-target packed-state emitter (`src/aot_cpu.ll`, `mlir_mode = 1`):**
+   - Reuses 100% of `src/aot_cpu.ll`'s `TypeOK`/`Init` packed-state schema inference, constant folding, expression/action compiler, and `SYMMETRY` orbit canonicalization, emitting portable MLIR `gpu.module` kernels (`@init_kernel`, `@bfs_step_ab`, `@bfs_step_ba`, `@prepare_next_ab`, `@prepare_next_ba`) over a thread-private `memref<768xi32, 6>` scratchpad with 32-bit word-aligned full-state `memcpy`, scratch-cursor reuse across disjuncts/quantifiers, portable 64-bit SWAR `ctpop`/`cttz`/`ctlz`, pop-time invariant checking (checked once per distinct state rather than per disjunct), read-before-CAS hash table deduplication (up to `2^28` = `268M` slots = `1 GiB` for 60-bit effective fingerprints), and `workgroup_size = [128, 1, 1]`.
+2. **Multi-backend GPU runner (`gpu/irontla_gpu_runner.ll`):**
+   - Enabled `VkPhysicalDeviceFeatures.shaderInt64` (queried via `vkGetPhysicalDeviceFeatures`) for Vulkan 1.1+ compliance across MoltenVK (Apple Silicon Metal), NVIDIA Vulkan, AMD Vulkan, and Intel Vulkan.
+   - Added `lift-cf-to-scf,inline,symbol-dce,canonicalize,cse` + address-space adaptation (`6` for SPIR-V Function, default `0` for NVPTX, `5` for AMDGPU private stack) so the **exact same portable `.mlir`** compiles cleanly to all 3 GPU ecosystems without vendor SDKs.
+3. **Benchmarks & Parity on Apple M2 Pro Metal GPU (19-Core iGPU via Vulkan/MoltenVK) + Offline CUDA/AMD Verification:**
+   - `AtomicLog` `SingletonDrive` (`1,554,534` distinct, `4,085,141` gen, depth `20` — exact parity): **`68.1 ms` GPU kernel (`59.99M states/s`)**, **`0.125s` E2E warm**.
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295,764,044` gen, depth `29` — exact parity, 0 hash collisions): **`2,868 ms` GPU kernel (`103.12M states/s`)**, **`2.96s` E2E warm** (1.63× faster than `warpspec v0.2.1` CPU warm `4.82s`).
+   - Bug-finding configs (exact invariant name parity, `exit=12`):
+     - `AtomicLog_B1.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `204.7 ms` (`755,769` dist).
+     - `AtomicLog_B3.cfg`: `AL_CheckTailPrefixIsWritten` violated in `98.1 ms` (`26,002` dist).
+     - `AtomicLog_B4.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `93.4 ms` (`84,623` dist).
+   - **Multi-backend offline compilation verified on `AtomicLog.tla`:**
+     - **SPIR-V (`--gpu-backend spirv`):** `spirv-val` **PASS** (`3.1 MB` `.spv`).
+     - **NVIDIA CUDA (`--gpu-backend nvptx`):** `sm_80` PTX ISA **PASS** (`1.6 MB` `.ptx.mlir`).
+     - **AMD ROCm (`--gpu-backend rocdl`):** `gfx90a` AMDGPU GCN ISA **PASS** (`3.0 MB` `.amdgcn.s`).
+4. **Full Verification Suite:**
+   - `make verify-ir`: **24/24** `.ll` modules verified.
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED** (`cnt=150001`, 0 undefined symbols).
+   - `make all-targets`: **6/6** targets built cleanly (`0` undefined libc/CRT symbols).
+   - `make test-gpu-corpus`: **24 passed, 0 failed**.
+
 ## Native Packed-State CPU AOT Compiler & Lock-Free Parallel BFS Runtime — Beating `warpspec v0.2.1` on `AtomicLog.tla` (December 8, 2026)
 
 Implemented a complete native CPU AOT compilation backend and lock-free parallel BFS runtime in 100% pure `no_std` LLVM IR (`src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`, `src/checker.ll`, `src/main.ll`, `Makefile`), enabling IronTLA to beat `warpspec v0.2.1`'s Cranelift JIT on every tested `AtomicLog.tla` configuration (both cold and warm, single-thread and 12-thread):

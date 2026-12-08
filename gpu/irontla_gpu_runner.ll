@@ -130,6 +130,7 @@ declare i32  @vkCreateInstance(ptr, ptr, ptr)
 declare void @vkDestroyInstance(ptr, ptr)
 declare i32  @vkEnumeratePhysicalDevices(ptr, ptr, ptr)
 declare void @vkGetPhysicalDeviceProperties(ptr, ptr)
+declare void @vkGetPhysicalDeviceFeatures(ptr, ptr)
 declare void @vkGetPhysicalDeviceMemoryProperties(ptr, ptr)
 declare void @vkGetPhysicalDeviceQueueFamilyProperties(ptr, ptr, ptr)
 declare i32  @vkEnumerateDeviceExtensionProperties(ptr, ptr, ptr, ptr)
@@ -221,10 +222,10 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_roc_m1        = private unnamed_addr constant [22 x i8] c"%s/%016llx.rocdl.mlir\00"
 @.s_roc_m2        = private unnamed_addr constant [27 x i8] c"%s/%016llx.rocdl.body.mlir\00"
 @.s_roc_s         = private unnamed_addr constant [20 x i8] c"%s/%016llx.amdgcn.s\00"
-@.s_cmd_spv1      = private unnamed_addr constant [126 x i8] c"\22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22\00"
+@.s_cmd_spv1      = private unnamed_addr constant [576 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' | \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(map-memref-spirv-storage-class),convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; else \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; fi\00"
 @.s_cmd_spv2      = private unnamed_addr constant [57 x i8] c"\22%s\22 --no-implicit-module --serialize-spirv \22%s\22 -o \22%s\22\00"
-@.s_cmd_nvptx     = private unnamed_addr constant [193 x i8] c"\22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(nvvm-attach-target{chip=sm_80},convert-scf-to-cf,gpu.module(convert-gpu-to-nvvm,reconcile-unrealized-casts),gpu-module-to-binary{format=isa})\22 -o \22%s\22\00"
-@.s_cmd_roc1      = private unnamed_addr constant [130 x i8] c"\22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(convert-scf-to-cf,gpu.module(convert-gpu-to-rocdl,reconcile-unrealized-casts))\22 -o \22%s\22\00"
+@.s_cmd_nvptx     = private unnamed_addr constant [499 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' -e 's/, 6>/>/g'; else cat \22%s\22; fi | \22%s\22 --pass-pipeline=\22builtin.module(nvvm-attach-target{chip=sm_80},convert-scf-to-cf,gpu.module(convert-gpu-to-nvvm,reconcile-unrealized-casts),gpu-module-to-binary{format=isa})\22 -o \22%s\22\00"
+@.s_cmd_roc1      = private unnamed_addr constant [439 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' -e 's/, 6>/, 5>/g'; else cat \22%s\22; fi | \22%s\22 --pass-pipeline=\22builtin.module(convert-scf-to-cf,gpu.module(convert-gpu-to-rocdl,reconcile-unrealized-casts))\22 -o \22%s\22\00"
 @.s_cmd_roc2      = private unnamed_addr constant [94 x i8] c"\22%s\22 --no-implicit-module --mlir-to-llvmir \22%s\22 | \22%s\22 -O3 -march=amdgcn -mcpu=gfx90a -o \22%s\22\00"
 @.s_app_name      = private unnamed_addr constant [12 x i8] c"IronTLA-GPU\00"
 @.s_ext_port_enum = private unnamed_addr constant [31 x i8] c"VK_KHR_portability_enumeration\00"
@@ -790,7 +791,7 @@ compile:
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %m1, i64 512, ptr @.s_spv_m1, ptr @.s_cache_dir, i64 %hash)
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %m2, i64 512, ptr @.s_spv_m2, ptr @.s_cache_dir, i64 %hash)
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %tmp, i64 512, ptr @.s_spv_tmp, ptr @.s_cache_dir, i64 %hash)
-  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_spv1, ptr %mopt, ptr %mlir_path, ptr %m1)
+  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_spv1, ptr %mlir_path, ptr %mopt, ptr %mlir_path, ptr %mopt, ptr %m1, ptr %mopt, ptr %mlir_path, ptr %m1)
   %r1 = call i32 @system(ptr %cmd)
   %ok1 = icmp eq i32 %r1, 0
   br i1 %ok1, label %ext, label %fail
@@ -823,7 +824,7 @@ entry:
   %cmd  = alloca [2048 x i8], align 1
   call ptr @find_tool(ptr @.s_mlir_opt, ptr %mopt, i64 256)
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %out, i64 512, ptr @.s_ptx_path, ptr @.s_cache_dir, i64 %hash)
-  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_nvptx, ptr %mopt, ptr %mlir_path, ptr %out)
+  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_nvptx, ptr %mlir_path, ptr %mopt, ptr %mlir_path, ptr %mlir_path, ptr %mopt, ptr %out)
   %r = call i32 @system(ptr %cmd)
   %ok = icmp eq i32 %r, 0
   br i1 %ok, label %done, label %fail
@@ -851,7 +852,7 @@ entry:
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %r1, i64 512, ptr @.s_roc_m1, ptr @.s_cache_dir, i64 %hash)
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %r2, i64 512, ptr @.s_roc_m2, ptr @.s_cache_dir, i64 %hash)
   call i32 (ptr, i64, ptr, ...) @snprintf(ptr %outs, i64 512, ptr @.s_roc_s, ptr @.s_cache_dir, i64 %hash)
-  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_roc1, ptr %mopt, ptr %mlir_path, ptr %r1)
+  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 2048, ptr @.s_cmd_roc1, ptr %mlir_path, ptr %mopt, ptr %mlir_path, ptr %mlir_path, ptr %mopt, ptr %r1)
   %c1 = call i32 @system(ptr %cmd)
   %ok1 = icmp eq i32 %c1, 0
   br i1 %ok1, label %ext, label %fail
@@ -1220,6 +1221,15 @@ de_done:
 
   %dext_arr = alloca [1 x ptr], align 8
   store ptr @.s_ext_port_sub, ptr %dext_arr, align 8
+  %avail_feats = alloca [55 x i32], align 4
+  %en_feats    = alloca [55 x i32], align 4
+  call ptr @memset(ptr %avail_feats, i32 0, i64 220)
+  call ptr @memset(ptr %en_feats, i32 0, i64 220)
+  call void @vkGetPhysicalDeviceFeatures(ptr %pdev0, ptr %avail_feats)
+  %av_i64_p = getelementptr inbounds [55 x i32], ptr %avail_feats, i64 0, i64 49
+  %en_i64_p = getelementptr inbounds [55 x i32], ptr %en_feats, i64 0, i64 49
+  %has_i64 = load i32, ptr %av_i64_p, align 4
+  store i32 %has_i64, ptr %en_i64_p, align 4
   %dci = alloca %VkDeviceCreateInfo, align 8
   call ptr @memset(ptr %dci, i32 0, i64 72)
   %dci_st = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 0
@@ -1227,6 +1237,7 @@ de_done:
   %dci_qi = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 4
   %dci_ec = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 7
   %dci_en = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 8
+  %dci_ef = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 9
   store i32 3, ptr %dci_st, align 4      ; VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO
   store i32 1, ptr %dci_qc, align 4
   store ptr %qci, ptr %dci_qi, align 8
@@ -1234,6 +1245,7 @@ de_done:
   %ps_b = icmp ne i32 %has_ps, 0
   %dext_v = select i1 %ps_b, ptr %dext_arr, ptr null
   store ptr %dext_v, ptr %dci_en, align 8
+  store ptr %en_feats, ptr %dci_ef, align 8
 
   %dev_p = alloca ptr, align 8
   %r_dev = call i32 @vkCreateDevice(ptr %pdev0, ptr %dci, ptr null, ptr %dev_p)

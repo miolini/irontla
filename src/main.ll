@@ -42,6 +42,7 @@ declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
+declare i32  @checker_aot_gpu_emit_mlir(ptr, ptr, ptr, ptr)
 declare ptr  @gpu_mlir_last_reason()
 declare ptr  @gpu_mlir_last_summary()
 declare void @gpu_mlir_set_report_mode(i32)
@@ -2869,7 +2870,12 @@ chk_emit_mlir_run:
 do_emit_mlir_run:
   %em_rc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %em_out)
   %em_ok = icmp eq i32 %em_rc, 0
-  br i1 %em_ok, label %em_success, label %em_fail
+  br i1 %em_ok, label %em_success, label %em_try_aot
+
+em_try_aot:
+  %em_arc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %em_out)
+  %em_aok = icmp eq i32 %em_arc, 0
+  br i1 %em_aok, label %em_success, label %em_fail
 
 em_success:
   call void @io_write_cstr(i32 1, ptr @.msg_mlir_ok)
@@ -2929,7 +2935,12 @@ chk_gpu_mode:
 do_gpu_run:
   %gm_erc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
   %gm_eok = icmp eq i32 %gm_erc, 0
-  br i1 %gm_eok, label %gpu_exec_prep, label %gpu_fallback_unsup
+  br i1 %gm_eok, label %gpu_exec_prep, label %gpu_try_aot
+
+gpu_try_aot:
+  %gm_arc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %gm_aok = icmp eq i32 %gm_arc, 0
+  br i1 %gm_aok, label %gpu_exec_prep, label %gpu_fallback_unsup
 
 gpu_fallback_unsup:
   %gm_rsn = call ptr @gpu_mlir_last_reason()

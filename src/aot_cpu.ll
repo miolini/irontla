@@ -89,13 +89,20 @@
 ; 16: ptr cont_stack      (%CgCont[64] continuation stack)
 ; 17: i32 cont_top        (current depth of cont_stack)
 ; 18: i32 rec_depth       (recursion guard for operator inlining)
+; 19: i32 mlir_mode       (0 = CPU LLVM IR, 1 = GPU MLIR)
+; 20: i32 scratch_words   (size of %scratch memref<Nxi32, 6>)
+; 21: i64 scratch_cursor  (next free 8-byte-aligned byte offset in %scratch)
+; 22: i64 gpu_hash_mask   (visited_words - 1)
+; 23: i64 gpu_max_frontier
+; 24: i64 gpu_local_gen_off (byte offset of per-thread local_gen i64 in %scratch)
 %AotCg = type {
   %Buf, ptr, ptr, ptr,
   i64, i64, i32, i32,
   ptr, ptr, i64,
   ptr, i32, i32,
   i64, i64,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, i64, i64, i64, i64
 }
 
 ; External runtime & IronTLA functions
@@ -229,6 +236,15 @@ entry:
 @.s_pct_ctx = private unnamed_addr constant [5 x i8] c"%ctx\00"
 @.s_lbl_p   = private unnamed_addr constant [2 x i8] c"L\00"
 @.s_pct_L   = private unnamed_addr constant [3 x i8] c"%L\00"
+@.s_hat_L   = private unnamed_addr constant [3 x i8] c"^L\00"
+
+define internal i1 @ac_is_mlir(ptr %cg) {
+entry:
+  %pm = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 19
+  %m = load i32, ptr %pm, align 4
+  %r = icmp ne i32 %m, 0
+  ret i1 %r
+}
 
 define internal void @ac_reg(ptr %cg, i64 %r) {
 entry:
@@ -257,7 +273,9 @@ e_num:
 
 define internal void @ac_lbl_def(ptr %cg, i64 %l) {
 entry:
-  call void @ac_cstr(ptr %cg, ptr @.s_lbl_p)
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  %pfx = select i1 %ism, ptr @.s_hat_L, ptr @.s_lbl_p
+  call void @ac_cstr(ptr %cg, ptr %pfx)
   call void @ac_i64(ptr %cg, i64 %l)
   call void @ac_ch(ptr %cg, i8 58)
   call void @ac_nl(ptr %cg)
@@ -266,7 +284,9 @@ entry:
 
 define internal void @ac_lbl_ref(ptr %cg, i64 %l) {
 entry:
-  call void @ac_cstr(ptr %cg, ptr @.s_pct_L)
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  %pfx = select i1 %ism, ptr @.s_hat_L, ptr @.s_pct_L
+  call void @ac_cstr(ptr %cg, ptr %pfx)
   call void @ac_i64(ptr %cg, i64 %l)
   ret void
 }
@@ -1573,9 +1593,323 @@ ret_ok:
 @.s_ctlz      = private unnamed_addr constant [29 x i8] c"call i64 @llvm.ctlz.i64(i64 \00"
 @.s_c_i1_t    = private unnamed_addr constant [12 x i8] c", i1 true)\0A\00"
 @.s_rp_nl     = private unnamed_addr constant [3 x i8]  c")\0A\00"
+; MLIR emission constants
+@.m_c_i64 = private unnamed_addr constant [16 x i8] c"arith.constant \00"
+@.m_colon_i64 = private unnamed_addr constant [8 x i8]  c" : i64\0A\00"
+@.m_colon_i32 = private unnamed_addr constant [8 x i8]  c" : i32\0A\00"
+@.m_colon_idx = private unnamed_addr constant [10 x i8] c" : index\0A\00"
+@.m_addi = private unnamed_addr constant [12 x i8] c"arith.addi \00"
+@.m_subi = private unnamed_addr constant [12 x i8] c"arith.subi \00"
+@.m_muli = private unnamed_addr constant [12 x i8] c"arith.muli \00"
+@.m_divsi = private unnamed_addr constant [13 x i8] c"arith.divsi \00"
+@.m_remsi = private unnamed_addr constant [13 x i8] c"arith.remsi \00"
+@.m_andi = private unnamed_addr constant [12 x i8] c"arith.andi \00"
+@.m_ori = private unnamed_addr constant [11 x i8] c"arith.ori \00"
+@.m_xori = private unnamed_addr constant [12 x i8] c"arith.xori \00"
+@.m_shli = private unnamed_addr constant [12 x i8] c"arith.shli \00"
+@.m_shrui = private unnamed_addr constant [13 x i8] c"arith.shrui \00"
+@.m_shrsi = private unnamed_addr constant [13 x i8] c"arith.shrsi \00"
+@.m_cmpi = private unnamed_addr constant [12 x i8] c"arith.cmpi \00"
+@.m_extui1 = private unnamed_addr constant [13 x i8] c"arith.extui \00"
+@.m_i1_i64 = private unnamed_addr constant [14 x i8] c" : i1 to i64\0A\00"
+@.m_i32_i64 = private unnamed_addr constant [15 x i8] c" : i32 to i64\0A\00"
+@.m_trunci = private unnamed_addr constant [14 x i8] c"arith.trunci \00"
+@.m_i64_i32 = private unnamed_addr constant [15 x i8] c" : i64 to i32\0A\00"
+@.m_idxcast = private unnamed_addr constant [18 x i8] c"arith.index_cast \00"
+@.m_i64_idx = private unnamed_addr constant [17 x i8] c" : i64 to index\0A\00"
+@.m_idx_i64 = private unnamed_addr constant [17 x i8] c" : index to i64\0A\00"
+@.m_select = private unnamed_addr constant [14 x i8] c"arith.select \00"
+@.m_cf_br     = private unnamed_addr constant [9 x i8]  c"  cf.br \00"
+@.m_cf_cbr = private unnamed_addr constant [14 x i8] c"  cf.cond_br \00"
+@.m_ld_scr1 = private unnamed_addr constant [22 x i8] c"memref.load %scratch[\00"
+@.m_ld_scr2 = private unnamed_addr constant [24 x i8] c"] : memref<768xi32, 6>\0A\00"
+@.m_st_scr1 = private unnamed_addr constant [16 x i8] c"  memref.store \00"
+@.m_st_scr2 = private unnamed_addr constant [12 x i8] c", %scratch[\00"
+@.m_for1 = private unnamed_addr constant [11 x i8] c"  scf.for \00"
+@.m_for2      = private unnamed_addr constant [4 x i8]  c" = \00"
+@.m_for3      = private unnamed_addr constant [5 x i8]  c" to \00"
+@.m_for4      = private unnamed_addr constant [7 x i8]  c" step \00"
+@.m_for5      = private unnamed_addr constant [4 x i8]  c" {\0A\00"
+@.m_for_end   = private unnamed_addr constant [5 x i8]  c"  }\0A\00"
+@.m_op_ashr   = private unnamed_addr constant [5 x i8]  c"ashr\00"
+@.m_emit_call = private unnamed_addr constant [37 x i8] c"  func.call @aot_emit_gpu(%scratch, \00"
+@.m_emit_tail = private unnamed_addr constant [111 x i8] c", %front_out, %visited, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
+
+define internal ptr @ac_mlir_binop_name(ptr %op_cstr) {
+entry:
+  %e0 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_add)
+  br i1 %e0, label %r_add, label %c1
+r_add: ret ptr @.m_addi
+c1:
+  %e1 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_sub)
+  br i1 %e1, label %r_sub, label %c2
+r_sub: ret ptr @.m_subi
+c2:
+  %e2 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_mul)
+  br i1 %e2, label %r_mul, label %c3
+r_mul: ret ptr @.m_muli
+c3:
+  %e3 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_sdiv)
+  br i1 %e3, label %r_div, label %c4
+r_div: ret ptr @.m_divsi
+c4:
+  %e4 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_srem)
+  br i1 %e4, label %r_rem, label %c5
+r_rem: ret ptr @.m_remsi
+c5:
+  %e5 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_and)
+  br i1 %e5, label %r_and, label %c6
+r_and: ret ptr @.m_andi
+c6:
+  %e6 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_or)
+  br i1 %e6, label %r_or, label %c7
+r_or: ret ptr @.m_ori
+c7:
+  %e7 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_xor)
+  br i1 %e7, label %r_xor, label %c8
+r_xor: ret ptr @.m_xori
+c8:
+  %e8 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_shl)
+  br i1 %e8, label %r_shl, label %c9
+r_shl: ret ptr @.m_shli
+c9:
+  %e9 = call i1 @rt_cstreq(ptr %op_cstr, ptr @.s_op_lshr)
+  br i1 %e9, label %r_lshr, label %r_ashr
+r_lshr: ret ptr @.m_shrui
+r_ashr: ret ptr @.m_shrsi
+}
+
+define internal i64 @ac_mlir_const_i32(ptr %cg, i64 %imm) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_c_i64)
+  call void @ac_i64(ptr %cg, i64 %imm)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i32)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_const_idx(ptr %cg, i64 %imm) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_c_i64)
+  call void @ac_i64(ptr %cg, i64 %imm)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_idx)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_binop_i32(ptr %cg, ptr %mop, i64 %a, i64 %b) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr %mop)
+  call void @ac_reg(ptr %cg, i64 %a)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %b)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i32)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %v) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_idxcast)
+  call void @ac_reg(ptr %cg, i64 %v)
+  call void @ac_cstr(ptr %cg, ptr @.m_i64_idx)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_idx_to_i64(ptr %cg, i64 %v) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_idxcast)
+  call void @ac_reg(ptr %cg, i64 %v)
+  call void @ac_cstr(ptr %cg, ptr @.m_idx_i64)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_load_word(ptr %cg, i64 %widx) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_ld_scr1)
+  call void @ac_reg(ptr %cg, i64 %widx)
+  call void @ac_cstr(ptr %cg, ptr @.m_ld_scr2)
+  ret i64 %r
+}
+
+define internal void @ac_mlir_store_word(ptr %cg, i64 %widx, i64 %val32) {
+entry:
+  call void @ac_cstr(ptr %cg, ptr @.m_st_scr1)
+  call void @ac_reg(ptr %cg, i64 %val32)
+  call void @ac_cstr(ptr %cg, ptr @.m_st_scr2)
+  call void @ac_reg(ptr %cg, i64 %widx)
+  call void @ac_cstr(ptr %cg, ptr @.m_ld_scr2)
+  ret void
+}
+
+define internal i64 @ac_mlir_trunc_i32(ptr %cg, i64 %v64) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_trunci)
+  call void @ac_reg(ptr %cg, i64 %v64)
+  call void @ac_cstr(ptr %cg, ptr @.m_i64_i32)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_extui_i64(ptr %cg, i64 %v32) {
+entry:
+  %r = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_extui1)
+  call void @ac_reg(ptr %cg, i64 %v32)
+  call void @ac_cstr(ptr %cg, ptr @.m_i32_i64)
+  ret i64 %r
+}
+
+define internal i64 @ac_mlir_load_u8(ptr %cg, i64 %off_reg) {
+entry:
+  %w64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %off_reg, i64 2)
+  %widx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w64)
+  %w32 = call i64 @ac_mlir_load_word(ptr %cg, i64 %widx)
+  %rem = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %off_reg, i64 3)
+  %sh64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %rem, i64 3)
+  %sh32 = call i64 @ac_mlir_trunc_i32(ptr %cg, i64 %sh64)
+  %s32 = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_shrui, i64 %w32, i64 %sh32)
+  %c255 = call i64 @ac_mlir_const_i32(ptr %cg, i64 255)
+  %b32 = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_andi, i64 %s32, i64 %c255)
+  %b64 = call i64 @ac_mlir_extui_i64(ptr %cg, i64 %b32)
+  ret i64 %b64
+}
+
+define internal void @ac_mlir_store_u8(ptr %cg, i64 %off_reg, i64 %val_reg) {
+entry:
+  %w64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %off_reg, i64 2)
+  %widx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w64)
+  %w32 = call i64 @ac_mlir_load_word(ptr %cg, i64 %widx)
+  %rem = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %off_reg, i64 3)
+  %sh64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %rem, i64 3)
+  %sh32 = call i64 @ac_mlir_trunc_i32(ptr %cg, i64 %sh64)
+  %c255 = call i64 @ac_mlir_const_i32(ptr %cg, i64 255)
+  %m1 = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_shli, i64 %c255, i64 %sh32)
+  %cm1 = call i64 @ac_mlir_const_i32(ptr %cg, i64 -1)
+  %mask = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_xori, i64 %m1, i64 %cm1)
+  %cl = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_andi, i64 %w32, i64 %mask)
+  %v32 = call i64 @ac_mlir_trunc_i32(ptr %cg, i64 %val_reg)
+  %vb = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_andi, i64 %v32, i64 %c255)
+  %vs = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_shli, i64 %vb, i64 %sh32)
+  %nw = call i64 @ac_mlir_binop_i32(ptr %cg, ptr @.m_ori, i64 %cl, i64 %vs)
+  call void @ac_mlir_store_word(ptr %cg, i64 %widx, i64 %nw)
+  ret void
+}
+
+define internal i64 @ac_emit_select_eq_imm(ptr %cg, i64 %lhs, i64 %cmp_imm, i64 %true_imm, i64 %false_reg) {
+entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rc = call i64 @ac_emit_const_i64(ptr %cg, i64 %cmp_imm)
+  %rt = call i64 @ac_emit_const_i64(ptr %cg, i64 %true_imm)
+  %cmp = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_cmpi)
+  call void @ac_cstr(ptr %cg, ptr @.s_pr_eq)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %lhs)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %rc)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  %rs = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rs)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_select)
+  call void @ac_reg(ptr %cg, i64 %cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %rt)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %false_reg)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  ret i64 %rs
+llvm:
+  %rcmp = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rcmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_icmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_pr_eq)
+  call void @ac_cstr(ptr %cg, ptr @.s_i64_sp)
+  call void @ac_reg(ptr %cg, i64 %lhs)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_i64(ptr %cg, i64 %cmp_imm)
+  call void @ac_nl(ptr %cg)
+  %rsel = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rsel)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_select_1)
+  call void @ac_reg(ptr %cg, i64 %rcmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
+  call void @ac_i64(ptr %cg, i64 %true_imm)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
+  call void @ac_reg(ptr %cg, i64 %false_reg)
+  call void @ac_nl(ptr %cg)
+  ret i64 %rsel
+}
+
+define internal void @ac_emit_store_u8_imm(ptr %cg, i64 %ptr_reg, i64 %bv64) {
+entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %vc = call i64 @ac_emit_const_i64(ptr %cg, i64 %bv64)
+  call void @ac_mlir_store_u8(ptr %cg, i64 %ptr_reg, i64 %vc)
+  ret void
+llvm:
+  call void @ac_cstr(ptr %cg, ptr @.s_st_i8)
+  call void @ac_i64(ptr %cg, i64 %bv64)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_ptr)
+  call void @ac_reg(ptr %cg, i64 %ptr_reg)
+  call void @ac_cstr(ptr %cg, ptr @.s_al1)
+  ret void
+}
 
 define internal i64 @ac_emit_const_i64(ptr %cg, i64 %imm) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rm = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rm)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_c_i64)
+  call void @ac_i64(ptr %cg, i64 %imm)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1593,6 +1927,12 @@ entry:
 same:
   ret i64 %base_reg
 emit:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rm = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_add, i64 %base_reg, i64 %off)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1607,6 +1947,12 @@ emit:
 
 define internal i64 @ac_emit_gep_dyn(ptr %cg, i64 %base_reg, i64 %off_reg) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rm = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %base_reg, i64 %off_reg)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1625,6 +1971,62 @@ entry:
   %k = load i32, ptr %pk, align 4
   %peb = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 1
   %eb = load i32, ptr %peb, align 4
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %m_chk, label %l_chk
+
+m_chk:
+  %mis1 = icmp eq i32 %eb, 1
+  br i1 %mis1, label %m_ld1, label %m_chk2
+m_ld1:
+  %mb0 = call i64 @ac_mlir_load_u8(ptr %cg, i64 %ptr_reg)
+  %msign = icmp eq i32 %k, 1
+  br i1 %msign, label %m_sext, label %m_ret1
+m_sext:
+  %ms1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %mb0, i64 56)
+  %ms2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.m_op_ashr, i64 %ms1, i64 56)
+  ret i64 %ms2
+m_ret1:
+  ret i64 %mb0
+m_chk2:
+  %mis2 = icmp eq i32 %eb, 2
+  br i1 %mis2, label %m_ld2, label %m_ld8
+m_ld2:
+  %ml0 = call i64 @ac_mlir_load_u8(ptr %cg, i64 %ptr_reg)
+  %mp1 = call i64 @ac_emit_gep_off(ptr %cg, i64 %ptr_reg, i64 1)
+  %ml1 = call i64 @ac_mlir_load_u8(ptr %cg, i64 %mp1)
+  %ml1s = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %ml1, i64 8)
+  %ml16 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %ml0, i64 %ml1s)
+  ret i64 %ml16
+m_ld8:
+  %m8_acc = call i64 @ac_emit_alloca_i64(ptr %cg)
+  %m8_z = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  call void @ac_emit_store_i64(ptr %cg, i64 %m8_acc, i64 %m8_z)
+  %m8_c0 = call i64 @ac_mlir_const_idx(ptr %cg, i64 0)
+  %m8_c8 = call i64 @ac_mlir_const_idx(ptr %cg, i64 8)
+  %m8_c1 = call i64 @ac_mlir_const_idx(ptr %cg, i64 1)
+  %m8_iv = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.m_for1)
+  call void @ac_reg(ptr %cg, i64 %m8_iv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for2)
+  call void @ac_reg(ptr %cg, i64 %m8_c0)
+  call void @ac_cstr(ptr %cg, ptr @.m_for3)
+  call void @ac_reg(ptr %cg, i64 %m8_c8)
+  call void @ac_cstr(ptr %cg, ptr @.m_for4)
+  call void @ac_reg(ptr %cg, i64 %m8_c1)
+  call void @ac_cstr(ptr %cg, ptr @.m_for5)
+  %m8_i64 = call i64 @ac_mlir_idx_to_i64(ptr %cg, i64 %m8_iv)
+  %m8_bp = call i64 @ac_emit_gep_dyn(ptr %cg, i64 %ptr_reg, i64 %m8_i64)
+  %m8_bv = call i64 @ac_mlir_load_u8(ptr %cg, i64 %m8_bp)
+  %m8_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %m8_i64, i64 3)
+  %m8_bs = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_shl, i64 %m8_bv, i64 %m8_sh)
+  %m8_cur = call i64 @ac_emit_load_i64(ptr %cg, i64 %m8_acc)
+  %m8_nxt = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %m8_cur, i64 %m8_bs)
+  call void @ac_emit_store_i64(ptr %cg, i64 %m8_acc, i64 %m8_nxt)
+  call void @ac_cstr(ptr %cg, ptr @.m_for_end)
+  %m8_res = call i64 @ac_emit_load_i64(ptr %cg, i64 %m8_acc)
+  ret i64 %m8_res
+
+l_chk:
   %is1 = icmp eq i32 %eb, 1
   br i1 %is1, label %ld1, label %chk2
 
@@ -1683,6 +2085,47 @@ define internal void @ac_emit_store_scalar(ptr %cg, ptr %ty, i64 %ptr_reg, i64 %
 entry:
   %peb = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 1
   %eb = load i32, ptr %peb, align 4
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %m_chk, label %l_chk
+
+m_chk:
+  %mis1 = icmp eq i32 %eb, 1
+  br i1 %mis1, label %m_st1, label %m_chk2
+m_st1:
+  call void @ac_mlir_store_u8(ptr %cg, i64 %ptr_reg, i64 %val_reg)
+  ret void
+m_chk2:
+  %mis2 = icmp eq i32 %eb, 2
+  br i1 %mis2, label %m_st2, label %m_st8
+m_st2:
+  call void @ac_mlir_store_u8(ptr %cg, i64 %ptr_reg, i64 %val_reg)
+  %ms_p1 = call i64 @ac_emit_gep_off(ptr %cg, i64 %ptr_reg, i64 1)
+  %ms_hi = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %val_reg, i64 8)
+  call void @ac_mlir_store_u8(ptr %cg, i64 %ms_p1, i64 %ms_hi)
+  ret void
+m_st8:
+  %ms_c0 = call i64 @ac_mlir_const_idx(ptr %cg, i64 0)
+  %ms_c8 = call i64 @ac_mlir_const_idx(ptr %cg, i64 8)
+  %ms_c1 = call i64 @ac_mlir_const_idx(ptr %cg, i64 1)
+  %ms_iv = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.m_for1)
+  call void @ac_reg(ptr %cg, i64 %ms_iv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for2)
+  call void @ac_reg(ptr %cg, i64 %ms_c0)
+  call void @ac_cstr(ptr %cg, ptr @.m_for3)
+  call void @ac_reg(ptr %cg, i64 %ms_c8)
+  call void @ac_cstr(ptr %cg, ptr @.m_for4)
+  call void @ac_reg(ptr %cg, i64 %ms_c1)
+  call void @ac_cstr(ptr %cg, ptr @.m_for5)
+  %ms_i64 = call i64 @ac_mlir_idx_to_i64(ptr %cg, i64 %ms_iv)
+  %ms_bp = call i64 @ac_emit_gep_dyn(ptr %cg, i64 %ptr_reg, i64 %ms_i64)
+  %ms_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %ms_i64, i64 3)
+  %ms_bv = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_lshr, i64 %val_reg, i64 %ms_sh)
+  call void @ac_mlir_store_u8(ptr %cg, i64 %ms_bp, i64 %ms_bv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for_end)
+  ret void
+
+l_chk:
   %is1 = icmp eq i32 %eb, 1
   br i1 %is1, label %st1, label %chk2
 
@@ -1731,6 +2174,62 @@ st8:
 
 define internal void @ac_emit_memcpy(ptr %cg, i64 %dst_reg, i64 %src_reg, i64 %nbytes) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  ; Fast 32-bit word copy when copying a full packed state (guaranteed 8-byte aligned!)
+  %p_sb_mc = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 10
+  %sb_mc = load i64, ptr %p_sb_mc, align 8
+  %is_full_st = icmp eq i64 %nbytes, %sb_mc
+  br i1 %is_full_st, label %mlir_words, label %mlir_bytes
+mlir_words:
+  %nw_mc = lshr i64 %nbytes, 2
+  %sw_b = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %src_reg, i64 2)
+  %dw_b = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %dst_reg, i64 2)
+  %wc0 = call i64 @ac_mlir_const_idx(ptr %cg, i64 0)
+  %wcn = call i64 @ac_mlir_const_idx(ptr %cg, i64 %nw_mc)
+  %wc1 = call i64 @ac_mlir_const_idx(ptr %cg, i64 1)
+  %wiv = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.m_for1)
+  call void @ac_reg(ptr %cg, i64 %wiv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for2)
+  call void @ac_reg(ptr %cg, i64 %wc0)
+  call void @ac_cstr(ptr %cg, ptr @.m_for3)
+  call void @ac_reg(ptr %cg, i64 %wcn)
+  call void @ac_cstr(ptr %cg, ptr @.m_for4)
+  call void @ac_reg(ptr %cg, i64 %wc1)
+  call void @ac_cstr(ptr %cg, ptr @.m_for5)
+  %wi64 = call i64 @ac_mlir_idx_to_i64(ptr %cg, i64 %wiv)
+  %sw64 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %sw_b, i64 %wi64)
+  %dw64 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %dw_b, i64 %wi64)
+  %swi = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %sw64)
+  %dwi = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %dw64)
+  %wv = call i64 @ac_mlir_load_word(ptr %cg, i64 %swi)
+  call void @ac_mlir_store_word(ptr %cg, i64 %dwi, i64 %wv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for_end)
+  ret void
+mlir_bytes:
+  %c0 = call i64 @ac_mlir_const_idx(ptr %cg, i64 0)
+  %cn = call i64 @ac_mlir_const_idx(ptr %cg, i64 %nbytes)
+  %c1 = call i64 @ac_mlir_const_idx(ptr %cg, i64 1)
+  %iv = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.m_for1)
+  call void @ac_reg(ptr %cg, i64 %iv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for2)
+  call void @ac_reg(ptr %cg, i64 %c0)
+  call void @ac_cstr(ptr %cg, ptr @.m_for3)
+  call void @ac_reg(ptr %cg, i64 %cn)
+  call void @ac_cstr(ptr %cg, ptr @.m_for4)
+  call void @ac_reg(ptr %cg, i64 %c1)
+  call void @ac_cstr(ptr %cg, ptr @.m_for5)
+  %i64 = call i64 @ac_mlir_idx_to_i64(ptr %cg, i64 %iv)
+  %sp = call i64 @ac_emit_gep_dyn(ptr %cg, i64 %src_reg, i64 %i64)
+  %dp = call i64 @ac_emit_gep_dyn(ptr %cg, i64 %dst_reg, i64 %i64)
+  %bv = call i64 @ac_mlir_load_u8(ptr %cg, i64 %sp)
+  call void @ac_mlir_store_u8(ptr %cg, i64 %dp, i64 %bv)
+  call void @ac_cstr(ptr %cg, ptr @.m_for_end)
+  ret void
+llvm:
   call void @ac_cstr(ptr %cg, ptr @.s_memcpy1)
   call void @ac_reg(ptr %cg, i64 %dst_reg)
   call void @ac_cstr(ptr %cg, ptr @.s_c_ptr)
@@ -1743,6 +2242,21 @@ entry:
 
 define internal i64 @ac_emit_binop(ptr %cg, ptr %op_cstr, i64 %a, i64 %b) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %mop = call ptr @ac_mlir_binop_name(ptr %op_cstr)
+  %rm = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rm)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr %mop)
+  call void @ac_reg(ptr %cg, i64 %a)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %b)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1758,6 +2272,13 @@ entry:
 
 define internal i64 @ac_emit_binop_imm(ptr %cg, ptr %op_cstr, i64 %a, i64 %imm) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %ci = call i64 @ac_emit_const_i64(ptr %cg, i64 %imm)
+  %rm = call i64 @ac_emit_binop(ptr %cg, ptr %op_cstr, i64 %a, i64 %ci)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1773,6 +2294,29 @@ entry:
 
 define internal i64 @ac_emit_icmp(ptr %cg, ptr %pred_cstr, i64 %a, i64 %b) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %mc = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %mc)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_cmpi)
+  call void @ac_cstr(ptr %cg, ptr %pred_cstr)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %a)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %b)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  %mr = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %mr)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_extui1)
+  call void @ac_reg(ptr %cg, i64 %mc)
+  call void @ac_cstr(ptr %cg, ptr @.m_i1_i64)
+  ret i64 %mr
+llvm:
   %c = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %c)
@@ -1796,6 +2340,14 @@ entry:
 
 define internal void @ac_emit_br(ptr %cg, i64 %lbl) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  call void @ac_cstr(ptr %cg, ptr @.m_cf_br)
+  call void @ac_lbl_ref(ptr %cg, i64 %lbl)
+  call void @ac_nl(ptr %cg)
+  ret void
+llvm:
   call void @ac_cstr(ptr %cg, ptr @.s_br_lbl)
   call void @ac_lbl_ref(ptr %cg, i64 %lbl)
   call void @ac_nl(ptr %cg)
@@ -1804,6 +2356,30 @@ entry:
 
 define internal void @ac_emit_cbr(ptr %cg, i64 %cond_i64, i64 %tl, i64 %fl) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %mz = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  %mc = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %mc)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_cmpi)
+  call void @ac_cstr(ptr %cg, ptr @.s_pr_ne)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %cond_i64)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %mz)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  call void @ac_cstr(ptr %cg, ptr @.m_cf_cbr)
+  call void @ac_reg(ptr %cg, i64 %mc)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_lbl_ref(ptr %cg, i64 %tl)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_lbl_ref(ptr %cg, i64 %fl)
+  call void @ac_nl(ptr %cg)
+  ret void
+llvm:
   %c = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %c)
@@ -1823,6 +2399,25 @@ entry:
 
 define internal i64 @ac_emit_alloca_bytes(ptr %cg, i64 %nbytes) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %nb1 = add i64 %nbytes, 7
+  %nb8 = and i64 %nb1, -8
+  %pc = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %cur = load i64, ptr %pc, align 8
+  %nxt = add i64 %cur, %nb8
+  %ovf = icmp sgt i64 %nxt, 3064
+  br i1 %ovf, label %m_ovf, label %m_ok
+m_ovf:
+  call void @ac_fail(ptr %cg)
+  %rz = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  ret i64 %rz
+m_ok:
+  store i64 %nxt, ptr %pc, align 8
+  %ro = call i64 @ac_emit_const_i64(ptr %cg, i64 %cur)
+  ret i64 %ro
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1835,6 +2430,12 @@ entry:
 
 define internal i64 @ac_emit_alloca_i64(ptr %cg) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rm = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 8)
+  ret i64 %rm
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -1845,6 +2446,20 @@ entry:
 
 define internal void @ac_emit_store_i64(ptr %cg, i64 %ptr_reg, i64 %val_reg) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %w0_64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %ptr_reg, i64 2)
+  %w1_64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_add, i64 %w0_64, i64 1)
+  %w0_idx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w0_64)
+  %w1_idx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w1_64)
+  %lo32 = call i64 @ac_mlir_trunc_i32(ptr %cg, i64 %val_reg)
+  %hi64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %val_reg, i64 32)
+  %hi32 = call i64 @ac_mlir_trunc_i32(ptr %cg, i64 %hi64)
+  call void @ac_mlir_store_word(ptr %cg, i64 %w0_idx, i64 %lo32)
+  call void @ac_mlir_store_word(ptr %cg, i64 %w1_idx, i64 %hi32)
+  ret void
+llvm:
   call void @ac_cstr(ptr %cg, ptr @.s_st_i64)
   call void @ac_reg(ptr %cg, i64 %val_reg)
   call void @ac_cstr(ptr %cg, ptr @.s_c_ptr)
@@ -1855,6 +2470,21 @@ entry:
 
 define internal i64 @ac_emit_load_i64(ptr %cg, i64 %ptr_reg) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %w0_64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %ptr_reg, i64 2)
+  %w1_64 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_add, i64 %w0_64, i64 1)
+  %w0_idx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w0_64)
+  %w1_idx = call i64 @ac_mlir_i64_to_idx(ptr %cg, i64 %w1_64)
+  %lo32 = call i64 @ac_mlir_load_word(ptr %cg, i64 %w0_idx)
+  %hi32 = call i64 @ac_mlir_load_word(ptr %cg, i64 %w1_idx)
+  %lo64 = call i64 @ac_mlir_extui_i64(ptr %cg, i64 %lo32)
+  %hi64 = call i64 @ac_mlir_extui_i64(ptr %cg, i64 %hi32)
+  %his = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_shl, i64 %hi64, i64 32)
+  %res = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %lo64, i64 %his)
+  ret i64 %res
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -2108,29 +2738,7 @@ dm_body:
   %kmp = getelementptr inbounds i32, ptr %keys, i64 %di
   %km32 = load i32, ptr %kmp, align 4
   %km64 = sext i32 %km32 to i64
-  %rk = call i64 @ac_emit_const_i64(ptr %cg, i64 %km64)
-  %rcmp = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %rcmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_icmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_pr_eq)
-  call void @ac_cstr(ptr %cg, ptr @.s_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %kreg)
-  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
-  call void @ac_reg(ptr %cg, i64 %rk)
-  call void @ac_nl(ptr %cg)
-  %r_sel = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %r_sel)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_select_1)
-  call void @ac_reg(ptr %cg, i64 %rcmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_i64(ptr %cg, i64 %di)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %r_acc)
-  call void @ac_nl(ptr %cg)
+  %r_sel = call i64 @ac_emit_select_eq_imm(ptr %cg, i64 %kreg, i64 %km64, i64 %di, i64 %r_acc)
   %di1 = add i64 %di, 1
   br label %dm_loop
 
@@ -2273,11 +2881,7 @@ ebl_body:
   %bv = load i8, ptr %bp, align 1
   %bv64 = zext i8 %bv to i64
   %dp = call i64 @ac_emit_gep_off(ptr %cg, i64 %dst_ptr_reg, i64 %bi)
-  call void @ac_cstr(ptr %cg, ptr @.s_st_i8)
-  call void @ac_i64(ptr %cg, i64 %bv64)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_ptr)
-  call void @ac_reg(ptr %cg, i64 %dp)
-  call void @ac_cstr(ptr %cg, ptr @.s_al1)
+  call void @ac_emit_store_u8_imm(ptr %cg, i64 %dp, i64 %bv64)
   %bi1 = add i64 %bi, 1
   br label %ebl
 
@@ -2294,9 +2898,26 @@ ret_end:
 ; Part 4A: Set Iteration Driver, Bitmask Coercion, and Intrinsic Helpers
 ; =============================================================================
 
-; Emit llvm.ctpop.i64 / cttz.i64 / ctlz.i64
+; Emit llvm.ctpop.i64 / cttz.i64 / ctlz.i64 (portable 64-bit SWAR in MLIR mode)
 define internal i64 @ac_emit_ctpop(ptr %cg, i64 %a) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %s1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %a, i64 1)
+  %m1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %s1, i64 6148914691236517205)
+  %x1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %a, i64 %m1)
+  %a2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %x1, i64 3689348814741910323)
+  %s2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %x1, i64 2)
+  %b2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %s2, i64 3689348814741910323)
+  %x2 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %a2, i64 %b2)
+  %s4 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %x2, i64 4)
+  %p4 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %x2, i64 %s4)
+  %x3 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_and, i64 %p4, i64 1085102592571150095)
+  %pm = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %x3, i64 72340172838076673)
+  %pr = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %pm, i64 56)
+  ret i64 %pr
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -2309,6 +2930,16 @@ entry:
 
 define internal i64 @ac_emit_cttz(ptr %cg, i64 %a) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %z0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  %neg = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %z0, i64 %a)
+  %lb = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_and, i64 %a, i64 %neg)
+  %lm = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_sub, i64 %lb, i64 1)
+  %tz = call i64 @ac_emit_ctpop(ptr %cg, i64 %lm)
+  ret i64 %tz
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -2321,6 +2952,26 @@ entry:
 
 define internal i64 @ac_emit_ctlz(ptr %cg, i64 %a) {
 entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %a1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %a, i64 1)
+  %o1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %a, i64 %a1)
+  %a2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %o1, i64 2)
+  %o2 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %o1, i64 %a2)
+  %a4 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %o2, i64 4)
+  %o4 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %o2, i64 %a4)
+  %a8 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %o4, i64 8)
+  %o8 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %o4, i64 %a8)
+  %a16 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %o8, i64 16)
+  %o16 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %o8, i64 %a16)
+  %a32 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %o16, i64 32)
+  %o32 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_or, i64 %o16, i64 %a32)
+  %pc = call i64 @ac_emit_ctpop(ptr %cg, i64 %o32)
+  %c64 = call i64 @ac_emit_const_i64(ptr %cg, i64 64)
+  %lz = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %c64, i64 %pc)
+  ret i64 %lz
+llvm:
   %r = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %r)
@@ -2406,7 +3057,10 @@ ic_body:
   store i32 1, ptr %e0, align 4
   %e4 = getelementptr inbounds %CgVal, ptr %ecgv, i32 0, i32 4
   store ptr %ev, ptr %e4, align 8
+  %p_sc_i0 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_i0 = load i64, ptr %p_sc_i0, align 8
   call void %cb(ptr %cg, ptr %ecgv, ptr %cb_ctx)
+  store i64 %sc_i0, ptr %p_sc_i0, align 8
   %f = call i1 @ac_failed(ptr %cg)
   br i1 %f, label %ret_end, label %ic_next
 
@@ -2441,7 +3095,10 @@ iter_iv:
   store i64 %r_cur, ptr %iv2, align 8
   %iv4 = getelementptr inbounds %CgVal, ptr %iv_cgv, i32 0, i32 4
   store ptr null, ptr %iv4, align 8
+  %p_sc_i1 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_i1 = load i64, ptr %p_sc_i1, align 8
   call void %cb(ptr %cg, ptr %iv_cgv, ptr %cb_ctx)
+  store i64 %sc_i1, ptr %p_sc_i1, align 8
   %r_nxt = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_add, i64 %r_cur, i64 1)
   call void @ac_emit_store_i64(ptr %cg, i64 %r_var, i64 %r_nxt)
   call void @ac_emit_br(ptr %cg, i64 %l_hdr)
@@ -2500,7 +3157,10 @@ bu_body:
   store i32 1, ptr %u_cgv, align 4
   %u4 = getelementptr inbounds %CgVal, ptr %u_cgv, i32 0, i32 4
   store ptr %u_vptr, ptr %u4, align 8
+  %p_sc_i2 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_i2 = load i64, ptr %p_sc_i2, align 8
   call void %cb(ptr %cg, ptr %u_cgv, ptr %cb_ctx)
+  store i64 %sc_i2, ptr %p_sc_i2, align 8
   call void @ac_emit_br(ptr %cg, i64 %l_bu_f)
   call void @ac_lbl_def(ptr %cg, i64 %l_bu_f)
   %u_fail = call i1 @ac_failed(ptr %cg)
@@ -2563,28 +3223,7 @@ bm_body:
   %bkmp = getelementptr inbounds i32, ptr %bkeys, i64 %bmi
   %bkm32 = load i32, ptr %bkmp, align 4
   %bkm64 = sext i32 %bkm32 to i64
-  %rcmp2 = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %rcmp2)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_icmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_pr_eq)
-  call void @ac_cstr(ptr %cg, ptr @.s_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %r_bit)
-  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
-  call void @ac_i64(ptr %cg, i64 %bmi)
-  call void @ac_nl(ptr %cg)
-  %r_msel = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %r_msel)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_select_1)
-  call void @ac_reg(ptr %cg, i64 %rcmp2)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_i64(ptr %cg, i64 %bkm64)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %r_ma)
-  call void @ac_nl(ptr %cg)
+  %r_msel = call i64 @ac_emit_select_eq_imm(ptr %cg, i64 %r_bit, i64 %bmi, i64 %bkm64, i64 %r_ma)
   %bmi1 = add i64 %bmi, 1
   br label %bm_loop
 
@@ -2600,7 +3239,10 @@ bs_call_cb:
   store i64 %r_elem, ptr %bs2, align 8
   %bs4 = getelementptr inbounds %CgVal, ptr %bs_cgv, i32 0, i32 4
   store ptr null, ptr %bs4, align 8
+  %p_sc_i3 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_i3 = load i64, ptr %p_sc_i3, align 8
   call void %cb(ptr %cg, ptr %bs_cgv, ptr %cb_ctx)
+  store i64 %sc_i3, ptr %p_sc_i3, align 8
   call void @ac_emit_br(ptr %cg, i64 %bl_hdr)
   call void @ac_lbl_def(ptr %cg, i64 %bl_end)
   ret void
@@ -5412,6 +6054,14 @@ entry:
 emit_succ:
   %p_nr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 15
   %nr = load i64, ptr %p_nr, align 8
+  %ism_es = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism_es, label %es_mlir, label %es_llvm
+es_mlir:
+  call void @ac_cstr(ptr %cg, ptr @.m_emit_call)
+  call void @ac_reg(ptr %cg, i64 %nr)
+  call void @ac_cstr(ptr %cg, ptr @.m_emit_tail)
+  ret void
+es_llvm:
   call void @ac_cstr(ptr %cg, ptr @.s_emit_call)
   call void @ac_ch(ptr %cg, i8 32)
   call void @ac_reg(ptr %cg, i64 %nr)
@@ -5488,6 +6138,8 @@ entry:
   br i1 %is_vin, label %do_vin, label %do_exists
 
 do_vin:
+  %p_sc_cb1 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_cb1 = load i64, ptr %p_sc_cb1, align 8
   %v64 = sext i32 %vi to i64
   %p_vt = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 8
   %vt = load ptr, ptr %p_vt, align 8
@@ -5500,9 +6152,12 @@ do_vin:
   %dst = call i64 @ac_emit_gep_off(ptr %cg, i64 %nr, i64 %voff)
   call void @ac_emit_store_val(ptr %cg, ptr %vty, i64 %dst, ptr %elem_cgv)
   call void @ac_run_cont(ptr %cg)
+  store i64 %sc_cb1, ptr %p_sc_cb1, align 8
   ret void
 
 do_exists:
+  %p_sc_cb2 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_cb2 = load i64, ptr %p_sc_cb2, align 8
   %bind = alloca %CgBind, align 8
   store i32 %bm, ptr %bind, align 4
   %b1 = getelementptr inbounds %CgBind, ptr %bind, i32 0, i32 1
@@ -5512,6 +6167,7 @@ do_exists:
   %b3 = getelementptr inbounds %CgBind, ptr %bind, i32 0, i32 3
   store ptr %elem_cgv, ptr %b3, align 8
   call void @ac_compile_action(ptr %cg, ptr %bind, ptr %bd)
+  store i64 %sc_cb2, ptr %p_sc_cb2, align 8
   ret void
 }
 
@@ -5650,11 +6306,16 @@ ab_chk_or:
   br i1 %is_bor, label %ab_or, label %ab_chk_assign
 
 ab_or:
+  %p_sc_or = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_or_sv = load i64, ptr %p_sc_or, align 8
   %or_sv = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %sb)
   call void @ac_emit_memcpy(ptr %cg, i64 %or_sv, i64 %nr, i64 %sb)
+  %sc_or_mid = load i64, ptr %p_sc_or, align 8
   call void @ac_compile_action(ptr %cg, ptr %scope, ptr %bc0)
+  store i64 %sc_or_mid, ptr %p_sc_or, align 8
   call void @ac_emit_memcpy(ptr %cg, i64 %nr, i64 %or_sv, i64 %sb)
   call void @ac_compile_action(ptr %cg, ptr %scope, ptr %bc1)
+  store i64 %sc_or_sv, ptr %p_sc_or, align 8
   ret void
 
 ab_chk_assign:
@@ -5682,6 +6343,8 @@ ab_do_prime:
   br i1 %is_peq, label %ab_assign_eq, label %ab_chk_pin
 
 ab_assign_eq:
+  %p_sc_aeq = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_aeq = load i64, ptr %p_sc_aeq, align 8
   %v64 = sext i32 %vidx to i64
   %p_vt = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 8
   %vt = load ptr, ptr %p_vt, align 8
@@ -5695,6 +6358,7 @@ ab_assign_eq:
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %bc1, ptr %vty, ptr %rhs_v)
   %vdst = call i64 @ac_emit_gep_off(ptr %cg, i64 %nr, i64 %voff)
   call void @ac_emit_store_val(ptr %cg, ptr %vty, i64 %vdst, ptr %rhs_v)
+  store i64 %sc_aeq, ptr %p_sc_aeq, align 8
   call void @ac_run_cont(ptr %cg)
   ret void
 
@@ -5703,6 +6367,8 @@ ab_chk_pin:
   br i1 %is_pin, label %ab_assign_in, label %a_guard
 
 ab_assign_in:
+  %p_sc_pin = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_pin = load i64, ptr %p_sc_pin, align 8
   %pin_set = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %bc1, ptr null, ptr %pin_set)
   %pin_sv = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %sb)
@@ -5714,6 +6380,7 @@ ab_assign_in:
   %pc4 = getelementptr inbounds %ActIterCtx, ptr %pin_ctx, i32 0, i32 4
   store i64 %pin_sv, ptr %pc4, align 8
   call void @ac_iter_set(ptr %cg, ptr %pin_set, ptr @ac_iter_act_cb, ptr %pin_ctx)
+  store i64 %sc_pin, ptr %p_sc_pin, align 8
   ret void
 
 chk_if:
@@ -5745,7 +6412,9 @@ a_if_const:
   ret void
 
 a_if_dyn:
+  %p_sc_if = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
   %if_cr = call i64 @ac_val_to_i64(ptr %cg, ptr %if_cv, ptr null)
+  %sc_if_sv = load i64, ptr %p_sc_if, align 8
   %l_th = call i64 @ac_new_lbl(ptr %cg)
   %l_el = call i64 @ac_new_lbl(ptr %cg)
   %l_mg = call i64 @ac_new_lbl(ptr %cg)
@@ -5753,9 +6422,11 @@ a_if_dyn:
   call void @ac_lbl_def(ptr %cg, i64 %l_th)
   call void @ac_compile_action(ptr %cg, ptr %scope, ptr %if_c1)
   call void @ac_emit_br(ptr %cg, i64 %l_mg)
+  store i64 %sc_if_sv, ptr %p_sc_if, align 8
   call void @ac_lbl_def(ptr %cg, i64 %l_el)
   call void @ac_compile_action(ptr %cg, ptr %scope, ptr %if_c2)
   call void @ac_emit_br(ptr %cg, i64 %l_mg)
+  store i64 %sc_if_sv, ptr %p_sc_if, align 8
   call void @ac_lbl_def(ptr %cg, i64 %l_mg)
   ret void
 
@@ -5827,6 +6498,8 @@ chk_quant:
   br i1 %is_qex, label %a_exists, label %chk_id_act
 
 a_exists:
+  %p_sc_ex = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  %sc_ex = load i64, ptr %p_sc_ex, align 8
   %ex_bd_p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %ex_it_p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
   %ex_bd = load ptr, ptr %ex_bd_p, align 8
@@ -5851,6 +6524,7 @@ a_exists:
   %ec4 = getelementptr inbounds %ActIterCtx, ptr %ex_ctx, i32 0, i32 4
   store i64 %ex_sv, ptr %ec4, align 8
   call void @ac_iter_set(ptr %cg, ptr %ex_set, ptr @ac_iter_act_cb, ptr %ex_ctx)
+  store i64 %sc_ex, ptr %p_sc_ex, align 8
   ret void
 
 chk_id_act:
@@ -6056,28 +6730,7 @@ pm_body:
   br i1 %chg, label %pm_sel, label %pm_same
 pm_sel:
   %nv64 = sext i32 %nv to i64
-  %rcmp = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %rcmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_icmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_pr_eq)
-  call void @ac_cstr(ptr %cg, ptr @.s_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %r_v0)
-  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
-  call void @ac_i64(ptr %cg, i64 %pm64)
-  call void @ac_nl(ptr %cg)
-  %rs = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %rs)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_select_1)
-  call void @ac_reg(ptr %cg, i64 %rcmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_i64(ptr %cg, i64 %nv64)
-  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
-  call void @ac_reg(ptr %cg, i64 %r_cur)
-  call void @ac_nl(ptr %cg)
+  %rs = call i64 @ac_emit_select_eq_imm(ptr %cg, i64 %r_v0, i64 %pm64, i64 %nv64, i64 %r_cur)
   br label %pm_next
 pm_same:
   br label %pm_next
@@ -6263,7 +6916,7 @@ done:
 define i32 @aot_cpu_emit_ll(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %sym_perms, i64 %num_perms, ptr %out_path) {
 entry:
   %cg = alloca %AotCg, align 8
-  call ptr @rt_memset(ptr %cg, i8 0, i64 144)
+  call ptr @rt_memset(ptr %cg, i8 0, i64 184)
   %out_buf = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 0
   call i32 @buf_init(ptr %out_buf, i64 65536)
 
@@ -7072,3 +7725,621 @@ r_wait:
 }
 
 declare i64 @sys_read(i32, ptr, i64)
+
+; =============================================================================
+; Part 7: Packed-State GPU MLIR Emitter (@aot_gpu_emit_mlir)
+; =============================================================================
+; Emits a portable MLIR `gpu.module` using the exact same TypeOK/Init-guided
+; packed state schema, constant folding, expression/action compiler, and
+; SYMMETRY orbit canonicalization as @aot_cpu_emit_ll, targeting:
+;   - Vulkan / SPIR-V / MoltenVK (Apple Silicon Metal, NVIDIA, AMD, Intel)
+;   - NVIDIA CUDA NVPTX (sm_80)
+;   - AMD ROCm ROCDL / AMDGPU (gfx90a)
+; =============================================================================
+
+@.mg_meta1 = private unnamed_addr constant [27 x i8] c"// IRONTLA_GPU_META nvars=\00"
+@.mg_meta2 = private unnamed_addr constant [15 x i8] c" packed_words=\00"
+@.mg_meta3 = private unnamed_addr constant [37 x i8] c" init_wg=1 dedup=hash visited_words=\00"
+@.mg_meta4 = private unnamed_addr constant [15 x i8] c" max_frontier=\00"
+@.mg_meta5 = private unnamed_addr constant [10 x i8] c" has_inv=\00"
+@.mg_meta6 = private unnamed_addr constant [17 x i8] c" check_deadlock=\00"
+@.mg_meta7 = private unnamed_addr constant [12 x i8] c" var_names=\00"
+@.mg_meta8 = private unnamed_addr constant [12 x i8] c" inv_names=\00"
+
+@.mg_mod_hdr = private unnamed_addr constant [292 x i8] c"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.3, [Shader, Int64], [SPV_KHR_storage_buffer_storage_class]>, #spirv.resource_limits<max_compute_workgroup_invocations = 256, max_compute_workgroup_size = [256, 1, 1]>>} {\0A  gpu.module @tla_kernels {\0A\00"
+@.mg_mod_end = private unnamed_addr constant [7 x i8] c"  }\0A}\0A\00"
+
+@.mg_fn_hraw = private unnamed_addr constant [91 x i8] c"    func.func private @aot_hash_raw_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_hash = private unnamed_addr constant [87 x i8] c"    func.func private @aot_hash_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_invs = private unnamed_addr constant [93 x i8] c"    func.func private @aot_check_invs_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_next = private unnamed_addr constant [165 x i8] c"    func.func private @aot_next_gpu(%scratch: memref<768xi32, 6>, %cur: i64, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A\00"
+@.mg_ret_v = private unnamed_addr constant [14 x i8] c"      return\0A\00"
+@.mg_ret_i64 = private unnamed_addr constant [14 x i8] c"      return \00"
+@.mg_fn_end = private unnamed_addr constant [7 x i8] c"    }\0A\00"
+@.mg_call_hr1 = private unnamed_addr constant [42 x i8] c" = func.call @aot_hash_raw_gpu(%scratch, \00"
+@.mg_call_hr2 = private unnamed_addr constant [38 x i8] c") : (memref<768xi32, 6>, i64) -> i64\0A\00"
+@.mg_ult_cmp = private unnamed_addr constant [17 x i8] c"arith.cmpi ult, \00"
+
+; @aot_emit_gpu template (invariants checked ONCE at pop in @bfs_step!)
+@.mg_emit_a = private unnamed_addr constant [836 x i8] c"    func.func private @aot_emit_gpu(%scratch: memref<768xi32, 6>, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A      %lg_idx = arith.constant 767 : index\0A      %lg_0 = memref.load %scratch[%lg_idx] : memref<768xi32, 6>\0A      %lg_c1 = arith.constant 1 : i32\0A      %lg_1 = arith.addi %lg_0, %lg_c1 : i32\0A      memref.store %lg_1, %scratch[%lg_idx] : memref<768xi32, 6>\0A      %fp = func.call @aot_hash_gpu(%scratch, %nxt) : (memref<768xi32, 6>, i64) -> i64\0A      %c28_64 = arith.constant 28 : i64\0A      %tag64 = arith.shrui %fp, %c28_64 : i64\0A      %tag0 = arith.trunci %tag64 : i64 to i32\0A      %c0_32 = arith.constant 0 : i32\0A      %c1_32 = arith.constant 1 : i32\0A      %tz = arith.cmpi eq, %tag0, %c0_32 : i32\0A      %tag = arith.select %tz, %c1_32, %tag0 : i32\0A      %hmask64 = arith.constant \00"
+@.mg_emit_b = private unnamed_addr constant [1870 x i8] c" : i64\0A      %hmask32 = arith.trunci %hmask64 : i64 to i32\0A      %slot64 = arith.andi %fp, %hmask64 : i64\0A      %slot0 = arith.trunci %slot64 : i64 to i32\0A      %c128_32 = arith.constant 128 : i32\0A      %c2_32 = arith.constant 2 : i32\0A      %pr_res:3 = scf.while (%st = %c0_32, %pr = %c0_32, %sl = %slot0) : (i32, i32, i32) -> (i32, i32, i32) {\0A        %s0 = arith.cmpi eq, %st, %c0_32 : i32\0A        %pl = arith.cmpi slt, %pr, %c128_32 : i32\0A        %go = arith.andi %s0, %pl : i1\0A        scf.condition(%go) %st, %pr, %sl : i32, i32, i32\0A      } do {\0A      ^bb0(%st_b: i32, %pr_b: i32, %sl_b: i32):\0A        %sl_i = arith.index_cast %sl_b : i32 to index\0A        %cur_t = memref.load %visited[%sl_i] : memref<?xi32>\0A        %is_dup = arith.cmpi eq, %cur_t, %tag : i32\0A        %nst = scf.if %is_dup -> (i32) {\0A          scf.yield %c1_32 : i32\0A        } else {\0A          %is_emp = arith.cmpi eq, %cur_t, %c0_32 : i32\0A          %nst2 = scf.if %is_emp -> (i32) {\0A            %old = memref.atomic_rmw minu %tag, %visited[%sl_i] : (i32, memref<?xi32>) -> i32\0A            %won = arith.cmpi eq, %old, %c0_32 : i32\0A            %eq2 = arith.cmpi eq, %old, %tag : i32\0A            %r_w = arith.select %won, %c2_32, %c0_32 : i32\0A            %r_f = arith.select %eq2, %c1_32, %r_w : i32\0A            scf.yield %r_f : i32\0A          } else {\0A            scf.yield %c0_32 : i32\0A          }\0A          scf.yield %nst2 : i32\0A        }\0A        %npr = arith.addi %pr_b, %c1_32 : i32\0A        %sl1 = arith.addi %sl_b, %c1_32 : i32\0A        %nsl = arith.andi %sl1, %hmask32 : i32\0A        scf.yield %nst, %npr, %nsl : i32, i32, i32\0A      }\0A      %ci9 = arith.constant 9 : index\0A      %is_ovf = arith.cmpi eq, %pr_res#0, %c0_32 : i32\0A      scf.if %is_ovf {\0A        memref.store %c1_32, %ctrl[%ci9] : memref<?xi32>\0A      }\0A      %is_new = arith.cmpi eq, %pr_res#0, %c2_32 : i32\0A      scf.if %is_new {\0A\00"
+@.mg_emit_inv = private unnamed_addr constant [680 x i8] c"    func.func private @aot_mark_inv_gpu(%scratch: memref<768xi32, 6>, %cur: i64, %ctrl: memref<?xi32>) {\0A      %vi = func.call @aot_check_invs_gpu(%scratch, %cur) : (memref<768xi32, 6>, i64) -> i64\0A      %c0_64 = arith.constant 0 : i64\0A      %vfail = arith.cmpi ne, %vi, %c0_64 : i64\0A      scf.if %vfail {\0A        %c12_32 = arith.constant 12 : i32\0A        %ci7 = arith.constant 7 : index\0A        %ci14 = arith.constant 14 : index\0A        %vi32 = arith.trunci %vi : i64 to i32\0A        %o7 = memref.atomic_rmw maxs %c12_32, %ctrl[%ci7] : (i32, memref<?xi32>) -> i32\0A        %o14 = memref.atomic_rmw maxs %vi32, %ctrl[%ci14] : (i32, memref<?xi32>) -> i32\0A      }\0A      return\0A    }\0A\00"
+@.mg_call_inv = private unnamed_addr constant [111 x i8] c"        func.call @aot_mark_inv_gpu(%scratch, %c0_64, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>) -> ()\0A\00"
+@.mg_emit_c1 = private unnamed_addr constant [160 x i8] c"        %ci1 = arith.constant 1 : index\0A        %pos = memref.atomic_rmw addi %c1_32, %ctrl[%ci1] : (i32, memref<?xi32>) -> i32\0A        %maxf = arith.constant \00"
+@.mg_emit_c2 = private unnamed_addr constant [110 x i8] c" : i32\0A        %pok = arith.cmpi slt, %pos, %maxf : i32\0A        scf.if %pok {\0A          %pw = arith.constant \00"
+@.mg_emit_c3 = private unnamed_addr constant [748 x i8] c" : index\0A          %pos_i = arith.index_cast %pos : i32 to index\0A          %fbase = arith.muli %pos_i, %pw : index\0A          %c2_64 = arith.constant 2 : i64\0A          %nwb64 = arith.shrui %nxt, %c2_64 : i64\0A          %nwb = arith.index_cast %nwb64 : i64 to index\0A          %c0_i = arith.constant 0 : index\0A          %c1_i = arith.constant 1 : index\0A          scf.for %wi = %c0_i to %pw step %c1_i {\0A            %si = arith.addi %nwb, %wi : index\0A            %di = arith.addi %fbase, %wi : index\0A            %wv = memref.load %scratch[%si] : memref<768xi32, 6>\0A            memref.store %wv, %front_out[%di] : memref<?xi32>\0A          }\0A        } else {\0A          memref.store %c1_32, %ctrl[%ci9] : memref<?xi32>\0A        }\0A      }\0A      return\0A    }\0A\00"
+
+; @init_kernel template
+@.mg_init_hdr = private unnamed_addr constant [821 x i8] c"    func.func @init_kernel(\0A      %front_a: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_b: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [1, 1, 1]>} {\0A      %scratch = memref.alloca() : memref<768xi32, 6>\0A      %c0_64 = arith.constant 0 : i64\0A      %c0_32 = arith.constant 0 : i32\0A      %lg_idx = arith.constant 767 : index\0A      memref.store %c0_32, %scratch[%lg_idx] : memref<768xi32, 6>\0A\00"
+@.mg_init_emit = private unnamed_addr constant [155 x i8] c"      func.call @aot_emit_gpu(%scratch, %c0_64, %front_a, %visited, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
+@.mg_init_tail1 = private unnamed_addr constant [900 x i8] c"      %ci0 = arith.constant 0 : index\0A      %ci1 = arith.constant 1 : index\0A      %ci2 = arith.constant 2 : index\0A      %ci4 = arith.constant 4 : index\0A      %ci6 = arith.constant 6 : index\0A      %ci7 = arith.constant 7 : index\0A      %c1_32 = arith.constant 1 : i32\0A      %c63 = arith.constant 127 : i32\0A      %c64 = arith.constant 128 : i32\0A      %icnt = memref.load %ctrl[%ci1] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci0] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci1] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci2] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci4] : memref<?xi32>\0A      memref.store %c1_32, %ctrl[%ci6] : memref<?xi32>\0A      %ierr = memref.load %ctrl[%ci7] : memref<?xi32>\0A      %inoerr = arith.cmpi eq, %ierr, %c0_32 : i32\0A      %ipos = arith.cmpi sgt, %icnt, %c0_32 : i32\0A      %igo0 = arith.andi %inoerr, %ipos : i1\0A      %md_lim = arith.constant \00"
+@.mg_init_tail2 = private unnamed_addr constant [532 x i8] c" : i32\0A      %md_z = arith.cmpi eq, %md_lim, %c0_32 : i32\0A      %md_gt = arith.cmpi sgt, %md_lim, %c1_32 : i32\0A      %md_ok = arith.ori %md_z, %md_gt : i1\0A      %igo = arith.andi %igo0, %md_ok : i1\0A      %ip63 = arith.addi %icnt, %c63 : i32\0A      %iwgs = arith.divsi %ip63, %c64 : i32\0A      %igx = arith.select %igo, %iwgs, %c0_32 : i32\0A      memref.store %igx, %indirect[%ci0] : memref<?xi32>\0A      memref.store %c1_32, %indirect[%ci1] : memref<?xi32>\0A      memref.store %c1_32, %indirect[%ci2] : memref<?xi32>\0A      return\0A    }\0A\00"
+
+; @bfs_step_ab / @bfs_step_ba templates
+@.mg_bfs_ab_h = private unnamed_addr constant [587 x i8] c"    func.func @bfs_step_ab(\0A      %front_in: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_out: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [128, 1, 1]>} {\0A\00"
+@.mg_bfs_ba_h = private unnamed_addr constant [587 x i8] c"    func.func @bfs_step_ba(\0A      %front_out: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_in: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [128, 1, 1]>} {\0A\00"
+@.mg_bfs_b1 = private unnamed_addr constant [508 x i8] c"      %bx = gpu.block_id x\0A      %tx = gpu.thread_id x\0A      %bd = gpu.block_dim x\0A      %gm = arith.muli %bx, %bd : index\0A      %gid = arith.addi %gm, %tx : index\0A      %c0_i = arith.constant 0 : index\0A      %c1_i = arith.constant 1 : index\0A      %flen32 = memref.load %ctrl[%c0_i] : memref<?xi32>\0A      %flen = arith.index_cast %flen32 : i32 to index\0A      %inb = arith.cmpi ult, %gid, %flen : index\0A      scf.if %inb {\0A        %scratch = memref.alloca() : memref<768xi32, 6>\0A        %pw = arith.constant \00"
+@.mg_bfs_b2 = private unnamed_addr constant [509 x i8] c" : index\0A        %fbase = arith.muli %gid, %pw : index\0A        scf.for %wi = %c0_i to %pw step %c1_i {\0A          %fi = arith.addi %fbase, %wi : index\0A          %wv = memref.load %front_in[%fi] : memref<?xi32>\0A          memref.store %wv, %scratch[%wi] : memref<768xi32, 6>\0A        }\0A        %c0_32 = arith.constant 0 : i32\0A        %lg_idx = arith.constant 767 : index\0A        memref.store %c0_32, %scratch[%lg_idx] : memref<768xi32, 6>\0A        %c0_64 = arith.constant 0 : i64\0A        %csb_64 = arith.constant \00"
+@.mg_bfs_b3 = private unnamed_addr constant [247 x i8] c" : i64\0A        func.call @aot_next_gpu(%scratch, %c0_64, %csb_64, %front_out, %visited, %ctrl) : (memref<768xi32, 6>, i64, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A        %lgen = memref.load %scratch[%lg_idx] : memref<768xi32, 6>\0A\00"
+@.mg_bfs_dl = private unnamed_addr constant [258 x i8] c"        %is_dl = arith.cmpi eq, %lgen, %c0_32 : i32\0A        scf.if %is_dl {\0A          %c11 = arith.constant 11 : i32\0A          %ci7 = arith.constant 7 : index\0A          %odl = memref.atomic_rmw maxs %c11, %ctrl[%ci7] : (i32, memref<?xi32>) -> i32\0A        }\0A\00"
+@.mg_bfs_b4 = private unnamed_addr constant [479 x i8] c"        %gpos = arith.cmpi sgt, %lgen, %c0_32 : i32\0A        scf.if %gpos {\0A          %bx32 = arith.index_cast %bx : index to i32\0A          %c3 = arith.constant 3 : i32\0A          %c10 = arith.constant 10 : i32\0A          %bm = arith.andi %bx32, %c3 : i32\0A          %gs32 = arith.addi %bm, %c10 : i32\0A          %gsl = arith.index_cast %gs32 : i32 to index\0A          %go = memref.atomic_rmw addi %lgen, %ctrl[%gsl] : (i32, memref<?xi32>) -> i32\0A        }\0A      }\0A      return\0A    }\0A\00"
+
+; @prepare_next_ab / @prepare_next_ba templates
+@.mg_prep_ab_h = private unnamed_addr constant [586 x i8] c"    func.func @prepare_next_ab(\0A      %front_a: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_b: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [1, 1, 1]>} {\0A\00"
+@.mg_prep_ba_h = private unnamed_addr constant [586 x i8] c"    func.func @prepare_next_ba(\0A      %front_a: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_b: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [1, 1, 1]>} {\0A\00"
+@.mg_prep_b1 = private unnamed_addr constant [2525 x i8] c"      %ci0 = arith.constant 0 : index\0A      %ci1 = arith.constant 1 : index\0A      %ci2 = arith.constant 2 : index\0A      %ci3 = arith.constant 3 : index\0A      %ci4 = arith.constant 4 : index\0A      %ci5 = arith.constant 5 : index\0A      %ci6 = arith.constant 6 : index\0A      %ci7 = arith.constant 7 : index\0A      %ci10 = arith.constant 10 : index\0A      %ci11 = arith.constant 11 : index\0A      %ci12 = arith.constant 12 : index\0A      %ci13 = arith.constant 13 : index\0A      %c0_32 = arith.constant 0 : i32\0A      %c1_32 = arith.constant 1 : i32\0A      %c63 = arith.constant 127 : i32\0A      %c64 = arith.constant 128 : i32\0A      %lg0 = memref.load %ctrl[%ci10] : memref<?xi32>\0A      %lg1 = memref.load %ctrl[%ci11] : memref<?xi32>\0A      %lg2 = memref.load %ctrl[%ci12] : memref<?xi32>\0A      %lg3 = memref.load %ctrl[%ci13] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci10] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci11] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci12] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci13] : memref<?xi32>\0A      %lg01 = arith.addi %lg0, %lg1 : i32\0A      %lg23 = arith.addi %lg2, %lg3 : i32\0A      %lgen = arith.addi %lg01, %lg23 : i32\0A      %glo = memref.load %ctrl[%ci4] : memref<?xi32>\0A      %glo2 = arith.addi %glo, %lgen : i32\0A      memref.store %glo2, %ctrl[%ci4] : memref<?xi32>\0A      %gcar = arith.cmpi ult, %glo2, %glo : i32\0A      scf.if %gcar {\0A        %ghi = memref.load %ctrl[%ci5] : memref<?xi32>\0A        %ghi2 = arith.addi %ghi, %c1_32 : i32\0A        memref.store %ghi2, %ctrl[%ci5] : memref<?xi32>\0A      }\0A      %n = memref.load %ctrl[%ci1] : memref<?xi32>\0A      memref.store %n, %ctrl[%ci0] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci1] : memref<?xi32>\0A      %err = memref.load %ctrl[%ci7] : memref<?xi32>\0A      %noerr = arith.cmpi eq, %err, %c0_32 : i32\0A      %hasn = arith.cmpi sgt, %n, %c0_32 : i32\0A      %go = arith.andi %noerr, %hasn : i1\0A      scf.if %go {\0A        %dlo = memref.load %ctrl[%ci2] : memref<?xi32>\0A        %dlo2 = arith.addi %dlo, %n : i32\0A        memref.store %dlo2, %ctrl[%ci2] : memref<?xi32>\0A        %dcar = arith.cmpi ult, %dlo2, %dlo : i32\0A        scf.if %dcar {\0A          %dhi = memref.load %ctrl[%ci3] : memref<?xi32>\0A          %dhi2 = arith.addi %dhi, %c1_32 : i32\0A          memref.store %dhi2, %ctrl[%ci3] : memref<?xi32>\0A        }\0A        %dep = memref.load %ctrl[%ci6] : memref<?xi32>\0A        %dep2 = arith.addi %dep, %c1_32 : i32\0A        memref.store %dep2, %ctrl[%ci6] : memref<?xi32>\0A        %md_lim = arith.constant \00"
+@.mg_prep_b2 = private unnamed_addr constant [583 x i8] c" : i32\0A        %md_z = arith.cmpi eq, %md_lim, %c0_32 : i32\0A        %md_ok = arith.cmpi slt, %dep2, %md_lim : i32\0A        %keep = arith.ori %md_z, %md_ok : i1\0A        %np63 = arith.addi %n, %c63 : i32\0A        %wgs0 = arith.divsi %np63, %c64 : i32\0A        %wgs = arith.select %keep, %wgs0, %c0_32 : i32\0A        memref.store %wgs, %indirect[%ci0] : memref<?xi32>\0A      } else {\0A        memref.store %c0_32, %indirect[%ci0] : memref<?xi32>\0A      }\0A      memref.store %c1_32, %indirect[%ci1] : memref<?xi32>\0A      memref.store %c1_32, %indirect[%ci2] : memref<?xi32>\0A      return\0A    }\0A\00"
+
+define i32 @aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %sym_perms, i64 %num_perms, i32 %check_deadlock, i64 %max_depth, ptr %out_path) {
+entry:
+  %cg = alloca %AotCg, align 8
+  call ptr @rt_memset(ptr %cg, i8 0, i64 184)
+  %out_buf = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 0
+  call i32 @buf_init(ptr %out_buf, i64 131072)
+
+  %p_ar = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 1
+  store ptr %perm_arena, ptr %p_ar, align 8
+  %p_md = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 2
+  store ptr %mod, ptr %p_md, align 8
+  %p_cf = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 3
+  store ptr %cfg, ptr %p_cf, align 8
+  %p_nr0 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 4
+  store i64 1, ptr %p_nr0, align 8
+  %p_nl0 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 5
+  store i64 1, ptr %p_nl0, align 8
+  %p_mm = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 19
+  store i32 1, ptr %p_mm, align 4
+  %p_sw = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 20
+  store i32 1024, ptr %p_sw, align 4
+
+  %nv_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 1
+  %nv = load i32, ptr %nv_p, align 4
+  %nv64 = sext i32 %nv to i64
+  %p_nv = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 7
+  store i32 %nv, ptr %p_nv, align 4
+  %nv_ok = icmp sgt i32 %nv, 0
+  br i1 %nv_ok, label %alloc_arrs, label %fail_ret
+
+alloc_arrs:
+  %vt_bytes = shl i64 %nv64, 3
+  %vt = call ptr @arena_alloc(ptr %perm_arena, i64 %vt_bytes)
+  call ptr @rt_memset(ptr %vt, i8 0, i64 %vt_bytes)
+  %vo = call ptr @arena_alloc(ptr %perm_arena, i64 %vt_bytes)
+  %msyms = call ptr @arena_alloc(ptr %perm_arena, i64 1024)
+  %cstk = call ptr @arena_alloc(ptr %perm_arena, i64 1536)
+  %p_vt = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 8
+  store ptr %vt, ptr %p_vt, align 8
+  %p_vo = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 9
+  store ptr %vo, ptr %p_vo, align 8
+  %p_ms = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 11
+  store ptr %msyms, ptr %p_ms, align 8
+  %p_cs = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 16
+  store ptr %cstk, ptr %p_cs, align 8
+
+  %il_len_p = getelementptr inbounds %StateList, ptr %init_list, i32 0, i32 1
+  %il_len = load i64, ptr %il_len_p, align 8
+  %il_ok = icmp sgt i64 %il_len, 0
+  br i1 %il_ok, label %scan_invs, label %fail_ret
+
+scan_invs:
+  %invs_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 4
+  %ninvs_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
+  %invs = load ptr, ptr %invs_p, align 8
+  %ninvs = load i64, ptr %ninvs_p, align 8
+  br label %si_loop
+
+si_loop:
+  %sii = phi i64 [ 0, %scan_invs ], [ %sii1, %si_next ]
+  %sid = icmp sge i64 %sii, %ninvs
+  br i1 %sid, label %fill_fb, label %si_body
+
+si_body:
+  %isp = getelementptr inbounds i32, ptr %invs, i64 %sii
+  %isym = load i32, ptr %isp, align 4
+  %iod = call ptr @module_find_op(ptr %mod, i32 %isym)
+  %iok = icmp ne ptr %iod, null
+  br i1 %iok, label %si_scan, label %si_next
+si_scan:
+  %iob_p = getelementptr inbounds %AstNode, ptr %iod, i32 0, i32 5
+  %iob = load ptr, ptr %iob_p, align 8
+  call void @ac_scan_typeok_node(ptr %cg, ptr %iob, i32 0)
+  br label %si_next
+si_next:
+  %sii1 = add i64 %sii, 1
+  br label %si_loop
+
+fill_fb:
+  %il_it_p = getelementptr inbounds %StateList, ptr %init_list, i32 0, i32 0
+  %il_it = load ptr, ptr %il_it_p, align 8
+  %st0 = load ptr, ptr %il_it, align 8
+  %st0_vp = getelementptr inbounds %State, ptr %st0, i32 0, i32 0
+  %st0_vals = load ptr, ptr %st0_vp, align 8
+  br label %fb_loop
+
+fb_loop:
+  %vi = phi i64 [ 0, %fill_fb ], [ %vi1, %fb_store ]
+  %cur_off = phi i64 [ 0, %fill_fb ], [ %nxt_off, %fb_store ]
+  %vd = icmp sge i64 %vi, %nv64
+  br i1 %vd, label %schema_done, label %fb_body
+
+fb_body:
+  %vtp = getelementptr inbounds ptr, ptr %vt, i64 %vi
+  %vty0 = load ptr, ptr %vtp, align 8
+  %has_ty = icmp ne ptr %vty0, null
+  br i1 %has_ty, label %fb_store, label %fb_infer
+
+fb_infer:
+  %ivp = getelementptr inbounds ptr, ptr %st0_vals, i64 %vi
+  %iv0 = load ptr, ptr %ivp, align 8
+  %vty1 = call ptr @ac_type_from_val(ptr %cg, ptr %iv0)
+  %ok1 = icmp ne ptr %vty1, null
+  br i1 %ok1, label %fb_set, label %fail_ret
+
+fb_set:
+  store ptr %vty1, ptr %vtp, align 8
+  br label %fb_store
+
+fb_store:
+  %vty = phi ptr [ %vty0, %fb_body ], [ %vty1, %fb_set ]
+  %vop = getelementptr inbounds i64, ptr %vo, i64 %vi
+  store i64 %cur_off, ptr %vop, align 8
+  %vsb_p = getelementptr inbounds %AotType, ptr %vty, i32 0, i32 2
+  %vsb = load i64, ptr %vsb_p, align 8
+  %nxt_off = add i64 %cur_off, %vsb
+  %vi1 = add i64 %vi, 1
+  br label %fb_loop
+
+schema_done:
+  %sb7 = add i64 %cur_off, 7
+  %sb_pad = and i64 %sb7, -8
+  %sb_z = icmp eq i64 %sb_pad, 0
+  %state_bytes = select i1 %sb_z, i64 8, i64 %sb_pad
+  %sb_big = icmp sgt i64 %state_bytes, 512
+  br i1 %sb_big, label %fail_ret, label %setup_meta
+
+setup_meta:
+  %p_sb = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 10
+  store i64 %state_bytes, ptr %p_sb, align 8
+  %packed_words = lshr i64 %state_bytes, 2
+  %nwords64 = lshr i64 %state_bytes, 3
+  ; Size GPU hash table & frontier based on state_bytes (>= 64 B -> 2^28 = 1 GiB + 12M frontier; < 64 B -> 2^24 = 64 MB + 2M frontier)
+  %is_lg = icmp sge i64 %state_bytes, 64
+  %vis_words = select i1 %is_lg, i64 268435456, i64 16777216
+  %hmask = sub i64 %vis_words, 1
+  %max_front = select i1 %is_lg, i64 12000000, i64 2000000
+  %has_inv_b = icmp sgt i64 %ninvs, 0
+  %has_inv_i = select i1 %has_inv_b, i64 1, i64 0
+  %cdl64 = sext i32 %check_deadlock to i64
+
+  ; Emit IRONTLA_GPU_META header line
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta1)
+  call void @ac_i64(ptr %cg, i64 %nv64)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta2)
+  call void @ac_i64(ptr %cg, i64 %packed_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta3)
+  call void @ac_i64(ptr %cg, i64 %vis_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta4)
+  call void @ac_i64(ptr %cg, i64 %max_front)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta5)
+  call void @ac_i64(ptr %cg, i64 %has_inv_i)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta6)
+  call void @ac_i64(ptr %cg, i64 %cdl64)
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta7)
+  %vars_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
+  %vars = load ptr, ptr %vars_p, align 8
+  br label %vn_loop
+
+vn_loop:
+  %vni = phi i64 [ 0, %setup_meta ], [ %vni1, %vn_next ]
+  %vnd = icmp sge i64 %vni, %nv64
+  br i1 %vnd, label %vn_done, label %vn_body
+vn_body:
+  %vn_c = icmp sgt i64 %vni, 0
+  br i1 %vn_c, label %vn_comma, label %vn_put
+vn_comma:
+  call void @ac_ch(ptr %cg, i8 44)
+  br label %vn_put
+vn_put:
+  %vsp = getelementptr inbounds i32, ptr %vars, i64 %vni
+  %vsym = load i32, ptr %vsp, align 4
+  %vn_len_p = alloca i64, align 8
+  %vn_str = call ptr @intern_get_str(i32 %vsym, ptr %vn_len_p)
+  %vn_len = load i64, ptr %vn_len_p, align 8
+  call void @ac_put(ptr %cg, ptr %vn_str, i64 %vn_len)
+  br label %vn_next
+vn_next:
+  %vni1 = add i64 %vni, 1
+  br label %vn_loop
+
+vn_done:
+  br i1 %has_inv_b, label %in_hdr, label %meta_nl
+in_hdr:
+  call void @ac_cstr(ptr %cg, ptr @.mg_meta8)
+  br label %in_loop
+in_loop:
+  %ini = phi i64 [ 0, %in_hdr ], [ %ini1, %in_next ]
+  %ind = icmp sge i64 %ini, %ninvs
+  br i1 %ind, label %meta_nl, label %in_body
+in_body:
+  %in_c = icmp sgt i64 %ini, 0
+  br i1 %in_c, label %in_comma, label %in_put
+in_comma:
+  call void @ac_ch(ptr %cg, i8 44)
+  br label %in_put
+in_put:
+  %isp2 = getelementptr inbounds i32, ptr %invs, i64 %ini
+  %isym2 = load i32, ptr %isp2, align 4
+  %in_len_p = alloca i64, align 8
+  %in_str = call ptr @intern_get_str(i32 %isym2, ptr %in_len_p)
+  %in_len = load i64, ptr %in_len_p, align 8
+  call void @ac_put(ptr %cg, ptr %in_str, i64 %in_len)
+  br label %in_next
+in_next:
+  %ini1 = add i64 %ini, 1
+  br label %in_loop
+
+meta_nl:
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.mg_mod_hdr)
+
+  ; Partition %scratch (384 words = 1536 B): [0..2*sb) cur/nxt, [2*sb..1024) next, [1024..1280) hash, [1280..1528) invs, word 383 = local_gen
+  %p_sc = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
+  store i64 2304, ptr %p_sc, align 8
+
+  ; 1. Emit @aot_hash_raw_gpu(%scratch, %cur: i64) -> i64
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_hraw)
+  %r_h0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  br label %hw_loop
+
+hw_loop:
+  %hwi = phi i64 [ 0, %meta_nl ], [ %hwi1, %hw_body ]
+  %r_h = phi i64 [ %r_h0, %meta_nl ], [ %r_h3, %hw_body ]
+  %hwd = icmp sge i64 %hwi, %nwords64
+  br i1 %hwd, label %hw_done, label %hw_body
+hw_body:
+  %hwoff = shl i64 %hwi, 3
+  %hwp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %hwoff)
+  %r_w = call i64 @ac_emit_load_i64(ptr %cg, i64 %hwp)
+  %r_h1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h, i64 %r_w)
+  %r_h2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -4658895280553007687)
+  %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_h2, i64 31)
+  %r_h3 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_sh)
+  %hwi1 = add i64 %hwi, 1
+  br label %hw_loop
+hw_done:
+  call void @ac_cstr(ptr %cg, ptr @.mg_ret_i64)
+  call void @ac_reg(ptr %cg, i64 %r_h)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_end)
+
+  ; 2. Emit @aot_hash_gpu(%scratch, %cur: i64) -> i64 (with SYMMETRY canonicalization!)
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_hash)
+  %r_hb = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_hb)
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_hr1)
+  call void @ac_reg(ptr %cg, i64 -1)
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_hr2)
+  %has_sym = icmp sgt i64 %num_perms, 1
+  br i1 %has_sym, label %sym_init, label %sym_ret
+
+sym_init:
+  %perm_tmp = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %state_bytes)
+  call void @ac_emit_memcpy(ptr %cg, i64 %perm_tmp, i64 -1, i64 %state_bytes)
+  %plut = call ptr @arena_alloc(ptr %perm_arena, i64 1024)
+  br label %sym_loop
+
+sym_loop:
+  %pi = phi i64 [ 1, %sym_init ], [ %pi1, %sym_next ]
+  %r_best = phi i64 [ %r_hb, %sym_init ], [ %r_min, %sym_next ]
+  %pd = icmp sge i64 %pi, %num_perms
+  br i1 %pd, label %sym_ret, label %sym_body
+
+sym_body:
+  %pp = getelementptr inbounds ptr, ptr %sym_perms, i64 %pi
+  %pv = load ptr, ptr %pp, align 8
+  call void @ac_build_perm_lut(ptr %cg, ptr %pv, ptr %plut)
+  br label %sv_loop
+
+sv_loop:
+  %svi = phi i64 [ 0, %sym_body ], [ %svi1, %sv_body ]
+  %svd = icmp sge i64 %svi, %nv64
+  br i1 %svd, label %sv_done, label %sv_body
+sv_body:
+  %sv_tp = getelementptr inbounds ptr, ptr %vt, i64 %svi
+  %sv_ty = load ptr, ptr %sv_tp, align 8
+  %sv_op = getelementptr inbounds i64, ptr %vo, i64 %svi
+  %sv_off = load i64, ptr %sv_op, align 8
+  %sv_sp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %sv_off)
+  %sv_dp = call i64 @ac_emit_gep_off(ptr %cg, i64 %perm_tmp, i64 %sv_off)
+  call void @ac_emit_permute_type(ptr %cg, ptr %sv_ty, i64 %sv_sp, i64 %sv_dp, ptr %plut)
+  %svi1 = add i64 %svi, 1
+  br label %sv_loop
+
+sv_done:
+  %r_hp = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_hp)
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_hr1)
+  call void @ac_reg(ptr %cg, i64 %perm_tmp)
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_hr2)
+  %r_lt = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_lt)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.mg_ult_cmp)
+  call void @ac_reg(ptr %cg, i64 %r_hp)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %r_best)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  %r_min = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_min)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_select)
+  call void @ac_reg(ptr %cg, i64 %r_lt)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %r_hp)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %r_best)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  br label %sym_next
+
+sym_next:
+  %pi1 = add i64 %pi, 1
+  br label %sym_loop
+
+sym_ret:
+  %r_hfin = phi i64 [ %r_hb, %hw_done ], [ %r_best, %sym_loop ]
+  call void @ac_cstr(ptr %cg, ptr @.mg_ret_i64)
+  call void @ac_reg(ptr %cg, i64 %r_hfin)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_end)
+
+  ; 3. Emit @aot_check_invs_gpu(%scratch, %cur: i64) -> i64 (if ninvs > 0)
+  br i1 %has_inv_b, label %emit_invs, label %emit_emit_fn
+
+emit_invs:
+  %p_cr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14
+  store i64 -1, ptr %p_cr, align 8
+  store i64 2560, ptr %p_sc, align 8
+  %sc_inv_base = load i64, ptr %p_sc, align 8
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_invs)
+  br label %iv_loop
+
+iv_loop:
+  %ivi = phi i64 [ 0, %emit_invs ], [ %ivi1, %iv_next ]
+  %ivd = icmp sge i64 %ivi, %ninvs
+  br i1 %ivd, label %iv_pass, label %iv_body
+
+iv_body:
+  %iv_sp = getelementptr inbounds i32, ptr %invs, i64 %ivi
+  %iv_sym = load i32, ptr %iv_sp, align 4
+  %iv_od = call ptr @module_find_op(ptr %mod, i32 %iv_sym)
+  %iv_ok = icmp ne ptr %iv_od, null
+  br i1 %iv_ok, label %iv_comp, label %iv_next
+
+iv_comp:
+  store i64 %sc_inv_base, ptr %p_sc, align 8
+  %iv_bp = getelementptr inbounds %AstNode, ptr %iv_od, i32 0, i32 5
+  %iv_bd = load ptr, ptr %iv_bp, align 8
+  %iv_v = alloca %CgVal, align 8
+  call void @ac_compile_expr(ptr %cg, ptr null, ptr %iv_bd, ptr null, ptr %iv_v)
+  %iv_r = call i64 @ac_val_to_i64(ptr %cg, ptr %iv_v, ptr null)
+  %l_ok = call i64 @ac_new_lbl(ptr %cg)
+  %l_fl = call i64 @ac_new_lbl(ptr %cg)
+  call void @ac_emit_cbr(ptr %cg, i64 %iv_r, i64 %l_ok, i64 %l_fl)
+  call void @ac_lbl_def(ptr %cg, i64 %l_fl)
+  %idx1 = add i64 %ivi, 1
+  %r_fidx = call i64 @ac_emit_const_i64(ptr %cg, i64 %idx1)
+  call void @ac_cstr(ptr %cg, ptr @.mg_ret_i64)
+  call void @ac_reg(ptr %cg, i64 %r_fidx)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  call void @ac_lbl_def(ptr %cg, i64 %l_ok)
+  br label %iv_next
+
+iv_next:
+  %ivi1 = add i64 %ivi, 1
+  br label %iv_loop
+
+iv_pass:
+  %r_z0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  call void @ac_cstr(ptr %cg, ptr @.mg_ret_i64)
+  call void @ac_reg(ptr %cg, i64 %r_z0)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_end)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_inv)
+  br label %emit_emit_fn
+
+emit_emit_fn:
+  ; 4. Emit @aot_emit_gpu(%scratch, %nxt, %front_out, %visited, %ctrl) — invariants checked ONCE at pop!
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_a)
+  call void @ac_i64(ptr %cg, i64 %hmask)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_b)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_c1)
+  call void @ac_i64(ptr %cg, i64 %max_front)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_c2)
+  call void @ac_i64(ptr %cg, i64 %packed_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_c3)
+
+  ; 5. Emit @aot_next_gpu(%scratch, %cur, %nxt, %front_out, %visited, %ctrl)
+  %sb2_n = shl i64 %state_bytes, 1
+  store i64 %sb2_n, ptr %p_sc, align 8
+  %p_cr2 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14
+  %p_nr2 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 15
+  %p_ct2 = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 17
+  store i64 -1, ptr %p_cr2, align 8
+  store i64 -2, ptr %p_nr2, align 8
+  store i32 0, ptr %p_ct2, align 4
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_next)
+  call void @ac_emit_memcpy(ptr %cg, i64 -2, i64 -1, i64 %state_bytes)
+  call void @ac_compile_action(ptr %cg, ptr null, ptr %next_node)
+  call void @ac_cstr(ptr %cg, ptr @.mg_ret_v)
+  call void @ac_cstr(ptr %cg, ptr @.mg_fn_end)
+
+  ; Check if compilation failed at any point
+  %is_fl = call i1 @ac_failed(ptr %cg)
+  br i1 %is_fl, label %fail_ret, label %emit_init_k
+
+emit_init_k:
+  ; 6. Emit @init_kernel with packed initial states as i32 words
+  call void @ac_cstr(ptr %cg, ptr @.mg_init_hdr)
+  %raw_st = call ptr @arena_alloc(ptr %perm_arena, i64 %state_bytes)
+  br label %is_loop
+
+is_loop:
+  %isi = phi i64 [ 0, %emit_init_k ], [ %isi1, %is_next ]
+  %isd = icmp sge i64 %isi, %il_len
+  br i1 %isd, label %init_tail, label %is_body
+
+is_body:
+  call ptr @rt_memset(ptr %raw_st, i8 0, i64 %state_bytes)
+  %stp = getelementptr inbounds ptr, ptr %il_it, i64 %isi
+  %st = load ptr, ptr %stp, align 8
+  %st_vp = getelementptr inbounds %State, ptr %st, i32 0, i32 0
+  %st_vals = load ptr, ptr %st_vp, align 8
+  br label %pk_loop
+
+pk_loop:
+  %pki = phi i64 [ 0, %is_body ], [ %pki1, %pk_next ]
+  %pkd = icmp sge i64 %pki, %nv64
+  br i1 %pkd, label %st_words, label %pk_body
+pk_body:
+  %pk_vtp = getelementptr inbounds ptr, ptr %vt, i64 %pki
+  %pk_vty = load ptr, ptr %pk_vtp, align 8
+  %pk_vop = getelementptr inbounds i64, ptr %vo, i64 %pki
+  %pk_off = load i64, ptr %pk_vop, align 8
+  %pk_vp = getelementptr inbounds ptr, ptr %st_vals, i64 %pki
+  %pk_v = load ptr, ptr %pk_vp, align 8
+  %pk_dst = getelementptr inbounds i8, ptr %raw_st, i64 %pk_off
+  %pk_rc = call i32 @ac_pack_val(ptr %cg, ptr %pk_vty, ptr %pk_v, ptr %pk_dst)
+  %pk_ok = icmp ne i32 %pk_rc, 0
+  br i1 %pk_ok, label %pk_next, label %fail_ret
+pk_next:
+  %pki1 = add i64 %pki, 1
+  br label %pk_loop
+
+st_words:
+  br label %sw_loop
+sw_loop:
+  %swi = phi i64 [ 0, %st_words ], [ %swi1, %sw_body ]
+  %swd = icmp sge i64 %swi, %packed_words
+  br i1 %swd, label %is_emit, label %sw_body
+sw_body:
+  %wp = getelementptr inbounds i32, ptr %raw_st, i64 %swi
+  %wv32 = load i32, ptr %wp, align 4
+  %wv64 = sext i32 %wv32 to i64
+  %rc_v = call i64 @ac_mlir_const_i32(ptr %cg, i64 %wv64)
+  %rc_i = call i64 @ac_mlir_const_idx(ptr %cg, i64 %swi)
+  call void @ac_mlir_store_word(ptr %cg, i64 %rc_i, i64 %rc_v)
+  %swi1 = add i64 %swi, 1
+  br label %sw_loop
+
+is_emit:
+  br i1 %has_inv_b, label %is_inv_y, label %is_inv_n
+is_inv_y:
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_inv)
+  br label %is_inv_n
+is_inv_n:
+  call void @ac_cstr(ptr %cg, ptr @.mg_init_emit)
+  br label %is_next
+
+is_next:
+  %isi1 = add i64 %isi, 1
+  br label %is_loop
+
+init_tail:
+  call void @ac_cstr(ptr %cg, ptr @.mg_init_tail1)
+  call void @ac_i64(ptr %cg, i64 %max_depth)
+  call void @ac_cstr(ptr %cg, ptr @.mg_init_tail2)
+
+  ; 7. Emit @bfs_step_ab and @bfs_step_ba (check invariants ONCE per popped state!)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_ab_h)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b1)
+  call void @ac_i64(ptr %cg, i64 %packed_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b2)
+  call void @ac_i64(ptr %cg, i64 %state_bytes)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b3)
+  br i1 %has_inv_b, label %ab_inv, label %ab_inv_d
+ab_inv:
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_inv)
+  br label %ab_inv_d
+ab_inv_d:
+  %cdl_b = icmp ne i32 %check_deadlock, 0
+  br i1 %cdl_b, label %ab_dl, label %ab_end
+ab_dl:
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_dl)
+  br label %ab_end
+ab_end:
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b4)
+
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_ba_h)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b1)
+  call void @ac_i64(ptr %cg, i64 %packed_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b2)
+  call void @ac_i64(ptr %cg, i64 %state_bytes)
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b3)
+  br i1 %has_inv_b, label %ba_inv, label %ba_inv_d
+ba_inv:
+  call void @ac_cstr(ptr %cg, ptr @.mg_call_inv)
+  br label %ba_inv_d
+ba_inv_d:
+  br i1 %cdl_b, label %ba_dl, label %ba_end
+ba_dl:
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_dl)
+  br label %ba_end
+ba_end:
+  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b4)
+
+  ; 8. Emit @prepare_next_ab and @prepare_next_ba
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_ab_h)
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b1)
+  call void @ac_i64(ptr %cg, i64 %max_depth)
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b2)
+
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_ba_h)
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b1)
+  call void @ac_i64(ptr %cg, i64 %max_depth)
+  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b2)
+
+  call void @ac_cstr(ptr %cg, ptr @.mg_mod_end)
+
+  ; 9. Write emitted .mlir buffer to out_path
+  %fd = call i32 @sys_open(ptr %out_path, i32 1537, i32 420)
+  %fd_ok = icmp sge i32 %fd, 0
+  br i1 %fd_ok, label %do_write, label %fail_ret
+
+do_write:
+  %bd_p = getelementptr inbounds %Buf, ptr %out_buf, i32 0, i32 0
+  %bl_p = getelementptr inbounds %Buf, ptr %out_buf, i32 0, i32 1
+  %bdata = load ptr, ptr %bd_p, align 8
+  %blen = load i64, ptr %bl_p, align 8
+  call i64 @sys_write(i32 %fd, ptr %bdata, i64 %blen)
+  call i32 @sys_close(i32 %fd)
+  call void @buf_free(ptr %out_buf)
+  ret i32 0
+
+fail_ret:
+  call void @buf_free(ptr %out_buf)
+  ret i32 -1
+}
