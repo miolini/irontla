@@ -11,6 +11,7 @@
 #   x86_64-windows             -> build/irontla-x86_64-windows.obj (Win64 COFF, x86-64-v3 AVX2/BMI2/POPCNT, 0 CRT)
 
 TARGET     ?= arm64-darwin
+VERSION    := $(strip $(shell cat VERSION))
 
 CLANG      ?= /usr/bin/clang
 LLVM_BIN   ?= /opt/homebrew/opt/llvm/bin
@@ -180,6 +181,11 @@ gpu: $(GPU_RUNNER)
 
 test-gpu-corpus: $(BIN)
 	bash tests/test_gpu_corpus.sh
+
+check-version:
+	@grep -q "IronTLA $(VERSION) " src/main.ll || { echo "ERROR: src/main.ll @.str_version does not match VERSION ($(VERSION))"; exit 1; }
+	@grep -q "version-v$(VERSION)" README.md || { echo "ERROR: README.md badge does not match VERSION ($(VERSION))"; exit 1; }
+	@echo "Version check OK: v$(VERSION)"
 
 clean:
 	rm -rf $(BUILD_DIR)

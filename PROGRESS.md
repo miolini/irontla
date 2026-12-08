@@ -1,6 +1,10 @@
 # IronTLA Progress
 
-Updated December 8, 2026.
+Current version: `v0.2.0` (updated December 8, 2026).
+
+## Semantic Versioning (`v0.2.0`) (December 8, 2026)
+
+- Added canonical root `VERSION` file (`0.2.0`), bumped `@.str_version` in `src/main.ll` to `IronTLA 0.2.0 (TLC2 Version 2.19 compatible)`, added `v0.2.0` badge to `README.md`, added `make check-version` sync guard in `Makefile`, and documented the minor-version-bump policy in `AGENTS.md` (Rule 6).
 
 ## Ultra-Large 1B+ State Model Checking Engine (`--compact`, `--fp-bits`, `--spill`, `madvise` Reclamation, Live Progress) — 1.00 Billion Distinct States in `18.93s` (`158.3M states/s`, `8.63 GB` RSS) (December 8, 2026)
 
