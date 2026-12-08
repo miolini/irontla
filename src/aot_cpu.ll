@@ -6659,6 +6659,7 @@ ag_dyn:
 ; =============================================================================
 ; Part 6: Hash + Symmetry Canonicalizer, Invariants, Init States, & Top-Level
 ; =============================================================================
+@.s_decl_dm = private unnamed_addr constant [44 x i8]  c"declare void @aot_set_dirty_mask(ptr, i64)\0A\00"
 @.s_mod_hdr = private unnamed_addr constant [280 x i8] c"; IronTLA AOT-Compiled Native CPU Model Checker\0A\0Adeclare void @aot_bfs_emit(ptr, ptr)\0Adeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\0Adeclare i64 @llvm.ctpop.i64(i64)\0Adeclare i64 @llvm.cttz.i64(i64, i1)\0Adeclare i64 @llvm.ctlz.i64(i64, i1)\0A\0A@AOT_STATE_BYTES = constant i64 \00"
 @.s_chk_dl  = private unnamed_addr constant [37 x i8]  c"\0A@AOT_CHECK_DEADLOCK = constant i32 \00"
 @.s_init_g1 = private unnamed_addr constant [17 x i8]  c"@AOT_INIT_STATE_\00"
@@ -6673,7 +6674,7 @@ ag_dyn:
 @.s_hraw_s0 = private unnamed_addr constant [41 x i8]  c"  %h0 = add i64 0, -7046029254386353131\0A\00"
 @.s_h_ret   = private unnamed_addr constant [11 x i8]  c"  ret i64 \00"
 @.s_rbrace  = private unnamed_addr constant [5 x i8]   c"\0A}\0A\0A\00"
-@.s_hstate1 = private unnamed_addr constant [47 x i8]  c"define i64 @aot_hash_state(ptr %cur) {\0Aentry:\0A\00"
+@.s_hstate1 = private unnamed_addr constant [60 x i8]  c"define i64 @aot_hash_state(ptr %cur) alwaysinline {\0Aentry:\0A\00"
 @.s_hcall1  = private unnamed_addr constant [28 x i8]  c"call i64 @aot_hash_raw(ptr \00"
 @.s_ult_min = private unnamed_addr constant [14 x i8]  c"icmp ult i64 \00"
 
@@ -6687,12 +6688,258 @@ ag_dyn:
 @.s_inv_sw4 = private unnamed_addr constant [33 x i8]  c"  ]\0Aunk:\0A  ret ptr @AOT_INV_UNK\0A\00"
 @.s_inv_ret1= private unnamed_addr constant [3 x i8]   c"in\00"
 @.s_inv_ret2= private unnamed_addr constant [24 x i8]  c":\0A  ret ptr @AOT_INV_N_\00"
-@.s_chk_inv1= private unnamed_addr constant [53 x i8]  c"define i32 @aot_check_invariants(ptr %cur) {\0Aentry:\0A\00"
+@.s_chk_inv1= private unnamed_addr constant [70 x i8]  c"define i32 @aot_check_invariants_mask(ptr %cur, i64 %dmask) {\0Aentry:\0A\00"
+@.s_chk_wrp = private unnamed_addr constant [130 x i8] c"define i32 @aot_check_invariants(ptr %cur) {\0Aentry:\0A  %r = call i32 @aot_check_invariants_mask(ptr %cur, i64 -1)\0A  ret i32 %r\0A}\0A\0A\00"
+@.s_and_dm  = private unnamed_addr constant [20 x i8]  c" = and i64 %dmask, \00"
+@.s_dm_call1= private unnamed_addr constant [47 x i8]  c"  call void @aot_set_dirty_mask(ptr %ctx, i64 \00"
 @.s_ret_i32 = private unnamed_addr constant [11 x i8]  c"  ret i32 \00"
 
 @.s_exp_fn1 = private unnamed_addr constant [60 x i8]  c"define void @aot_expand_state(ptr %cur, ptr %ctx) {\0Aentry:\0A\00"
 @.s_exp_nxt1= private unnamed_addr constant [18 x i8]  c"  %nxt = alloca [\00"
 @.s_exp_nxt2= private unnamed_addr constant [17 x i8]  c" x i8], align 8\0A\00"
+
+; Static read-set bitmask of state variables (bits 0..63) referenced by an AST expression.
+; Returns -1 if depth > 12 or module has > 64 variables (conservative: always check).
+define internal i64 @ac_ast_var_reads(ptr %mod, ptr %node, i32 %depth) {
+entry:
+  %is_null = icmp eq ptr %node, null
+  br i1 %is_null, label %ret0, label %chk_dep
+chk_dep:
+  %too_deep = icmp sgt i32 %depth, 12
+  br i1 %too_deep, label %ret_all, label %chk_nv
+chk_nv:
+  %nvp = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
+  %nv = load i32, ptr %nvp, align 4
+  %too_many = icmp sgt i32 %nv, 64
+  br i1 %too_many, label %ret_all, label %dispatch
+dispatch:
+  %d1 = add i32 %depth, 1
+  %kp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %k = load i32, ptr %kp, align 4
+  %is_id = icmp eq i32 %k, 4
+  br i1 %is_id, label %do_id, label %chk_call
+do_id:
+  %sp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %sp, align 4
+  %vi = call i32 @module_find_var(ptr %mod, i32 %sym)
+  %is_v = icmp sge i32 %vi, 0
+  br i1 %is_v, label %ret_bit, label %try_op0
+ret_bit:
+  %vi64 = zext i32 %vi to i64
+  %bit = shl i64 1, %vi64
+  ret i64 %bit
+try_op0:
+  %od = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %has_od = icmp ne ptr %od, null
+  br i1 %has_od, label %walk_od, label %ret0
+walk_od:
+  %odb_p = getelementptr inbounds %AstNode, ptr %od, i32 0, i32 5
+  %odb = load ptr, ptr %odb_p, align 8
+  %rm_od = call i64 @ac_ast_var_reads(ptr %mod, ptr %odb, i32 %d1)
+  ret i64 %rm_od
+chk_call:
+  %is_call = icmp eq i32 %k, 40
+  br i1 %is_call, label %do_call, label %walk_children
+do_call:
+  %csp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %csym = load i32, ptr %csp, align 4
+  %cod = call ptr @module_find_op(ptr %mod, i32 %csym)
+  %has_cod = icmp ne ptr %cod, null
+  br i1 %has_cod, label %walk_cod, label %walk_children
+walk_cod:
+  %codb_p = getelementptr inbounds %AstNode, ptr %cod, i32 0, i32 5
+  %codb = load ptr, ptr %codb_p, align 8
+  %m_cod = call i64 @ac_ast_var_reads(ptr %mod, ptr %codb, i32 %d1)
+  br label %walk_children_with
+walk_children:
+  br label %walk_children_with
+walk_children_with:
+  %m0 = phi i64 [ %m_cod, %walk_cod ], [ 0, %walk_children ]
+  %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %c0p, align 8
+  %c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %c1p, align 8
+  %c2p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %c2p, align 8
+  %r0 = call i64 @ac_ast_var_reads(ptr %mod, ptr %c0, i32 %d1)
+  %r1 = call i64 @ac_ast_var_reads(ptr %mod, ptr %c1, i32 %d1)
+  %r2 = call i64 @ac_ast_var_reads(ptr %mod, ptr %c2, i32 %d1)
+  %m1 = or i64 %m0, %r0
+  %m2 = or i64 %m1, %r1
+  %m3 = or i64 %m2, %r2
+  ; Walk items[] only for AST kinds whose items are %AstNode* pointers
+  %it_ok1 = icmp eq i32 %k, 13
+  %it_ok2 = icmp eq i32 %k, 14
+  %it_ok3 = icmp eq i32 %k, 20
+  %it_ok4 = icmp eq i32 %k, 21
+  %it_ok5 = icmp eq i32 %k, 30
+  %it_ok6 = icmp eq i32 %k, 40
+  %it_ok7 = icmp eq i32 %k, 44
+  %o12 = or i1 %it_ok1, %it_ok2
+  %o34 = or i1 %it_ok3, %it_ok4
+  %o56 = or i1 %it_ok5, %it_ok6
+  %o14 = or i1 %o12, %o34
+  %o57 = or i1 %o56, %it_ok7
+  %walk_it = or i1 %o14, %o57
+  br i1 %walk_it, label %it_init, label %ret_m3
+it_init:
+  %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %its = load ptr, ptr %itp, align 8
+  %cntp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %cntp, align 8
+  %has_its = icmp ne ptr %its, null
+  br i1 %has_its, label %it_loop, label %ret_m3
+it_loop:
+  %ii = phi i64 [ 0, %it_init ], [ %ii1, %it_body ]
+  %acc = phi i64 [ %m3, %it_init ], [ %acc1, %it_body ]
+  %done = icmp sge i64 %ii, %cnt
+  br i1 %done, label %ret_acc, label %it_body
+it_body:
+  %ep = getelementptr inbounds ptr, ptr %its, i64 %ii
+  %en = load ptr, ptr %ep, align 8
+  %re = call i64 @ac_ast_var_reads(ptr %mod, ptr %en, i32 %d1)
+  %acc1 = or i64 %acc, %re
+  %ii1 = add i64 %ii, 1
+  br label %it_loop
+ret_acc:
+  ret i64 %acc
+ret_m3:
+  ret i64 %m3
+ret0:
+  ret i64 0
+ret_all:
+  ret i64 -1
+}
+
+; Static write-set bitmask of primed state variables (bits 0..63) modified by an action AST.
+; Returns -1 conservatively if depth > 12, nv > 64, or primed non-ident expression is seen.
+define internal i64 @ac_ast_var_writes(ptr %mod, ptr %node, i32 %depth) {
+entry:
+  %is_null = icmp eq ptr %node, null
+  br i1 %is_null, label %ret0, label %chk_dep
+chk_dep:
+  %too_deep = icmp sgt i32 %depth, 12
+  br i1 %too_deep, label %ret_all, label %chk_nv
+chk_nv:
+  %nvp = getelementptr inbounds %Module, ptr %mod, i32 0, i32 3
+  %nv = load i32, ptr %nvp, align 4
+  %too_many = icmp sgt i32 %nv, 64
+  br i1 %too_many, label %ret_all, label %dispatch
+dispatch:
+  %d1 = add i32 %depth, 1
+  %kp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %k = load i32, ptr %kp, align 4
+  ; AST_PRIME (5): check if child0 is AST_IDENT
+  %is_pr = icmp eq i32 %k, 5
+  br i1 %is_pr, label %do_pr, label %chk_id
+do_pr:
+  %pc0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %pc0 = load ptr, ptr %pc0p, align 8
+  %pc0_nn = icmp ne ptr %pc0, null
+  br i1 %pc0_nn, label %do_pr_chk, label %ret_all
+do_pr_chk:
+  %pk = load i32, ptr %pc0, align 4
+  %pk_id = icmp eq i32 %pk, 4
+  br i1 %pk_id, label %do_pr_var, label %ret_all
+do_pr_var:
+  %psp = getelementptr inbounds %AstNode, ptr %pc0, i32 0, i32 1
+  %psym = load i32, ptr %psp, align 4
+  %pvi = call i32 @module_find_var(ptr %mod, i32 %psym)
+  %pis_v = icmp sge i32 %pvi, 0
+  br i1 %pis_v, label %ret_pbit, label %ret_all
+ret_pbit:
+  %pvi64 = zext i32 %pvi to i64
+  %pbit = shl i64 1, %pvi64
+  ret i64 %pbit
+chk_id:
+  %is_id = icmp eq i32 %k, 4
+  br i1 %is_id, label %do_id_op, label %chk_call
+do_id_op:
+  %isp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %isym = load i32, ptr %isp, align 4
+  %iod = call ptr @module_find_op(ptr %mod, i32 %isym)
+  %has_iod = icmp ne ptr %iod, null
+  br i1 %has_iod, label %walk_iod, label %ret0
+walk_iod:
+  %iodb_p = getelementptr inbounds %AstNode, ptr %iod, i32 0, i32 5
+  %iodb = load ptr, ptr %iodb_p, align 8
+  %w_iod = call i64 @ac_ast_var_writes(ptr %mod, ptr %iodb, i32 %d1)
+  ret i64 %w_iod
+chk_call:
+  %is_call = icmp eq i32 %k, 40
+  br i1 %is_call, label %do_call, label %walk_children
+do_call:
+  %csp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %csym = load i32, ptr %csp, align 4
+  %cod = call ptr @module_find_op(ptr %mod, i32 %csym)
+  %has_cod = icmp ne ptr %cod, null
+  br i1 %has_cod, label %walk_cod, label %walk_children
+walk_cod:
+  %codb_p = getelementptr inbounds %AstNode, ptr %cod, i32 0, i32 5
+  %codb = load ptr, ptr %codb_p, align 8
+  %m_cod = call i64 @ac_ast_var_writes(ptr %mod, ptr %codb, i32 %d1)
+  br label %walk_children_with
+walk_children:
+  br label %walk_children_with
+walk_children_with:
+  %m0 = phi i64 [ %m_cod, %walk_cod ], [ 0, %walk_children ]
+  %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %c0p, align 8
+  %c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %c1p, align 8
+  %c2p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %c2p, align 8
+  %r0 = call i64 @ac_ast_var_writes(ptr %mod, ptr %c0, i32 %d1)
+  %r1 = call i64 @ac_ast_var_writes(ptr %mod, ptr %c1, i32 %d1)
+  %r2 = call i64 @ac_ast_var_writes(ptr %mod, ptr %c2, i32 %d1)
+  %m1 = or i64 %m0, %r0
+  %m2 = or i64 %m1, %r1
+  %m3 = or i64 %m2, %r2
+  %it_ok1 = icmp eq i32 %k, 13
+  %it_ok2 = icmp eq i32 %k, 14
+  %it_ok3 = icmp eq i32 %k, 40
+  %it_ok4 = icmp eq i32 %k, 44
+  %o12 = or i1 %it_ok1, %it_ok2
+  %o34 = or i1 %it_ok3, %it_ok4
+  %walk_it = or i1 %o12, %o34
+  br i1 %walk_it, label %it_init, label %ret_m3
+it_init:
+  %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %its = load ptr, ptr %itp, align 8
+  %cntp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %cntp, align 8
+  %has_its = icmp ne ptr %its, null
+  br i1 %has_its, label %it_loop, label %ret_m3
+it_loop:
+  %ii = phi i64 [ 0, %it_init ], [ %ii1, %it_body ]
+  %acc = phi i64 [ %m3, %it_init ], [ %acc1, %it_body ]
+  %done = icmp sge i64 %ii, %cnt
+  br i1 %done, label %ret_acc, label %it_body
+it_body:
+  %ep = getelementptr inbounds ptr, ptr %its, i64 %ii
+  %en = load ptr, ptr %ep, align 8
+  %re = call i64 @ac_ast_var_writes(ptr %mod, ptr %en, i32 %d1)
+  %acc1 = or i64 %acc, %re
+  %ii1 = add i64 %ii, 1
+  br label %it_loop
+ret_acc:
+  ret i64 %acc
+ret_m3:
+  ret i64 %m3
+ret0:
+  ret i64 0
+ret_all:
+  ret i64 -1
+}
+
+; Emit @aot_set_dirty_mask(ptr %ctx, i64 <mask>)
+define internal void @ac_emit_set_dmask(ptr %cg, i64 %mask) {
+entry:
+  call void @ac_cstr(ptr %cg, ptr @.s_dm_call1)
+  call void @ac_i64(ptr %cg, i64 %mask)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  ret void
+}
 
 ; Emit code to permute value of type %ty from %src_reg into %dst_reg using %perm_lut (i32[num_models] -> new model ID)
 define internal void @ac_emit_permute_type(ptr %cg, ptr %ty, i64 %src_reg, i64 %dst_reg, ptr %perm_lut) {
@@ -7042,6 +7289,7 @@ schema_done:
   store i64 %state_bytes, ptr %p_sb, align 8
 
   ; 3. Emit module header, @AOT_STATE_BYTES, @AOT_CHECK_DEADLOCK
+  call void @ac_cstr(ptr %cg, ptr @.s_decl_dm)
   call void @ac_cstr(ptr %cg, ptr @.s_mod_hdr)
   call void @ac_i64(ptr %cg, i64 %state_bytes)
   call void @ac_cstr(ptr %cg, ptr @.s_chk_dl)
@@ -7135,12 +7383,12 @@ eif_body:
 eif_done:
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
 
-  ; 5. Emit @aot_hash_raw(ptr %st) + @aot_hash_state(ptr %cur) (with symmetry!)
+  ; 5. Emit @aot_hash_raw(ptr %st) + @aot_hash_state(ptr %cur) (2-way ILP parallel mixer + symmetry!)
   call void @ac_cstr(ptr %cg, ptr @.s_hraw1)
   %nwords = lshr i64 %state_bytes, 3
-  %r_h0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  %r_hA0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  %r_hB0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -4658895280553007687)
   %st_reg = call i64 @ac_new_reg(ptr %cg)
-  ; Use direct "%st" via @ac_emit_gep_off? Simpler: alias %r<st_reg> = getelementptr i8, ptr %st, i64 0
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %st_reg)
   call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
@@ -7153,7 +7401,8 @@ eif_done:
 
 hw_loop:
   %hwi = phi i64 [ 0, %eif_done ], [ %hwi1, %hw_body ]
-  %r_h = phi i64 [ %r_h0, %eif_done ], [ %r_h3, %hw_body ]
+  %r_hA = phi i64 [ %r_hA0, %eif_done ], [ %r_hA_n, %hw_body ]
+  %r_hB = phi i64 [ %r_hB0, %eif_done ], [ %r_hB_n, %hw_body ]
   %hwd = icmp sge i64 %hwi, %nwords
   br i1 %hwd, label %hw_done, label %hw_body
 
@@ -7161,16 +7410,26 @@ hw_body:
   %hwoff = shl i64 %hwi, 3
   %hwp = call i64 @ac_emit_gep_off(ptr %cg, i64 %st_reg, i64 %hwoff)
   %r_w = call i64 @ac_emit_load_i64(ptr %cg, i64 %hwp)
-  %r_h1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h, i64 %r_w)
+  %hw_odd = and i64 %hwi, 1
+  %is_odd = icmp ne i64 %hw_odd, 0
+  %r_cur_h = select i1 %is_odd, i64 %r_hB, i64 %r_hA
+  %r_h1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_cur_h, i64 %r_w)
   %r_h2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -4658895280553007687)
   %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_h2, i64 31)
   %r_h3 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_sh)
+  %r_hA_n = select i1 %is_odd, i64 %r_hA, i64 %r_h3
+  %r_hB_n = select i1 %is_odd, i64 %r_h3, i64 %r_hB
   %hwi1 = add i64 %hwi, 1
   br label %hw_loop
 
 hw_done:
+  %r_hb_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hB, i64 -7723592293110705685)
+  %r_hf0 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hA, i64 %r_hb_m)
+  %r_hf1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hf0, i64 -4658895280553007687)
+  %r_hf2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_hf1, i64 31)
+  %r_hf = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hf1, i64 %r_hf2)
   call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
-  call void @ac_reg(ptr %cg, i64 %r_h)
+  call void @ac_reg(ptr %cg, i64 %r_hf)
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
 
   ; Emit @aot_hash_state(ptr %cur)
@@ -7194,6 +7453,7 @@ hs_ret_only:
 
 emit_sym_perms:
   %r_ptmp = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %state_bytes)
+  call void @ac_emit_memcpy(ptr %cg, i64 %r_ptmp, i64 -1, i64 %state_bytes)
   %plut = alloca [256 x i32], align 4
   br label %sp_ploop
 
@@ -7347,13 +7607,29 @@ ci_eval:
   call void @ac_dbg(i64 500, i64 %cii)
   %ciob_p = getelementptr inbounds %AstNode, ptr %ciod, i32 0, i32 5
   %ciob = load ptr, ptr %ciob_p, align 8
+  %l_ok = call i64 @ac_new_lbl(ptr %cg)
+  ; Static incremental invariant check: skip if (dmask & reads(inv)) == 0
+  %rmask = call i64 @ac_ast_var_reads(ptr %mod, ptr %ciob, i32 0)
+  %use_guard = icmp ne i64 %rmask, -1
+  br i1 %use_guard, label %ci_emit_guard, label %ci_do_eval
+ci_emit_guard:
+  %r_dm = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_dm)
+  call void @ac_cstr(ptr %cg, ptr @.s_and_dm)
+  call void @ac_i64(ptr %cg, i64 %rmask)
+  call void @ac_nl(ptr %cg)
+  %l_chk = call i64 @ac_new_lbl(ptr %cg)
+  call void @ac_emit_cbr(ptr %cg, i64 %r_dm, i64 %l_chk, i64 %l_ok)
+  call void @ac_lbl_def(ptr %cg, i64 %l_chk)
+  br label %ci_do_eval
+ci_do_eval:
   call void @ac_compile_expr(ptr %cg, ptr null, ptr %ciob, ptr null, ptr %inv_cgv)
   %f_ci = call i1 @ac_failed(ptr %cg)
   br i1 %f_ci, label %fail_ret, label %ci_branch
 
 ci_branch:
   %r_inv = call i64 @ac_val_to_i64(ptr %cg, ptr %inv_cgv, ptr null)
-  %l_ok = call i64 @ac_new_lbl(ptr %cg)
   %l_fail = call i64 @ac_new_lbl(ptr %cg)
   call void @ac_emit_cbr(ptr %cg, i64 %r_inv, i64 %l_ok, i64 %l_fail)
   call void @ac_lbl_def(ptr %cg, i64 %l_fail)
@@ -7372,6 +7648,7 @@ ci_done:
   call void @ac_cstr(ptr %cg, ptr @.s_ret_i32)
   call void @ac_i64(ptr %cg, i64 0)
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
+  call void @ac_cstr(ptr %cg, ptr @.s_chk_wrp)
 
   ; 7. Emit @aot_expand_state(ptr %cur, ptr %ctx)
   store i64 -1, ptr %p_cr, align 8
@@ -7381,7 +7658,33 @@ ci_done:
   call void @ac_i64(ptr %cg, i64 %state_bytes)
   call void @ac_cstr(ptr %cg, ptr @.s_exp_nxt2)
   call void @ac_emit_memcpy(ptr %cg, i64 -2, i64 -1, i64 %state_bytes)
+  ; If top-level Next is AST_DISJ_LIST (14), emit per-disjunct static write-set dirty_mask!
+  %nk = load i32, ptr %next_node, align 4
+  %nk_dl = icmp eq i32 %nk, 14
+  br i1 %nk_dl, label %exp_disj_top, label %exp_single_top
+exp_disj_top:
+  %nd_itp = getelementptr inbounds %AstNode, ptr %next_node, i32 0, i32 8
+  %nd_its = load ptr, ptr %nd_itp, align 8
+  %nd_cntp = getelementptr inbounds %AstNode, ptr %next_node, i32 0, i32 9
+  %nd_cnt = load i64, ptr %nd_cntp, align 8
+  br label %exp_dl_loop
+exp_dl_loop:
+  %edi = phi i64 [ 0, %exp_disj_top ], [ %edi1, %exp_dl_body ]
+  %edd = icmp sge i64 %edi, %nd_cnt
+  br i1 %edd, label %exp_done_body, label %exp_dl_body
+exp_dl_body:
+  %edp = getelementptr inbounds ptr, ptr %nd_its, i64 %edi
+  %edn = load ptr, ptr %edp, align 8
+  %wmask = call i64 @ac_ast_var_writes(ptr %mod, ptr %edn, i32 0)
+  call void @ac_emit_set_dmask(ptr %cg, i64 %wmask)
+  call void @ac_compile_action(ptr %cg, ptr null, ptr %edn)
+  %edi1 = add i64 %edi, 1
+  br label %exp_dl_loop
+exp_single_top:
+  call void @ac_emit_set_dmask(ptr %cg, i64 -1)
   call void @ac_compile_action(ptr %cg, ptr null, ptr %next_node)
+  br label %exp_done_body
+exp_done_body:
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
 
   %f_fin = call i1 @ac_failed(ptr %cg)
@@ -7414,10 +7717,20 @@ fail_ret:
 ; =============================================================================
 ; Part 7: AOT Mode Control, Content-Hash Binary Cache, Compile & Exec Driver
 ; =============================================================================
-@g_aot_cpu_mode  = global i32 0, align 4 ; 0=auto-tiered, 1=force --aot-cpu, -1=--no-aot
-@g_aot_compact   = global i32 0, align 4 ; 0=64-bit dynamic fp, 1=32-bit compact tag
-@g_aot_fp_bits   = global i32 0, align 4 ; 0=auto, 20..35=fixed 2^N slots
-@g_aot_spill_dir = global ptr null, align 8 ; null=anon RAM, non-null=file-backed spill dir
+@g_aot_cpu_mode        = global i32 0, align 4 ; 0=auto-tiered, 1=force --aot-cpu, -1=--no-aot
+@g_aot_compact         = global i32 0, align 4 ; 0=64-bit dynamic fp, 1=compact tag mode
+@g_aot_compact_bits    = global i32 0, align 4 ; 0=default(32 if compact else 64), 16|24|32|64
+@g_aot_fp_bits         = global i32 0, align 4 ; 0=auto, 20..36=fixed 2^N slots
+@g_aot_shards          = global i32 0, align 4 ; 0=auto, 1..64=power-of-2 NUMA/CCD shards
+@g_aot_cache_mb        = global i32 0, align 4 ; 0=auto(25% RAM), >0=MB hot cache for --disk-dedup
+@g_aot_compress_fr     = global i32 0, align 4 ; 1=--compress-frontier
+@g_aot_workers_exp     = global i32 0, align 4 ; 1=user explicitly passed -workers
+@g_aot_spill_dir       = global ptr null, align 8 ; null=anon RAM, non-null=file-backed spill dir
+@g_aot_disk_dedup      = global ptr null, align 8 ; non-null=100B+ partitioned external disk dedup dir
+@g_aot_ckpt_dir        = global ptr null, align 8 ; non-null=AOT checkpoint dir
+@g_aot_recover_dir     = global ptr null, align 8 ; non-null=AOT recover dir
+@g_gpu_device_idx      = global i32 -1, align 4   ; -1=auto, >=0=explicit Vulkan device index
+@g_gpu_ooc_mode        = global i32 0, align 4    ; 1=--gpu-ooc out-of-core GPU batch expander
 
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
@@ -7443,9 +7756,42 @@ entry:
   ret void
 }
 
+define void @aot_cpu_set_compact_bits(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_compact_bits, align 4
+  %is_cmp = icmp slt i32 %v, 64
+  %c = zext i1 %is_cmp to i32
+  store i32 %c, ptr @g_aot_compact, align 4
+  ret void
+}
+
 define void @aot_cpu_set_fp_bits(i32 %v) {
 entry:
   store i32 %v, ptr @g_aot_fp_bits, align 4
+  ret void
+}
+
+define void @aot_cpu_set_shards(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_shards, align 4
+  ret void
+}
+
+define void @aot_cpu_set_cache_mb(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_cache_mb, align 4
+  ret void
+}
+
+define void @aot_cpu_set_compress_fr(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_compress_fr, align 4
+  ret void
+}
+
+define void @aot_cpu_set_workers_explicit(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_workers_exp, align 4
   ret void
 }
 
@@ -7455,19 +7801,69 @@ entry:
   ret void
 }
 
+define void @aot_cpu_set_disk_dedup(ptr %dir) {
+entry:
+  store ptr %dir, ptr @g_aot_disk_dedup, align 8
+  ret void
+}
+
+define void @aot_cpu_set_ckpt_dir(ptr %dir) {
+entry:
+  store ptr %dir, ptr @g_aot_ckpt_dir, align 8
+  ret void
+}
+
+define void @aot_cpu_set_recover_dir(ptr %dir) {
+entry:
+  store ptr %dir, ptr @g_aot_recover_dir, align 8
+  ret void
+}
+
+define void @gpu_set_device_idx(i32 %idx) {
+entry:
+  store i32 %idx, ptr @g_gpu_device_idx, align 4
+  ret void
+}
+
+define i32 @gpu_get_device_idx() {
+entry:
+  %v = load i32, ptr @g_gpu_device_idx, align 4
+  ret i32 %v
+}
+
+define void @gpu_set_ooc_mode(i32 %v) {
+entry:
+  store i32 %v, ptr @g_gpu_ooc_mode, align 4
+  ret void
+}
+
+define i32 @gpu_get_ooc_mode() {
+entry:
+  %v = load i32, ptr @g_gpu_ooc_mode, align 4
+  ret i32 %v
+}
+
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot2_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot3_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
 @.s_dash_c   = private unnamed_addr constant [3 x i8]  c"-c\00"
 @.s_fl_w     = private unnamed_addr constant [9 x i8]  c"-workers\00"
+@.s_fl_auto  = private unnamed_addr constant [5 x i8]  c"auto\00"
 @.s_fl_dl    = private unnamed_addr constant [10 x i8] c"-deadlock\00"
 @.s_fl_dep   = private unnamed_addr constant [7 x i8]  c"-depth\00"
 @.s_fl_cmp   = private unnamed_addr constant [10 x i8] c"--compact\00"
+@.s_fl_cbits = private unnamed_addr constant [15 x i8] c"--compact-bits\00"
 @.s_fl_fpb   = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
+@.s_fl_shd   = private unnamed_addr constant [9 x i8]  c"--shards\00"
+@.s_fl_cmb   = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
+@.s_fl_cfr   = private unnamed_addr constant [20 x i8] c"--compress-frontier\00"
 @.s_fl_spl   = private unnamed_addr constant [8 x i8]  c"--spill\00"
+@.s_fl_dd    = private unnamed_addr constant [13 x i8] c"--disk-dedup\00"
+@.s_fl_ckp   = private unnamed_addr constant [17 x i8] c"--checkpoint-dir\00"
+@.s_fl_rcv   = private unnamed_addr constant [14 x i8] c"--recover-dir\00"
 
 ; Compile command fragments:
 ; PATH="/opt/homebrew/opt/llvm/bin:$PATH" llvm-link <ll> build/aot_runtime.bc -o <base>.bc && opt -passes='default<O3>' <base>.bc -o <base>.opt.bc && llc -O3 -mcpu=native -filetype=obj -relocation-model=pic <base>.opt.bc -o <base>.o && clang -nostdlib -lSystem -e _start <base>.o -o <bin>
@@ -7685,18 +8081,25 @@ c_wait:
   br i1 %c_ok, label %run_bin, label %ret_fb
 
 run_bin:
-  ; Build argv for native binary: [binp, "-workers", <N>, ("-deadlock"), ("-depth", <D>), ("--compact"), ("--fp-bits", <B>), ("--spill", <dir>), null]
+  ; Build argv for native binary with auto-adaptive defaults (-workers auto unless explicitly set)
   %wbuf = alloca [32 x i8], align 1
   %dbuf = alloca [32 x i8], align 1
   %fbuf = alloca [32 x i8], align 1
+  %cbuf_b = alloca [32 x i8], align 1
+  %sbuf = alloca [32 x i8], align 1
+  %mbuf = alloca [32 x i8], align 1
   %nw64 = sext i32 %num_workers to i64
   call void @ac_fmt_i64_cstr(ptr %wbuf, i64 %nw64)
-  %r_argv = alloca [16 x ptr], align 8
+  %w_exp = load i32, ptr @g_aot_workers_exp, align 4
+  %use_auto_w = icmp eq i32 %w_exp, 0
+  %w_arg_str = select i1 %use_auto_w, ptr @.s_fl_auto, ptr %wbuf
+
+  %r_argv = alloca [32 x ptr], align 8
   store ptr %binp, ptr %r_argv, align 8
-  %ra1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 1
+  %ra1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 1
   store ptr @.s_fl_w, ptr %ra1, align 8
-  %ra2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 2
-  store ptr %wbuf, ptr %ra2, align 8
+  %ra2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 2
+  store ptr %w_arg_str, ptr %ra2, align 8
   %idx_p = alloca i64, align 8
   store i64 3, ptr %idx_p, align 8
 
@@ -7704,7 +8107,7 @@ run_bin:
   br i1 %no_dl, label %add_dl, label %chk_dep_arg
 add_dl:
   %i0 = load i64, ptr %idx_p, align 8
-  %pdl = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %i0
+  %pdl = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %i0
   store ptr @.s_fl_dl, ptr %pdl, align 8
   %i1 = add i64 %i0, 1
   store i64 %i1, ptr %idx_p, align 8
@@ -7716,10 +8119,10 @@ chk_dep_arg:
 add_dep:
   call void @ac_fmt_i64_cstr(ptr %dbuf, i64 %max_depth)
   %id0 = load i64, ptr %idx_p, align 8
-  %pdp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %id0
+  %pdp1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %id0
   store ptr @.s_fl_dep, ptr %pdp1, align 8
   %id1 = add i64 %id0, 1
-  %pdp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %id1
+  %pdp2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %id1
   store ptr %dbuf, ptr %pdp2, align 8
   %id2 = add i64 %id1, 1
   store i64 %id2, ptr %idx_p, align 8
@@ -7728,50 +8131,158 @@ add_dep:
 chk_cmp_arg:
   %use_cmp = load i32, ptr @g_aot_compact, align 4
   %has_cmp = icmp ne i32 %use_cmp, 0
-  br i1 %has_cmp, label %add_cmp, label %chk_fpb_arg
+  br i1 %has_cmp, label %add_cmp, label %chk_cbits_arg
 add_cmp:
   %ic0 = load i64, ptr %idx_p, align 8
-  %pcmp = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %ic0
+  %pcmp = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ic0
   store ptr @.s_fl_cmp, ptr %pcmp, align 8
   %ic1 = add i64 %ic0, 1
   store i64 %ic1, ptr %idx_p, align 8
+  br label %chk_cbits_arg
+
+chk_cbits_arg:
+  %use_cb = load i32, ptr @g_aot_compact_bits, align 4
+  %has_cb = icmp sgt i32 %use_cb, 0
+  br i1 %has_cb, label %add_cbits, label %chk_fpb_arg
+add_cbits:
+  %cb64 = sext i32 %use_cb to i64
+  call void @ac_fmt_i64_cstr(ptr %cbuf_b, i64 %cb64)
+  %icb0 = load i64, ptr %idx_p, align 8
+  %pcb1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %icb0
+  store ptr @.s_fl_cbits, ptr %pcb1, align 8
+  %icb1 = add i64 %icb0, 1
+  %pcb2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %icb1
+  store ptr %cbuf_b, ptr %pcb2, align 8
+  %icb2 = add i64 %icb1, 1
+  store i64 %icb2, ptr %idx_p, align 8
   br label %chk_fpb_arg
 
 chk_fpb_arg:
   %use_fpb = load i32, ptr @g_aot_fp_bits, align 4
   %has_fpb = icmp sgt i32 %use_fpb, 0
-  br i1 %has_fpb, label %add_fpb, label %chk_spl_arg
+  br i1 %has_fpb, label %add_fpb, label %chk_shd_arg
 add_fpb:
   %fpb64 = sext i32 %use_fpb to i64
   call void @ac_fmt_i64_cstr(ptr %fbuf, i64 %fpb64)
   %if0 = load i64, ptr %idx_p, align 8
-  %pfp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %if0
+  %pfp1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %if0
   store ptr @.s_fl_fpb, ptr %pfp1, align 8
   %if1 = add i64 %if0, 1
-  %pfp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %if1
+  %pfp2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %if1
   store ptr %fbuf, ptr %pfp2, align 8
   %if2 = add i64 %if1, 1
   store i64 %if2, ptr %idx_p, align 8
+  br label %chk_shd_arg
+
+chk_shd_arg:
+  %use_shd = load i32, ptr @g_aot_shards, align 4
+  %has_shd = icmp sgt i32 %use_shd, 0
+  br i1 %has_shd, label %add_shd, label %chk_cmb_arg
+add_shd:
+  %shd64 = sext i32 %use_shd to i64
+  call void @ac_fmt_i64_cstr(ptr %sbuf, i64 %shd64)
+  %ish0 = load i64, ptr %idx_p, align 8
+  %psh1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ish0
+  store ptr @.s_fl_shd, ptr %psh1, align 8
+  %ish1 = add i64 %ish0, 1
+  %psh2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ish1
+  store ptr %sbuf, ptr %psh2, align 8
+  %ish2 = add i64 %ish1, 1
+  store i64 %ish2, ptr %idx_p, align 8
+  br label %chk_cmb_arg
+
+chk_cmb_arg:
+  %use_cmb = load i32, ptr @g_aot_cache_mb, align 4
+  %has_cmb = icmp sgt i32 %use_cmb, 0
+  br i1 %has_cmb, label %add_cmb, label %chk_cfr_arg
+add_cmb:
+  %cmb64 = sext i32 %use_cmb to i64
+  call void @ac_fmt_i64_cstr(ptr %mbuf, i64 %cmb64)
+  %icm0 = load i64, ptr %idx_p, align 8
+  %pcm1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %icm0
+  store ptr @.s_fl_cmb, ptr %pcm1, align 8
+  %icm1 = add i64 %icm0, 1
+  %pcm2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %icm1
+  store ptr %mbuf, ptr %pcm2, align 8
+  %icm2 = add i64 %icm1, 1
+  store i64 %icm2, ptr %idx_p, align 8
+  br label %chk_cfr_arg
+
+chk_cfr_arg:
+  %use_cfr = load i32, ptr @g_aot_compress_fr, align 4
+  %has_cfr = icmp ne i32 %use_cfr, 0
+  br i1 %has_cfr, label %add_cfr, label %chk_spl_arg
+add_cfr:
+  %ifr0 = load i64, ptr %idx_p, align 8
+  %pfr = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ifr0
+  store ptr @.s_fl_cfr, ptr %pfr, align 8
+  %ifr1 = add i64 %ifr0, 1
+  store i64 %ifr1, ptr %idx_p, align 8
   br label %chk_spl_arg
 
 chk_spl_arg:
   %use_spl = load ptr, ptr @g_aot_spill_dir, align 8
   %has_spl = icmp ne ptr %use_spl, null
-  br i1 %has_spl, label %add_spl, label %term_argv
+  br i1 %has_spl, label %add_spl, label %chk_dd_arg
 add_spl:
   %is0 = load i64, ptr %idx_p, align 8
-  %psp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %is0
+  %psp1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %is0
   store ptr @.s_fl_spl, ptr %psp1, align 8
   %is1 = add i64 %is0, 1
-  %psp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %is1
+  %psp2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %is1
   store ptr %use_spl, ptr %psp2, align 8
   %is2 = add i64 %is1, 1
   store i64 %is2, ptr %idx_p, align 8
+  br label %chk_dd_arg
+
+chk_dd_arg:
+  %use_dd = load ptr, ptr @g_aot_disk_dedup, align 8
+  %has_dd = icmp ne ptr %use_dd, null
+  br i1 %has_dd, label %add_dd, label %chk_ckp_arg
+add_dd:
+  %idd0 = load i64, ptr %idx_p, align 8
+  %pdd1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %idd0
+  store ptr @.s_fl_dd, ptr %pdd1, align 8
+  %idd1 = add i64 %idd0, 1
+  %pdd2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %idd1
+  store ptr %use_dd, ptr %pdd2, align 8
+  %idd2 = add i64 %idd1, 1
+  store i64 %idd2, ptr %idx_p, align 8
+  br label %chk_ckp_arg
+
+chk_ckp_arg:
+  %use_ckp = load ptr, ptr @g_aot_ckpt_dir, align 8
+  %has_ckp = icmp ne ptr %use_ckp, null
+  br i1 %has_ckp, label %add_ckp, label %chk_rcv_arg
+add_ckp:
+  %ick0 = load i64, ptr %idx_p, align 8
+  %pck1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ick0
+  store ptr @.s_fl_ckp, ptr %pck1, align 8
+  %ick1 = add i64 %ick0, 1
+  %pck2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ick1
+  store ptr %use_ckp, ptr %pck2, align 8
+  %ick2 = add i64 %ick1, 1
+  store i64 %ick2, ptr %idx_p, align 8
+  br label %chk_rcv_arg
+
+chk_rcv_arg:
+  %use_rcv = load ptr, ptr @g_aot_recover_dir, align 8
+  %has_rcv = icmp ne ptr %use_rcv, null
+  br i1 %has_rcv, label %add_rcv, label %term_argv
+add_rcv:
+  %irc0 = load i64, ptr %idx_p, align 8
+  %prc1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %irc0
+  store ptr @.s_fl_rcv, ptr %prc1, align 8
+  %irc1 = add i64 %irc0, 1
+  %prc2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %irc1
+  store ptr %use_rcv, ptr %prc2, align 8
+  %irc2 = add i64 %irc1, 1
+  store i64 %irc2, ptr %idx_p, align 8
   br label %term_argv
 
 term_argv:
   %iend = load i64, ptr %idx_p, align 8
-  %pend = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %iend
+  %pend = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %iend
   store ptr null, ptr %pend, align 8
 
   %envp2 = call ptr @sys_get_envp()

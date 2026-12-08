@@ -116,6 +116,7 @@ declare i64  @fread(ptr, i64, i64, ptr)
 declare i64  @fwrite(ptr, i64, i64, ptr)
 declare i32  @fputs(ptr, ptr)
 declare i32  @fputc(i32, ptr)
+declare i64  @strtol(ptr, ptr, i32)
 declare i32  @fclose(ptr)
 declare i32  @system(ptr)
 declare i32  @access(ptr, i32)
@@ -241,6 +242,10 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_flag_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
 @.s_wb_ev         = private unnamed_addr constant [3 x i8]  c"wb\00"
 @g_export_vis_path = internal global ptr null, align 8
+@g_gpu_dev_idx    = internal global i32 -1, align 4
+@g_gpu_ooc        = internal global i32 0, align 4
+@.s_flag_dev      = private unnamed_addr constant [9 x i8]  c"--device\00"
+@.s_flag_ooc      = private unnamed_addr constant [6 x i8]  c"--ooc\00"
 @.s_flag_smt      = private unnamed_addr constant [6 x i8]  c"--smt\00"
 @.s_smt_entry     = private unnamed_addr constant [10 x i8] c"smt_solve\00"
 @.s_smt_log       = private unnamed_addr constant [77 x i8] c"IronTLA GPU SMT (Vulkan/MLIR): %d threads on %s in %.2f ms (witness=%s)\0A\00\00\00\00\00"
@@ -1031,6 +1036,48 @@ entry:
 ; -----------------------------------------------------------------------------
 ; Main Vulkan 1.1+ / MoltenVK Batched vkCmdDispatchIndirect BFS Runner
 ; -----------------------------------------------------------------------------
+; Auto-adaptive Vulkan physical device picker:
+;  - If --device <idx> was set (0 <= idx < dcnt), return pdevs[idx].
+;  - Otherwise prefer the first discrete GPU (VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU = 2),
+;    falling back to pdevs[0] (e.g. Apple Silicon unified Metal GPU).
+define internal ptr @select_vk_pdev(ptr %pdevs, i32 %dcnt) {
+entry:
+  %req = load i32, ptr @g_gpu_dev_idx, align 4
+  %has_req = icmp sge i32 %req, 0
+  %in_rng = icmp slt i32 %req, %dcnt
+  %use_req = and i1 %has_req, %in_rng
+  br i1 %use_req, label %ret_req, label %scan_init
+ret_req:
+  %r64 = sext i32 %req to i64
+  %rp = getelementptr inbounds ptr, ptr %pdevs, i64 %r64
+  %rv = load ptr, ptr %rp, align 8
+  ret ptr %rv
+scan_init:
+  %props = alloca %VkPhysicalDeviceProperties, align 8
+  br label %sloop
+sloop:
+  %si = phi i32 [ 0, %scan_init ], [ %si1, %snext ]
+  %sdone = icmp sge i32 %si, %dcnt
+  br i1 %sdone, label %ret_fb, label %sbody
+sbody:
+  %si64 = sext i32 %si to i64
+  %sp = getelementptr inbounds ptr, ptr %pdevs, i64 %si64
+  %dev = load ptr, ptr %sp, align 8
+  call void @vkGetPhysicalDeviceProperties(ptr %dev, ptr %props)
+  %dtp = getelementptr inbounds %VkPhysicalDeviceProperties, ptr %props, i32 0, i32 4
+  %dt = load i32, ptr %dtp, align 4
+  %is_disc = icmp eq i32 %dt, 2
+  br i1 %is_disc, label %ret_disc, label %snext
+ret_disc:
+  ret ptr %dev
+snext:
+  %si1 = add i32 %si, 1
+  br label %sloop
+ret_fb:
+  %fb = load ptr, ptr %pdevs, align 8
+  ret ptr %fb
+}
+
 define internal i32 @run_vulkan(ptr %spv_path, i64 %hash, ptr %meta) {
 entry:
   %spv_len_p = alloca i64, align 8
@@ -1137,7 +1184,7 @@ pick_dev:
   %dcnt64 = zext i32 %dcnt to i64
   %pdevs = call ptr @calloc(i64 %dcnt64, i64 8)
   call i32 @vkEnumeratePhysicalDevices(ptr %inst, ptr %dcnt_p, ptr %pdevs)
-  %pdev0 = load ptr, ptr %pdevs, align 8
+  %pdev0 = call ptr @select_vk_pdev(ptr %pdevs, i32 %dcnt)
   call void @free(ptr %pdevs)
 
   %dev_props = alloca %VkPhysicalDeviceProperties, align 8
@@ -2254,7 +2301,7 @@ get_dev:
   %dc64 = zext i32 %dcnt to i64
   %pdevs = call ptr @calloc(i64 %dc64, i64 8)
   call i32 @vkEnumeratePhysicalDevices(ptr %inst, ptr %dcnt_p, ptr %pdevs)
-  %pdev0 = load ptr, ptr %pdevs, align 8
+  %pdev0 = call ptr @select_vk_pdev(ptr %pdevs, i32 %dcnt)
   call void @free(ptr %pdevs)
 
   %dprops = alloca %VkPhysicalDeviceProperties, align 8
@@ -2728,7 +2775,7 @@ chk_expv:
   %c3 = call i32 @strcmp(ptr %arg, ptr @.s_flag_expv)
   %is3 = icmp eq i32 %c3, 0
   %do3 = and i1 %is3, %has_n
-  br i1 %do3, label %take_expv, label %adv1
+  br i1 %do3, label %take_expv, label %chk_dev
 take_expv:
   %i1_64e = sext i32 %i1 to i64
   %npe = getelementptr inbounds ptr, ptr %argv, i64 %i1_64e
@@ -2737,6 +2784,28 @@ take_expv:
   %i2e = add i32 %i, 2
   store i32 %i2e, ptr %i_p, align 4
   br label %aloop
+chk_dev:
+  %c4 = call i32 @strcmp(ptr %arg, ptr @.s_flag_dev)
+  %is4 = icmp eq i32 %c4, 0
+  %do4 = and i1 %is4, %has_n
+  br i1 %do4, label %take_dev, label %chk_ooc
+take_dev:
+  %i1_64d = sext i32 %i1 to i64
+  %npd = getelementptr inbounds ptr, ptr %argv, i64 %i1_64d
+  %nvd = load ptr, ptr %npd, align 8
+  %didx = call i64 @strtol(ptr %nvd, ptr null, i32 10)
+  %didx32 = trunc i64 %didx to i32
+  store i32 %didx32, ptr @g_gpu_dev_idx, align 4
+  %i2d = add i32 %i, 2
+  store i32 %i2d, ptr %i_p, align 4
+  br label %aloop
+chk_ooc:
+  %c5 = call i32 @strcmp(ptr %arg, ptr @.s_flag_ooc)
+  %is5 = icmp eq i32 %c5, 0
+  br i1 %is5, label %take_ooc, label %adv1
+take_ooc:
+  store i32 1, ptr @g_gpu_ooc, align 4
+  br label %adv1
 adv1:
   store i32 %i1, ptr %i_p, align 4
   br label %aloop

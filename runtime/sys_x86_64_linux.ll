@@ -288,12 +288,38 @@ count_bits:
   %tot = trunc i64 %tot64 to i32
   %lt1 = icmp slt i32 %tot, 1
   %r1 = select i1 %lt1, i32 4, i32 %tot
-  %gt16 = icmp sgt i32 %r1, 16
-  %r2 = select i1 %gt16, i32 16, i32 %r1
+  %gt128 = icmp sgt i32 %r1, 128
+  %r2 = select i1 %gt128, i32 128, i32 %r1
   ret i32 %r2
 
 fallback:
   ret i32 4
+}
+
+; Return total physical RAM in bytes via SYS_sysinfo = 99
+define i64 @sys_total_ram() {
+entry:
+  %buf = alloca [128 x i8], align 8
+  %rc = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 99, ptr %buf)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %read_ram, label %fb
+read_ram:
+  %p_tr = getelementptr inbounds i8, ptr %buf, i64 32
+  %tr = load i64, ptr %p_tr, align 8
+  %p_mu = getelementptr inbounds i8, ptr %buf, i64 104
+  %mu32 = load i32, ptr %p_mu, align 4
+  %mu_pos = icmp sgt i32 %mu32, 0
+  %mu_use = select i1 %mu_pos, i32 %mu32, i32 1
+  %mu64 = zext i32 %mu_use to i64
+  %bytes = mul i64 %tr, %mu64
+  %pos = icmp sgt i64 %bytes, 0
+  %res = select i1 %pos, i64 %bytes, i64 17179869184
+  ret i64 %res
+fb:
+  ret i64 17179869184
 }
 
 ; Monotonic time in milliseconds via SYS_clock_gettime = 228 (CLOCK_MONOTONIC = 1)

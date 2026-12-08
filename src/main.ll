@@ -107,13 +107,25 @@ declare i32  @checker_run_gpu_liveness(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 declare void @aot_cpu_set_mode(i32)
 declare void @aot_cpu_set_compact(i32)
+declare void @aot_cpu_set_compact_bits(i32)
 declare void @aot_cpu_set_fp_bits(i32)
+declare void @aot_cpu_set_shards(i32)
+declare void @aot_cpu_set_cache_mb(i32)
+declare void @aot_cpu_set_compress_fr(i32)
+declare void @aot_cpu_set_workers_explicit(i32)
 declare void @aot_cpu_set_spill_dir(ptr)
+declare void @aot_cpu_set_disk_dedup(ptr)
+declare void @aot_cpu_set_ckpt_dir(ptr)
+declare void @aot_cpu_set_recover_dir(ptr)
+declare i32  @gpu_get_device_idx()
+declare i32  @gpu_get_ooc_mode()
+declare void @gpu_set_device_idx(i32)
+declare void @gpu_set_ooc_mode(i32)
 
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.2.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.3.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -134,8 +146,15 @@ declare void @aot_cpu_set_spill_dir(ptr)
 @.fl_aot_cpu       = private unnamed_addr constant [10 x i8] c"--aot-cpu\00"
 @.fl_no_aot        = private unnamed_addr constant [9 x i8] c"--no-aot\00"
 @.fl_compact       = private unnamed_addr constant [10 x i8] c"--compact\00"
+@.fl_compact_bits  = private unnamed_addr constant [15 x i8] c"--compact-bits\00"
 @.fl_fp_bits       = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
+@.fl_shards        = private unnamed_addr constant [9 x i8] c"--shards\00"
+@.fl_cache_mb      = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
+@.fl_compress_fr   = private unnamed_addr constant [20 x i8] c"--compress-frontier\00"
 @.fl_spill         = private unnamed_addr constant [8 x i8] c"--spill\00"
+@.fl_disk_dedup    = private unnamed_addr constant [13 x i8] c"--disk-dedup\00"
+@.fl_gpu_device    = private unnamed_addr constant [13 x i8] c"--gpu-device\00"
+@.fl_gpu_ooc       = private unnamed_addr constant [10 x i8] c"--gpu-ooc\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
 @.fl_gpu_report_json = private unnamed_addr constant [18 x i8] c"--gpu-report=json\00"
@@ -177,6 +196,8 @@ declare void @aot_cpu_set_spill_dir(ptr)
 @.str_gpu_tmp_mlir = private unnamed_addr constant [27 x i8] c"/tmp/irontla_gpu_spec.mlir\00"
 @.str_gpu_tmp_vis  = private unnamed_addr constant [25 x i8] c"/tmp/irontla_gpu_vis.bin\00"
 @.str_arg_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
+@.str_arg_dev      = private unnamed_addr constant [9 x i8]  c"--device\00"
+@.str_arg_ooc      = private unnamed_addr constant [6 x i8]  c"--ooc\00"
 @.str_gpu_runner   = private unnamed_addr constant [19 x i8] c"irontla-gpu-runner\00"
 @.str_gpu_runner_fb = private unnamed_addr constant [27 x i8] c"./build/irontla-gpu-runner\00"
 @.str_arg_backend  = private unnamed_addr constant [10 x i8] c"--backend\00"
@@ -1594,7 +1615,7 @@ parse_fp_bits:
 
 chk_spill:
   %is_spl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_spill)
-  br i1 %is_spl, label %do_spill, label %chk_gpu
+  br i1 %is_spl, label %do_spill, label %chk_cbits
 
 do_spill:
   %sp_next = add i32 %idx, 1
@@ -1608,6 +1629,128 @@ parse_spill:
   call void @aot_cpu_set_spill_dir(ptr %sp_str)
   %idx_sp2 = add i32 %idx, 2
   store i32 %idx_sp2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_cbits:
+  %is_cb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_compact_bits)
+  br i1 %is_cb, label %do_cbits, label %chk_shards
+
+do_cbits:
+  %cb_next = add i32 %idx, 1
+  %cb_oob = icmp sge i32 %cb_next, %argc
+  br i1 %cb_oob, label %err_missing_arg, label %parse_cbits
+
+parse_cbits:
+  %cb64 = sext i32 %cb_next to i64
+  %cb_slot = getelementptr inbounds ptr, ptr %argv, i64 %cb64
+  %cb_str = load ptr, ptr %cb_slot, align 8
+  %cb_len = call i64 @rt_strlen(ptr %cb_str)
+  %cb_v64 = call i64 @str_to_i64(ptr %cb_str, i64 %cb_len, ptr %ok_p)
+  %cb_v32 = trunc i64 %cb_v64 to i32
+  call void @aot_cpu_set_compact_bits(i32 %cb_v32)
+  %idx_cb2 = add i32 %idx, 2
+  store i32 %idx_cb2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_shards:
+  %is_sh = call i1 @rt_cstreq(ptr %arg, ptr @.fl_shards)
+  br i1 %is_sh, label %do_shards, label %chk_cache_mb
+
+do_shards:
+  %sh_next = add i32 %idx, 1
+  %sh_oob = icmp sge i32 %sh_next, %argc
+  br i1 %sh_oob, label %err_missing_arg, label %parse_shards
+
+parse_shards:
+  %sh64 = sext i32 %sh_next to i64
+  %sh_slot = getelementptr inbounds ptr, ptr %argv, i64 %sh64
+  %sh_str = load ptr, ptr %sh_slot, align 8
+  %sh_len = call i64 @rt_strlen(ptr %sh_str)
+  %sh_v64 = call i64 @str_to_i64(ptr %sh_str, i64 %sh_len, ptr %ok_p)
+  %sh_v32 = trunc i64 %sh_v64 to i32
+  call void @aot_cpu_set_shards(i32 %sh_v32)
+  %idx_sh2 = add i32 %idx, 2
+  store i32 %idx_sh2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_cache_mb:
+  %is_cmb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_cache_mb)
+  br i1 %is_cmb, label %do_cache_mb, label %chk_cfr
+
+do_cache_mb:
+  %cm_next = add i32 %idx, 1
+  %cm_oob = icmp sge i32 %cm_next, %argc
+  br i1 %cm_oob, label %err_missing_arg, label %parse_cache_mb
+
+parse_cache_mb:
+  %cm64 = sext i32 %cm_next to i64
+  %cm_slot = getelementptr inbounds ptr, ptr %argv, i64 %cm64
+  %cm_str = load ptr, ptr %cm_slot, align 8
+  %cm_len = call i64 @rt_strlen(ptr %cm_str)
+  %cm_v64 = call i64 @str_to_i64(ptr %cm_str, i64 %cm_len, ptr %ok_p)
+  %cm_v32 = trunc i64 %cm_v64 to i32
+  call void @aot_cpu_set_cache_mb(i32 %cm_v32)
+  %idx_cm2 = add i32 %idx, 2
+  store i32 %idx_cm2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_cfr:
+  %is_cfr = call i1 @rt_cstreq(ptr %arg, ptr @.fl_compress_fr)
+  br i1 %is_cfr, label %do_cfr, label %chk_disk_dedup
+
+do_cfr:
+  call void @aot_cpu_set_compress_fr(i32 1)
+  %idx_cfr1 = add i32 %idx, 1
+  store i32 %idx_cfr1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_disk_dedup:
+  %is_dd = call i1 @rt_cstreq(ptr %arg, ptr @.fl_disk_dedup)
+  br i1 %is_dd, label %do_disk_dedup, label %chk_gpu_dev
+
+do_disk_dedup:
+  %dd_next = add i32 %idx, 1
+  %dd_oob = icmp sge i32 %dd_next, %argc
+  br i1 %dd_oob, label %err_missing_arg, label %parse_disk_dedup
+
+parse_disk_dedup:
+  %dd64 = sext i32 %dd_next to i64
+  %dd_slot = getelementptr inbounds ptr, ptr %argv, i64 %dd64
+  %dd_str = load ptr, ptr %dd_slot, align 8
+  call void @aot_cpu_set_disk_dedup(ptr %dd_str)
+  %idx_dd2 = add i32 %idx, 2
+  store i32 %idx_dd2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_gpu_dev:
+  %is_gd = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_device)
+  br i1 %is_gd, label %do_gpu_dev, label %chk_gpu_ooc
+
+do_gpu_dev:
+  %gd_next = add i32 %idx, 1
+  %gd_oob = icmp sge i32 %gd_next, %argc
+  br i1 %gd_oob, label %err_missing_arg, label %parse_gpu_dev
+
+parse_gpu_dev:
+  %gd64 = sext i32 %gd_next to i64
+  %gd_slot = getelementptr inbounds ptr, ptr %argv, i64 %gd64
+  %gd_str = load ptr, ptr %gd_slot, align 8
+  %gd_len = call i64 @rt_strlen(ptr %gd_str)
+  %gd_v64 = call i64 @str_to_i64(ptr %gd_str, i64 %gd_len, ptr %ok_p)
+  %gd_v32 = trunc i64 %gd_v64 to i32
+  call void @gpu_set_device_idx(i32 %gd_v32)
+  %idx_gd2 = add i32 %idx, 2
+  store i32 %idx_gd2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_gpu_ooc:
+  %is_gooc = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_ooc)
+  br i1 %is_gooc, label %do_gpu_ooc, label %chk_gpu
+
+do_gpu_ooc:
+  call void @gpu_set_ooc_mode(i32 1)
+  %idx_go1 = add i32 %idx, 1
+  store i32 %idx_go1, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_gpu:
@@ -2240,6 +2383,7 @@ read_ckpt:
   %ck_slot = getelementptr inbounds ptr, ptr %argv, i64 %ck64
   %ck_val = load ptr, ptr %ck_slot, align 8
   store ptr %ck_val, ptr %ckpt_p, align 8
+  call void @aot_cpu_set_ckpt_dir(ptr %ck_val)
   %idx_ck2 = add i32 %idx, 2
   store i32 %idx_ck2, ptr %arg_idx_p, align 4
   br label %arg_loop
@@ -2258,6 +2402,7 @@ read_recover:
   %rc_slot = getelementptr inbounds ptr, ptr %argv, i64 %rc64
   %rc_val = load ptr, ptr %rc_slot, align 8
   store ptr %rc_val, ptr %recover_p, align 8
+  call void @aot_cpu_set_recover_dir(ptr %rc_val)
   %idx_rc2 = add i32 %idx, 2
   store i32 %idx_rc2, ptr %arg_idx_p, align 4
   br label %arg_loop
@@ -2374,6 +2519,7 @@ read_aot_arg:
   br label %arg_loop
 
 do_workers:
+  call void @aot_cpu_set_workers_explicit(i32 1)
   %wk_next = add i32 %idx, 1
   %wk_oob = icmp sge i32 %wk_next, %argc
   br i1 %wk_oob, label %err_missing_arg, label %parse_workers_val
@@ -3018,23 +3164,64 @@ gpu_exec_prep:
   %p_g_nprops = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
   %g_nprops = load i64, ptr %p_g_nprops, align 8
   %g_has_props = icmp sgt i64 %g_nprops, 0
-  %c_argv = alloca [7 x ptr], align 8
-  %ca0 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 0
-  %ca1 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 1
-  %ca2 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 2
-  %ca3 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 3
-  %ca4 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 4
-  %ca5 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 5
-  %ca6 = getelementptr inbounds [7 x ptr], ptr %c_argv, i64 0, i64 6
+  %c_argv = alloca [12 x ptr], align 8
+  %ca0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 0
+  %ca1 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 1
+  %ca2 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 2
+  %ca3 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 3
   store ptr %runner_p, ptr %ca0, align 8
   store ptr @.str_gpu_tmp_mlir, ptr %ca1, align 8
   store ptr @.str_arg_backend, ptr %ca2, align 8
   store ptr %gpu_be, ptr %ca3, align 8
-  %ca4_v = select i1 %g_has_props, ptr @.str_arg_expv, ptr null
-  %ca5_v = select i1 %g_has_props, ptr @.str_gpu_tmp_vis, ptr null
-  store ptr %ca4_v, ptr %ca4, align 8
-  store ptr %ca5_v, ptr %ca5, align 8
-  store ptr null, ptr %ca6, align 8
+  %g_idx_p = alloca i64, align 8
+  store i64 4, ptr %g_idx_p, align 8
+  br i1 %g_has_props, label %g_add_expv, label %g_chk_dev
+g_add_expv:
+  %gi0 = load i64, ptr %g_idx_p, align 8
+  %gp0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gi0
+  store ptr @.str_arg_expv, ptr %gp0, align 8
+  %gi1 = add i64 %gi0, 1
+  %gp1 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gi1
+  store ptr @.str_gpu_tmp_vis, ptr %gp1, align 8
+  %gi2 = add i64 %gi1, 1
+  store i64 %gi2, ptr %g_idx_p, align 8
+  br label %g_chk_dev
+g_chk_dev:
+  %gdev = call i32 @gpu_get_device_idx()
+  %has_gdev = icmp sge i32 %gdev, 0
+  br i1 %has_gdev, label %g_add_dev, label %g_chk_ooc
+g_add_dev:
+  %gdbuf = alloca [16 x i8], align 1
+  %gdev_s = srem i32 %gdev, 10
+  %gdev_c = add i32 %gdev_s, 48
+  %gdev_b = trunc i32 %gdev_c to i8
+  store i8 %gdev_b, ptr %gdbuf, align 1
+  %gdb1 = getelementptr inbounds i8, ptr %gdbuf, i64 1
+  store i8 0, ptr %gdb1, align 1
+  %gd0 = load i64, ptr %g_idx_p, align 8
+  %gdp0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gd0
+  store ptr @.str_arg_dev, ptr %gdp0, align 8
+  %gd1 = add i64 %gd0, 1
+  %gdp1 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gd1
+  store ptr %gdbuf, ptr %gdp1, align 8
+  %gd2 = add i64 %gd1, 1
+  store i64 %gd2, ptr %g_idx_p, align 8
+  br label %g_chk_ooc
+g_chk_ooc:
+  %gooc = call i32 @gpu_get_ooc_mode()
+  %has_gooc = icmp ne i32 %gooc, 0
+  br i1 %has_gooc, label %g_add_ooc, label %g_term_argv
+g_add_ooc:
+  %go0 = load i64, ptr %g_idx_p, align 8
+  %gop0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %go0
+  store ptr @.str_arg_ooc, ptr %gop0, align 8
+  %go1 = add i64 %go0, 1
+  store i64 %go1, ptr %g_idx_p, align 8
+  br label %g_term_argv
+g_term_argv:
+  %gend = load i64, ptr %g_idx_p, align 8
+  %gpend = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gend
+  store ptr null, ptr %gpend, align 8
   call void @io_flush_all()
   %gpid = call i32 @sys_fork()
   %g_is_child = icmp eq i32 %gpid, 0
@@ -3061,7 +3248,13 @@ gpu_wait:
   %g_sh = lshr i32 %gwstat, 8
   %g_ec = and i32 %g_sh, 255
   %g_missing = icmp eq i32 %g_ec, 127
-  br i1 %g_missing, label %gpu_fallback_norun, label %gpu_done
+  br i1 %g_missing, label %gpu_fallback_norun, label %gpu_chk_ooc_fb
+
+gpu_chk_ooc_fb:
+  %g_ovf = icmp eq i32 %g_ec, 152
+  %g_ooc_on = icmp ne i32 %gooc, 0
+  %g_ooc_fb = and i1 %g_ovf, %g_ooc_on
+  br i1 %g_ooc_fb, label %do_run_checker, label %gpu_done
 
 gpu_fallback_norun:
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_norun)

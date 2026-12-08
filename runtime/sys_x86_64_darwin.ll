@@ -211,7 +211,7 @@ entry:
   %res = call { i64, i64 } asm sideeffect
     "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
     "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
-    (i64 33554947, i64 3, ptr %addr, i64 %val64, i64 0)
+    (i64 33554947, i64 3, ptr %addr, i64 %val64, i64 500)
   %ret64 = extractvalue { i64, i64 } %res, 0
   %ret = trunc i64 %ret64 to i32
   ret i32 %ret
@@ -280,12 +280,33 @@ clamp:
   %raw = phi i32 [ %v1, %check_val1 ], [ %v2, %check_val2 ]
   %lt1 = icmp slt i32 %raw, 1
   %c1 = select i1 %lt1, i32 1, i32 %raw
-  %gt16 = icmp sgt i32 %c1, 16
-  %c2 = select i1 %gt16, i32 16, i32 %c1
+  %gt128 = icmp sgt i32 %c1, 128
+  %c2 = select i1 %gt128, i32 128, i32 %c1
   ret i32 %c2
 
 fallback:
   ret i32 4
+}
+
+; Return total physical RAM in bytes via sysctl(CTL_HW=6, HW_MEMSIZE=24)
+define i64 @sys_total_ram() {
+entry:
+  %mib = alloca [2 x i32], align 4
+  %val = alloca i64, align 8
+  %len = alloca i64, align 8
+  %mib0 = getelementptr inbounds [2 x i32], ptr %mib, i64 0, i64 0
+  %mib1 = getelementptr inbounds [2 x i32], ptr %mib, i64 0, i64 1
+  store i32 6, ptr %mib0, align 4
+  store i32 24, ptr %mib1, align 4
+  store i64 0, ptr %val, align 8
+  store i64 8, ptr %len, align 8
+  %rc = call i32 @sys_sysctl_raw(ptr %mib, i32 2, ptr %val, ptr %len)
+  %ok = icmp eq i32 %rc, 0
+  %v = load i64, ptr %val, align 8
+  %pos = icmp sgt i64 %v, 0
+  %good = and i1 %ok, %pos
+  %res = select i1 %good, i64 %v, i64 17179869184
+  ret i64 %res
 }
 
 ; Wall-clock time in milliseconds via Darwin SYS_gettimeofday (0x2000074 = 33554548)

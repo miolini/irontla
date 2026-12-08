@@ -7285,7 +7285,10 @@ compute_init:
   %p_max_depth_cfg = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
   %cfg_max_depth = load i64, ptr %p_max_depth_cfg, align 8
 
-  br i1 %has_rcv_c, label %do_true_recover, label %do_normal_init
+  %aot_m_rcv = call i32 @aot_cpu_get_mode()
+  %not_aot_rcv = icmp ne i32 %aot_m_rcv, 1
+  %do_interp_rcv = and i1 %has_rcv_c, %not_aot_rcv
+  br i1 %do_interp_rcv, label %do_true_recover, label %do_normal_init
 
 do_true_recover:
   call void @io_write_cstr(i32 1, ptr @.str_rcv_start)
@@ -7343,13 +7346,13 @@ process_init_check:
   %p_ncon_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
   %ncon_a = load i64, ptr %p_ncon_a, align 8
   %aot_c4 = icmp eq i64 %ncon_a, 0
-  %aot_e0 = and i1 %aot_c1, %aot_c2
-  %aot_e1 = and i1 %aot_e0, %aot_c3
-  %aot_elig = and i1 %aot_e1, %aot_c4
+  %aot_e0 = and i1 %aot_c1, %aot_c3
+  %aot_e1 = and i1 %aot_e0, %aot_c4
+  %aot_elig = and i1 %aot_e1, %aot_c2
   %aot_auto_elig = and i1 %aot_auto, %aot_elig
   %aot_ae32 = zext i1 %aot_auto_elig to i32
   store i32 %aot_ae32, ptr %aot_auto_elig_p, align 4
-  %aot_ok3 = and i1 %aot_force, %aot_elig
+  %aot_ok3 = and i1 %aot_force, %aot_e1
   br i1 %aot_ok3, label %try_aot_cpu, label %save_aot_init_chk
 
 save_aot_init_chk:

@@ -59,9 +59,9 @@ Measured head-to-head on Jack Vanlightly's [`AtomicLog.tla`](https://github.com/
 | `SingletonDrive` (`-deadlock`) | `1,554,534` | `4,089,061` | `20` | 12T Cold | — | **`0.53s`** (`94ms` search) | — |
 | `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28x faster** |
 | `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77x faster** |
-| `QuorumDriveTree` (`-deadlock`, `--compact --fp-bits 28`) | `65,606,927` | `295,764,044` | `29` | 12T Warm | `4.82s` | **`2.44s`** (`2.41s` search, **`122.5M st/s`**, `1.58 GB` RSS) | **1.98x faster** |
-| `QuorumDriveTree` (`-deadlock`, auto-tiered) | `65,606,927` | `295,847,264` | `29` | 12T Warm (no flag) | `4.82s` | **`2.75s`** (`2.70s` search, `<2.5 GB` RAM) | **1.75x faster** |
-| **`Grid1B` (1.00B distinct, `--compact --fp-bits 31`)** | **`1,000,000,000`** | **`2,997,000,001`** | `2998` | **12T Cold** | — | **`19.45s`** (**`18.93s`** search, **`158.3M st/s`**, `8.63 GB` RSS) | **8.63 B/state, 0 swaps** |
+| `QuorumDriveTree` (`-deadlock`, `--compact --fp-bits 28 --shards 8`) | `65,606,927` | `295,764,044` | `29` | 12T Warm (`v0.3.0`) | `4.82s` | **`1.75s`** (`1.72s` search, **`172.0M st/s`**, `1.58 GB` RSS) | **2.75x faster** |
+| `QuorumDriveTree` (`-deadlock`, zero-flag default) | `65,606,927` | `295,764,044` | `29` | Auto-adaptive (no flags) | `4.82s` | **`2.50s`** search (**`118.4M st/s`**, auto 12T + AOT) | **1.93x faster** |
+| **`Grid1B` (1.00B distinct, `--compact --fp-bits 31 --shards 8`)** | **`1,000,000,000`** | **`2,997,000,001`** | `2998` | **12T Cold (`v0.3.0`)** | — | **`17.44s`** (**`16.90s`** search, **`177.4M st/s`**, `8.63 GB` RSS) | **8.63 B/state, 0 swaps** |
 
 - **Bug-Reproducing & Ultra-Large Config Parity:**
   - `AtomicLog_B1.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `54ms` (`2,451,488` gen / `677,747` distinct).
