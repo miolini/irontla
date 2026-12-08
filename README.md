@@ -98,6 +98,8 @@ On Jack Vanlightly's real-world [`AtomicLog.tla`](https://github.com/Vanlightly/
 | `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77× faster** |
 | `QuorumDriveTree` (`-deadlock`, auto-tiered) | `65,606,927` | 12T Warm (no flag) | `4.82s` | **`2.75s`** (`2.70s` search, `<2.5 GB` RAM) | **1.75× faster** |
 
+*Also verified with 100% exact invariant/state parity on `AtomicLog_B1.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `54ms`, `677,747` distinct), `AtomicLog_B3.cfg` (`AL_CheckTailPrefixIsWritten` violated in `11ms`, `20,394` distinct), `AtomicLog_B4.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `9ms`, `50,179` distinct), and `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 8`: `17,208 == 17,208` distinct in `10ms`).*
+
 > **Takeaways & Footprint:**
 > - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
 > - **Large-Scale Stress (`3.1 Chandy-Lamport`):** **42.7×** faster than Java TLC at `-workers 1` (**45.6×** at `-workers 4`) with **6.5×–6.8× lower peak RSS**; `warpspec 0.2.1` timed out in `tla-gpu-gen` codegen (`>7m42s`, `>3.2 GB` RAM).
@@ -154,6 +156,7 @@ Specs outside this subset automatically fall back to the `no_std` CPU checker un
 | Subsystem | Design |
 | :--- | :--- |
 | **Whole-Program LLVM LTO** | `llvm-link` → `opt -passes='internalize,default<O3>'` → `llc -O3` (NEON / AVX2+BMI2+POPCNT / RV64GC+Zba+Zbb+V) → `no_std` link (**0 undefined libc/CRT symbols** across all 6 targets, incl. Win64 COFF `kernel32`-only). |
+| **Native Packed-State CPU AOT** | Automatic tiered promotion at `4,096` distinct states (or immediate via `--aot-cpu`; disable via `--no-aot`) compiles specs to native LLVM IR (`src/aot_cpu.ll`) linked with `build/aot_runtime.bc` (`28 KB`, `runtime/aot_bfs_runtime.ll`): `TypeOK`/`Init`-guided flat bit-packed states (`56–64 B/state`), double-buffered 2 GiB lazy `MAP_SHARED` read-before-CAS fingerprint slabs, persistent 128-worker `fork()` + `ulock`/`futex` pool, `alwaysinline` `@aot_bfs_emit`, content-addressed binary cache (`/tmp/irontla_aot_<hex16>.bin`), reaching **`109.5M states/s`** on 12-core Apple Silicon. |
 | **16-Way SIMD SwissTable** | 1-byte control metadata probed 16 slots at a time via `<16 x i8>` SIMD (`87.5%` load factor: NEON on arm64, AVX2 `vpmovmskb` on x86_64, RVV `vmseq.vx` on riscv64) with `@llvm.prefetch.p0` 8 entries ahead. |
 | **Load-Time Bytecode VM** | Compiles hot predicates, guards, and `\A`/`\E` quantifiers (`BC_FORALL`/`BC_EXISTS`, `BC_LOAD_LOCAL_FIELD`) into compact linear bytecode over a flat `sym_id`-indexed local register file. |
 | **Zero-Copy Streaming BFS & DFID** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet`, plus `-dfid <N>`, true mid-BFS binary `-checkpoint`/`-recover` (full `%FpSet` + frontier `%Val` codec), and `-disktrace <path>` `mmap` trace store. |
@@ -172,14 +175,14 @@ flowchart LR
     Input[".tla & .cfg Specs"] --> Lexer["lexer.ll<br/>Layout-Sensitive Lexer"]
     Lexer --> Parser["parser.ll<br/>Pratt + Junction Parser"]
     Parser --> Eval["eval.ll<br/>Bytecode VM + Streaming @eval_next_cb"]
-    Parser --> Codegen["codegen.ll / gpu_mlir.ll<br/>--aot LLVM IR & --gpu MLIR"]
+    Parser --> Codegen["aot_cpu.ll / codegen.ll / gpu_mlir.ll<br/>--aot-cpu Native AOT, --aot LLVM IR & --gpu MLIR"]
     Eval <--> Value["value.ll<br/>Scalar Pools + Hash-Consing + Bitsets"]
     Eval --> Checker["checker.ll<br/>SwissTable + Factored Symmetry + Futex Pool"]
     Checker --> Runtime["runtime/sys_*.ll<br/>Raw Syscalls: arm64 / x86_64 / riscv64 / win64 (0 libc)"]
 ```
 
 <details>
-<summary><strong>Module Breakdown (21 pure <code>.ll</code> files, 62,065 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
+<summary><strong>Module Breakdown (23 pure <code>.ll</code> files, 101,215 lines — 100% LLVM IR &amp; MLIR, 0 C/C++)</strong></summary>
 
 <br />
 
@@ -193,6 +196,7 @@ flowchart LR
 | [`runtime/mem.ll`](runtime/mem.ll) | 609 | `mmap`-backed auto-chaining `%Arena` (256 MB demand chunks past 16 GB), overflow-safe growable `%Buf`, `@sys_getenv`, and `"no-builtins"` memory/string primitives |
 | [`runtime/io.ll`](runtime/io.ll) | 329 | Buffered stdout/stderr writer, `i64`/`u64` formatting, file reader, and `str_to_i64` |
 | [`runtime/hash.ll`](runtime/hash.ll) | 1,185 | FNV-1a + SplitMix64 hashing, 16-way SIMD SwissTable `%FpSet`, disk-backed `@fp_set_init_file`, barrier-grown shared `%FpSet` (`@fp_set_grow_shared`), lock-free atomic `%FpSet`, prefetch-pipelined batch inserts, and string interning |
+| [`runtime/aot_bfs_runtime.ll`](runtime/aot_bfs_runtime.ll) | 937 | Portable `no_std` lock-free parallel BFS runtime (`build/aot_runtime.bc`, `28 KB`): double-buffered 2 GiB lazy `MAP_SHARED` fingerprint slabs (read-before-CAS probing + parallel rehashing), double-buffered packed state frontiers, persistent `fork()` + `ulock`/`futex` worker pool (up to 128 workers), 256-state work stealing & local batching, and `alwaysinline` `@aot_bfs_emit` |
 | [`src/abi.ll`](src/abi.ll) | 309 | Shared zero-padding LLVM IR struct layouts, enum constants, and size verification |
 | [`src/lexer.ll`](src/lexer.ll) | 2,030 | TLA+ & `.cfg` tokenizer (nested `(* *)` comments, CRLF `\r\n`, multi-module `.tla` boundaries, layout-sensitive `/\` and `\/`, digit-prefixed identifiers, backslash & parenthesized infix ops `(+)`, `(-)`, `++`/`--`/`&`/`|`/`^^`/`\oplus`, postfix `^+`/`^*`) |
 | [`src/parser.ll`](src/parser.ll) | 5,197 | Recursive-descent + precedence-climbing TLA+ & `.cfg` parser (`%AstSpan` 16,384-entry side-table recording exact start/end `line`/`col` spans on action & operator ASTs, `col_stack[64]` & 512-level expr depth guards, multi-module `.tla` sibling parsing, speculative named `THEOREM` defs, junction-to-infix `=>`/`<=>` inside `\A`/`\E`, `[Module]`-scoped `.cfg` overrides, unaligned junction bullets, parameterized `INSTANCE`, TLAPS proof skip) + `@sany_check_module` & `@sany_check_invariants` (call-arity, primed-in-`Init`, action-level invariant checks, `EC=150`) |
@@ -202,6 +206,7 @@ flowchart LR
 | [`src/eval.ll`](src/eval.ll) | 18,874 | Expression & action-property evaluator, `-maxSetSize` enforcement, `RECURSIVE` ops, higher-order & call-by-name action args, `1..n` canonical `VAL_SEQ` (incl. `[1..n -> C]`), multi-level chained `A!B!C!Op` `INSTANCE` scoping & module-scoped `.cfg` operator overrides, `ENV_FLAG_SUBST` & recursive-function `LET` action bindings, lazy `UNION`/`FUNC_SET`/`MODULE_REF` & 1-arg set-membership ops, `M!L` / `Op!k` / `Op!:` subexpression fallback, spec-dir relative file lookup, `CommunityModules`/`Apalache` (`CausalOrder`, `AntiFunction`, `IsStronglyConnected`, `Transpose`, `IsTreeWithRoot`, `FunAsSeq`, `Gen`, `SVG`, `Statistics`, `VectorClocks`, `DyadicRationals`, `Bitwise`, `Json`, `CSV`, `TLCExt`, ...), `TLCGet("config"\|"stats"\|"revision")`, bytecode VM, streaming `@eval_next_cb`, and `@eval_repl` |
 | [`src/checker.ll`](src/checker.ll) | 12,701 | Zero-copy streaming BFS, `-dfid <N>`, parallel transition-graph pass (`@checker_graph_pass_par`) with 1 GB demand-paged compact `i32` edge slabs & immediate unmap, mid-level dynamic `shared_fpset` 2× grow & retry, compact `i32` `fpidx_map`/`adj_to` liveness graph & early BFS/liveness buffer release, recursive `PROPERTY` expander & Tarjan SCC liveness (arbitrary `K`-stage nested `<>` chains, modes `1..19`, `[](\E x : P => <>[]Q)`, `WF`/`SF` as `PROPERTY` with `SYMMETRY` `ENABLED` fallback, chained `M1!M2!M3!Live`), refinement `M!Spec`, successor-level `VIEW` evaluation, true mid-BFS & numeric `-checkpoint`/`-recover`, `-disktrace <path>`, full TLC trace spans + `-generateSpecTE`, `-coverage <N>`, factored symmetry, `-simulate`/`-generate` (`@checker_get_mode`), `-difftrace`, `-continue`, `-dump dot\|json`, `MP.java` `-tool` codes, `-diskfp`, `-noTrace` |
 | [`src/codegen.ll`](src/codegen.ll) | 1,272 | Portable AOT spec-to-LLVM-IR compiler (`--aot <out.ll>`) emitting native `@aot_init_native` & `@aot_next_native` LLVM IR directly via raw syscalls |
+| [`src/aot_cpu.ll`](src/aot_cpu.ll) | 7,074 | Native packed-state CPU AOT compiler (`--aot-cpu` & automatic tiered promotion at `4,096` distinct states): `TypeOK`/`Init`-guided packed struct layout, compile-time constant folding (`@eval_expr`, `AST_FUNC_DEF`, `Quantify`, `CHOOSE`), small-bitset unrolling, continuation-stack action lowering, `SYMMETRY` orbit canonicalization, and content-addressed binary caching (`/tmp/irontla_aot_<hex16>.bin`) |
 | [`src/gpu_mlir.ll`](src/gpu_mlir.ll) | 4,711 | Pure `no_std` MLIR `gpu` dialect emitter (`--emit-mlir` / `--gpu`): parallel grid-stride `@init_kernel` (`init_wg=64`), bit-packed `1×i32` frontier states (`3×` lower VRAM) + density-guarded 0-`muli` shift/mask bitset indexing, tight `max_frontier`, Booleans, finite-enum string/model sets, flat-record & fixed-domain function/array flattening (`TCommit`, `AsynchInterface`), violation state snapshots (`var_names` + `ctrl[8]`/`ctrl[16..]`), nested/multi-bound `\E`, 4× thread coarsening + non-atomic `visited` pre-check + 4-way striped counters, wait-free `i32` atomics (`SPIR-V` / `NVPTX` / `ROCDL`), clean `-1` CPU fallback |
 | [`src/smt.ll`](src/smt.ll) | 4,148 | Pure `no_std` LLVM IR Apalache SMT solver & BMC engine (`@smt_run_bmc`): 2-Watched-Literal 1-UIP CDCL SAT solver with VSIDS & non-chronological backjumping, finite-domain scalar/sequence/permutation (`AllDifferent`)/function encoder, TLA+ AST encoder (arithmetic, comparisons, Booleans, `IF/THEN/ELSE`, `\A`/`\E`, `UNCHANGED`, `EXCEPT`, whole-function `AST_FUNC_DEF`, parameterized ops, set filters), `--emit-smt` SMT-LIB2 export, TLC/Apalache trace decoding, and hybrid MLIR/Vulkan GPU portfolio handoff |
 | [`gpu/smt_solve.mlir`](gpu/smt_solve.mlir) | 159 | Portable MLIR `gpu.module` parallel WalkSAT/portfolio kernel (`@smt_solve`) lowering to SPIR-V (Vulkan/MoltenVK), NVPTX (CUDA), and ROCDL (ROCm), dispatching up to 32,768 parallel GPU threads over level-0 propagated CNF |
@@ -259,8 +264,10 @@ make test-runtime TARGET=x86_64-darwin
 # 4. Model-check a TLA+ spec (drop-in TLC CLI)
 ./build/irontla -config MySpec.cfg MySpec.tla
 
-# Multi-core parallel BFS, frontier-only low-RAM mode, portable AOT LLVM IR, or MLIR GPU mode
+# Multi-core parallel BFS, native packed-state CPU AOT, frontier-only low-RAM mode, or MLIR GPU mode
 ./build/irontla -workers auto -config MySpec.cfg MySpec.tla
+./build/irontla --aot-cpu -workers auto -config MySpec.cfg MySpec.tla
+./build/irontla --no-aot -config MySpec.cfg MySpec.tla
 ./build/irontla -noTrace -config MySpec.cfg MySpec.tla
 ./build/irontla --aot /tmp/myspec_aot.ll -config MySpec.cfg MySpec.tla
 ./build/irontla --gpu -config MySpec.cfg MySpec.tla

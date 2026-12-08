@@ -47,3 +47,22 @@
   - **Warm (cached):** IronTLA takes `146.0 ms` total vs `warpspec`'s `999.9 ms` (**3.3x** median speedup).
 - **IronTLA vs Java TLC (all 12 golden specs, `-workers 1`):** `146.0 ms` total vs `9524.2 ms` (**65.2x** overall, **97.4x** median speedup, **63.3x** median peak RSS reduction).
 - **Footprint & Dependencies:** IronTLA **`477 KB`** standalone `no_std` binary (`0` undefined libc symbols) vs `warpspec 0.2.1` `29.2 MB` (`warpspec` `20.7 MB` + `tla-gpu-gen` `8.5 MB`, embedded Cranelift JIT + Metal/Foundation + `c`/`rustc` fallback) vs Java TLC `2.17 MB` JAR (+ `372 MB` OpenJDK).
+
+## Large-Scale Real-World Benchmark: `AtomicLog.tla` (`Vanlightly/log-drive-specs`, Apple M2 Pro 12-Core, 32 GB RAM)
+
+Measured head-to-head on Jack Vanlightly's [`AtomicLog.tla`](https://github.com/Vanlightly/log-drive-specs) using IronTLA's pure `no_std` LLVM IR **Native Packed-State CPU AOT Compiler** (`src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`, packing states to `56–64 B` with lock-free read-before-CAS deduplication) vs `warpspec 0.2.1` (Cranelift JIT):
+
+| `AtomicLog.tla` Config | Distinct States | Generated | Depth | Mode | `warpspec 0.2.1` | **IronTLA (`--aot-cpu`)** | Speedup vs `warpspec` |
+| :--- | ---: | ---: | :---: | :--- | ---: | ---: | ---: |
+| `SingletonDrive` (`-deadlock`) | `1,554,534` | `4,089,061` | `20` | 1T Warm | `0.61s` | **`0.37s`** (`366ms` search) | **1.65x faster** |
+| `SingletonDrive` (`-deadlock`) | `1,554,534` | `4,089,061` | `20` | 12T Warm | `0.11s` | **`0.09s`** (`81ms` search) | **1.22x faster** |
+| `SingletonDrive` (`-deadlock`) | `1,554,534` | `4,089,061` | `20` | 12T Cold | — | **`0.53s`** (`94ms` search) | — |
+| `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28x faster** |
+| `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77x faster** |
+| `QuorumDriveTree` (`-deadlock`, auto-tiered) | `65,606,927` | `295,847,264` | `29` | 12T Warm (no flag) | `4.82s` | **`2.75s`** (`2.70s` search, `<2.5 GB` RAM) | **1.75x faster** |
+
+- **Bug-Reproducing & 13B Config Parity:**
+  - `AtomicLog_B1.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `54ms` (`2,451,488` gen / `677,747` distinct).
+  - `AtomicLog_B3.cfg`: `AL_CheckTailPrefixIsWritten` violated in `11ms` (`48,712` gen / `20,394` distinct).
+  - `AtomicLog_B4.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `9ms` (`158,381` gen / `50,179` distinct).
+  - `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 8`): `17,208 == 17,208` distinct states in `10ms`.
