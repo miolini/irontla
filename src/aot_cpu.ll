@@ -7414,7 +7414,10 @@ fail_ret:
 ; =============================================================================
 ; Part 7: AOT Mode Control, Content-Hash Binary Cache, Compile & Exec Driver
 ; =============================================================================
-@g_aot_cpu_mode = global i32 0, align 4 ; 0=auto-tiered, 1=force --aot-cpu, -1=--no-aot
+@g_aot_cpu_mode  = global i32 0, align 4 ; 0=auto-tiered, 1=force --aot-cpu, -1=--no-aot
+@g_aot_compact   = global i32 0, align 4 ; 0=64-bit dynamic fp, 1=32-bit compact tag
+@g_aot_fp_bits   = global i32 0, align 4 ; 0=auto, 20..35=fixed 2^N slots
+@g_aot_spill_dir = global ptr null, align 8 ; null=anon RAM, non-null=file-backed spill dir
 
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
@@ -7434,9 +7437,27 @@ entry:
   ret i32 %m
 }
 
+define void @aot_cpu_set_compact(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_compact, align 4
+  ret void
+}
+
+define void @aot_cpu_set_fp_bits(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_fp_bits, align 4
+  ret void
+}
+
+define void @aot_cpu_set_spill_dir(ptr %dir) {
+entry:
+  store ptr %dir, ptr @g_aot_spill_dir, align 8
+  ret void
+}
+
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [18 x i8] c"/tmp/irontla_aot_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot2_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -7444,6 +7465,9 @@ entry:
 @.s_fl_w     = private unnamed_addr constant [9 x i8]  c"-workers\00"
 @.s_fl_dl    = private unnamed_addr constant [10 x i8] c"-deadlock\00"
 @.s_fl_dep   = private unnamed_addr constant [7 x i8]  c"-depth\00"
+@.s_fl_cmp   = private unnamed_addr constant [10 x i8] c"--compact\00"
+@.s_fl_fpb   = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
+@.s_fl_spl   = private unnamed_addr constant [8 x i8]  c"--spill\00"
 
 ; Compile command fragments:
 ; PATH="/opt/homebrew/opt/llvm/bin:$PATH" llvm-link <ll> build/aot_runtime.bc -o <base>.bc && opt -passes='default<O3>' <base>.bc -o <base>.opt.bc && llc -O3 -mcpu=native -filetype=obj -relocation-model=pic <base>.opt.bc -o <base>.o && clang -nostdlib -lSystem -e _start <base>.o -o <bin>
@@ -7661,16 +7685,17 @@ c_wait:
   br i1 %c_ok, label %run_bin, label %ret_fb
 
 run_bin:
-  ; Build argv for native binary: [binp, "-workers", <N>, ("-deadlock"), ("-depth", <D>), null]
+  ; Build argv for native binary: [binp, "-workers", <N>, ("-deadlock"), ("-depth", <D>), ("--compact"), ("--fp-bits", <B>), ("--spill", <dir>), null]
   %wbuf = alloca [32 x i8], align 1
   %dbuf = alloca [32 x i8], align 1
+  %fbuf = alloca [32 x i8], align 1
   %nw64 = sext i32 %num_workers to i64
   call void @ac_fmt_i64_cstr(ptr %wbuf, i64 %nw64)
-  %r_argv = alloca [8 x ptr], align 8
+  %r_argv = alloca [16 x ptr], align 8
   store ptr %binp, ptr %r_argv, align 8
-  %ra1 = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 1
+  %ra1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 1
   store ptr @.s_fl_w, ptr %ra1, align 8
-  %ra2 = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 2
+  %ra2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 2
   store ptr %wbuf, ptr %ra2, align 8
   %idx_p = alloca i64, align 8
   store i64 3, ptr %idx_p, align 8
@@ -7679,7 +7704,7 @@ run_bin:
   br i1 %no_dl, label %add_dl, label %chk_dep_arg
 add_dl:
   %i0 = load i64, ptr %idx_p, align 8
-  %pdl = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 %i0
+  %pdl = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %i0
   store ptr @.s_fl_dl, ptr %pdl, align 8
   %i1 = add i64 %i0, 1
   store i64 %i1, ptr %idx_p, align 8
@@ -7687,22 +7712,66 @@ add_dl:
 
 chk_dep_arg:
   %has_d = icmp sgt i64 %max_depth, 0
-  br i1 %has_d, label %add_dep, label %term_argv
+  br i1 %has_d, label %add_dep, label %chk_cmp_arg
 add_dep:
   call void @ac_fmt_i64_cstr(ptr %dbuf, i64 %max_depth)
   %id0 = load i64, ptr %idx_p, align 8
-  %pdp1 = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 %id0
+  %pdp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %id0
   store ptr @.s_fl_dep, ptr %pdp1, align 8
   %id1 = add i64 %id0, 1
-  %pdp2 = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 %id1
+  %pdp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %id1
   store ptr %dbuf, ptr %pdp2, align 8
   %id2 = add i64 %id1, 1
   store i64 %id2, ptr %idx_p, align 8
+  br label %chk_cmp_arg
+
+chk_cmp_arg:
+  %use_cmp = load i32, ptr @g_aot_compact, align 4
+  %has_cmp = icmp ne i32 %use_cmp, 0
+  br i1 %has_cmp, label %add_cmp, label %chk_fpb_arg
+add_cmp:
+  %ic0 = load i64, ptr %idx_p, align 8
+  %pcmp = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %ic0
+  store ptr @.s_fl_cmp, ptr %pcmp, align 8
+  %ic1 = add i64 %ic0, 1
+  store i64 %ic1, ptr %idx_p, align 8
+  br label %chk_fpb_arg
+
+chk_fpb_arg:
+  %use_fpb = load i32, ptr @g_aot_fp_bits, align 4
+  %has_fpb = icmp sgt i32 %use_fpb, 0
+  br i1 %has_fpb, label %add_fpb, label %chk_spl_arg
+add_fpb:
+  %fpb64 = sext i32 %use_fpb to i64
+  call void @ac_fmt_i64_cstr(ptr %fbuf, i64 %fpb64)
+  %if0 = load i64, ptr %idx_p, align 8
+  %pfp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %if0
+  store ptr @.s_fl_fpb, ptr %pfp1, align 8
+  %if1 = add i64 %if0, 1
+  %pfp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %if1
+  store ptr %fbuf, ptr %pfp2, align 8
+  %if2 = add i64 %if1, 1
+  store i64 %if2, ptr %idx_p, align 8
+  br label %chk_spl_arg
+
+chk_spl_arg:
+  %use_spl = load ptr, ptr @g_aot_spill_dir, align 8
+  %has_spl = icmp ne ptr %use_spl, null
+  br i1 %has_spl, label %add_spl, label %term_argv
+add_spl:
+  %is0 = load i64, ptr %idx_p, align 8
+  %psp1 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %is0
+  store ptr @.s_fl_spl, ptr %psp1, align 8
+  %is1 = add i64 %is0, 1
+  %psp2 = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %is1
+  store ptr %use_spl, ptr %psp2, align 8
+  %is2 = add i64 %is1, 1
+  store i64 %is2, ptr %idx_p, align 8
   br label %term_argv
 
 term_argv:
   %iend = load i64, ptr %idx_p, align 8
-  %pend = getelementptr inbounds [8 x ptr], ptr %r_argv, i64 0, i64 %iend
+  %pend = getelementptr inbounds [16 x ptr], ptr %r_argv, i64 0, i64 %iend
   store ptr null, ptr %pend, align 8
 
   %envp2 = call ptr @sys_get_envp()

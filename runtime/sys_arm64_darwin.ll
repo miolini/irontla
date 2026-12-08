@@ -130,6 +130,18 @@ entry:
   ret i32 %ret
 }
 
+; SYS_madvise = 75, MADV_DONTNEED = 4
+define i32 @sys_madvise_dontneed(ptr %addr, i64 %len) {
+entry:
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #75\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    (ptr %addr, i64 %len, i64 4)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; SYS_ftruncate = 201
 define i32 @sys_ftruncate(i32 %fd, i64 %len) {
 entry:

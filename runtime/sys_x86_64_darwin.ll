@@ -140,6 +140,18 @@ entry:
   ret i32 %ret
 }
 
+; SYS_madvise = 0x200004b (33554507), MADV_DONTNEED = 4
+define i32 @sys_madvise_dontneed(ptr %addr, i64 %len) {
+entry:
+  %res = call { i64, i64 } asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554507, ptr %addr, i64 %len, i64 4)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; SYS_ftruncate = 0x20000c9 (33554633)
 define i32 @sys_ftruncate(i32 %fd, i64 %len) {
 entry:

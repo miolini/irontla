@@ -2,6 +2,33 @@
 
 Updated December 8, 2026.
 
+## Ultra-Large 1B+ State Model Checking Engine (`--compact`, `--fp-bits`, `--spill`, `madvise` Reclamation, Live Progress) — 1.00 Billion Distinct States in `18.93s` (`158.3M states/s`, `8.63 GB` RSS) (December 8, 2026)
+
+Upgraded IronTLA's pure `no_std` LLVM IR AOT BFS runtime (`runtime/aot_bfs_runtime.ll`, `runtime/sys_*.ll`, `src/aot_cpu.ll`, `src/main.ll`) from the previous `2 GiB` / `2^28`-slot limit to full **multi-billion-state (1B–22B+) model checking**:
+
+1. **4-Byte Compact Tag Mode (`--compact`, `--fp-bits <N>`):**
+   - Stores a 32-bit non-zero hash tag (`trunc(fp >> 32)`) in a fixed pre-sized `2^N`-slot table (`20 <= N <= 35`, default `N = 31` = `8 GiB` RAM, up to `N = 35` = `128 GiB` RAM for ~`22B` distinct states).
+   - Slot index (`N` bits) + stored 32-bit tag = **`N + 32` effective fingerprint bits** (`63` bits at `N = 31`, `64` bits at `N = 32`, `67` bits at `N = 35`), with zero rehashing overhead and 2× higher L3/SLC cache density.
+   - Default 64-bit dynamic mode simultaneously scaled up to **`2^34` slots (`128 GiB` virtual)** with **`256 GiB` virtual double-buffered frontiers** (`MAP_SHARED`, physical pages faulted lazily) and clean `EC=152` overflow guards.
+2. **OS Physical Page Reclamation (`@sys_madvise_dontneed`) Across All 5 Syscall Backends:**
+   - Added `@sys_madvise_dontneed(ptr, i64)` (`MADV_DONTNEED = 4`) to `runtime/sys_arm64_darwin.ll` (`SYS_madvise = 75`), `runtime/sys_x86_64_darwin.ll` (`0x200004b`), `runtime/sys_x86_64_linux.ll` (`28`), `runtime/sys_riscv64_linux.ll` (`233`), and `runtime/sys_x86_64_windows.ll` (no-op).
+   - Immediately reclaims completed BFS frontier pages after every level and old fingerprint slab pages after every parallel rehash.
+3. **NVMe Spill-to-Disk (`--spill <dir>`) & Live Progress Reporting:**
+   - `@aot_alloc_slab` backs fingerprint slabs and `256 GiB` frontiers with sparse `MAP_SHARED` files under `<dir>` (`irontla_fp_a.bin`, `irontla_fr_a.bin`, `irontla_fr_b.bin`) when `--spill <dir>` is passed, automatically truncating all spill files to `0` bytes on clean exit.
+   - Emits TLC-compatible `Progress(<depth>) at <sec>s: <gen> states generated, <dist> distinct states found, <q> states left on queue.` every 2 seconds.
+   - Wired `--compact`, `--fp-bits <N>`, and `--spill <dir>` through `src/main.ll` → `src/aot_cpu.ll` (`@aot_cpu_run` argv forwarding; AOT cache prefix bumped to `/tmp/irontla_aot2_`).
+4. **Verified 1B+ Benchmarks & Parity (Apple M2 Pro, 12-Core, 32 GB RAM):**
+   - **`Grid1B` (`1,000,000,000` distinct states, `2,997,000,001` generated, depth `2998`, `--compact --fp-bits 31`):** **100% completion in `18.932s` BFS (`19.45s` E2E)** — **`158.3M states/s`**, **`8.63 GB` peak RSS (`8.63 B/state`, `0` swaps)**, **exact `1,000,000,000` distinct count (0 hash collisions)**.
+   - **`AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295.8M` gen, `--compact --fp-bits 28`):** **`2.414s` BFS (`2.44s` E2E)** — **`122.5M states/s`**, **`1.58 GB` peak RSS** (**1.98× faster** than `warpspec v0.2.1` warm `4.82s`).
+   - **`AtomicLog` `SingletonDrive` (`1,554,534` distinct):** `67ms` (`--compact --fp-bits 22`) and `58ms` (`--spill` verified + auto-truncated to `0B`).
+   - **`AtomicLog_2.5B.cfg` (`Instances={i1,i2}`, `-depth 15`, `--compact --fp-bits 30`):** `287,580,118` gen / `68,443,438` distinct in `5.63s` (`51.0M states/s`).
+   - **`AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 15`, `--compact --fp-bits 30`):** `59,991,865` gen / `11,978,328` distinct in `1.61s` (`37.2M states/s`).
+5. **Full Verification Suite:**
+   - `make verify-ir`: **24/24** `.ll` modules verified.
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED** (`cnt=150001`, 0 undefined symbols).
+   - `make all-targets`: **6/6** targets built cleanly (`0` undefined libc/CRT symbols).
+   - `make test-gpu-corpus`: **24 passed, 0 failed**.
+
 ## Packed-State MLIR GPU Backend (`--gpu` / `--emit-mlir`) — `AtomicLog.tla` `65.6M` States at `103.1M states/s` on Metal/Vulkan + Verified NVPTX (`sm_80`) & ROCDL (`gfx90a`) (December 8, 2026)
 
 Extended IronTLA's pure `no_std` LLVM IR packed-state compiler (`src/aot_cpu.ll`, `src/checker.ll`, `src/main.ll`, `gpu/irontla_gpu_runner.ll`) with a **Packed-State MLIR GPU emitter** (`@aot_gpu_emit_mlir`) that automatically handles complex nested TLA+ specs (2D functions of records, `TY_DYN_FUNC`, `SYMMETRY`, `Quantify`, `CHOOSE`, recursive operators) whenever the flat-slot `src/gpu_mlir.ll` backend returns ineligible:

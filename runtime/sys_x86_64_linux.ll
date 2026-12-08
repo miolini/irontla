@@ -181,6 +181,17 @@ entry:
   ret i32 %ret
 }
 
+; SYS_madvise = 28, MADV_DONTNEED = 4
+define i32 @sys_madvise_dontneed(ptr %addr, i64 %len) {
+entry:
+  %ret64 = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 28, ptr %addr, i64 %len, i64 4)
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; SYS_ftruncate = 77
 define i32 @sys_ftruncate(i32 %fd, i64 %len) {
 entry:

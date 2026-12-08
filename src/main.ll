@@ -106,6 +106,9 @@ declare i32  @checker_run(ptr, ptr, ptr, ptr)
 declare i32  @checker_run_gpu_liveness(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 declare void @aot_cpu_set_mode(i32)
+declare void @aot_cpu_set_compact(i32)
+declare void @aot_cpu_set_fp_bits(i32)
+declare void @aot_cpu_set_spill_dir(ptr)
 
 ; -----------------------------------------------------------------------------
 ; String Constants
@@ -130,6 +133,9 @@ declare void @aot_cpu_set_mode(i32)
 @.fl_aot           = private unnamed_addr constant [6 x i8] c"--aot\00"
 @.fl_aot_cpu       = private unnamed_addr constant [10 x i8] c"--aot-cpu\00"
 @.fl_no_aot        = private unnamed_addr constant [9 x i8] c"--no-aot\00"
+@.fl_compact       = private unnamed_addr constant [10 x i8] c"--compact\00"
+@.fl_fp_bits       = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
+@.fl_spill         = private unnamed_addr constant [8 x i8] c"--spill\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
 @.fl_gpu_report_json = private unnamed_addr constant [18 x i8] c"--gpu-report=json\00"
@@ -1547,12 +1553,61 @@ do_aot_cpu:
 
 chk_no_aot:
   %is_naot = call i1 @rt_cstreq(ptr %arg, ptr @.fl_no_aot)
-  br i1 %is_naot, label %do_no_aot, label %chk_gpu
+  br i1 %is_naot, label %do_no_aot, label %chk_compact
 
 do_no_aot:
   call void @aot_cpu_set_mode(i32 -1)
   %idx_na1 = add i32 %idx, 1
   store i32 %idx_na1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_compact:
+  %is_cmp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_compact)
+  br i1 %is_cmp, label %do_compact, label %chk_fp_bits
+
+do_compact:
+  call void @aot_cpu_set_compact(i32 1)
+  %idx_cm1 = add i32 %idx, 1
+  store i32 %idx_cm1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_fp_bits:
+  %is_fpb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_fp_bits)
+  br i1 %is_fpb, label %do_fp_bits, label %chk_spill
+
+do_fp_bits:
+  %fb_next = add i32 %idx, 1
+  %fb_oob = icmp sge i32 %fb_next, %argc
+  br i1 %fb_oob, label %err_missing_arg, label %parse_fp_bits
+
+parse_fp_bits:
+  %fb64 = sext i32 %fb_next to i64
+  %fb_slot = getelementptr inbounds ptr, ptr %argv, i64 %fb64
+  %fb_str = load ptr, ptr %fb_slot, align 8
+  %fb_len = call i64 @rt_strlen(ptr %fb_str)
+  %fb_v64 = call i64 @str_to_i64(ptr %fb_str, i64 %fb_len, ptr %ok_p)
+  %fb_v32 = trunc i64 %fb_v64 to i32
+  call void @aot_cpu_set_fp_bits(i32 %fb_v32)
+  %idx_fb2 = add i32 %idx, 2
+  store i32 %idx_fb2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_spill:
+  %is_spl = call i1 @rt_cstreq(ptr %arg, ptr @.fl_spill)
+  br i1 %is_spl, label %do_spill, label %chk_gpu
+
+do_spill:
+  %sp_next = add i32 %idx, 1
+  %sp_oob = icmp sge i32 %sp_next, %argc
+  br i1 %sp_oob, label %err_missing_arg, label %parse_spill
+
+parse_spill:
+  %sp64 = sext i32 %sp_next to i64
+  %sp_slot = getelementptr inbounds ptr, ptr %argv, i64 %sp64
+  %sp_str = load ptr, ptr %sp_slot, align 8
+  call void @aot_cpu_set_spill_dir(ptr %sp_str)
+  %idx_sp2 = add i32 %idx, 2
+  store i32 %idx_sp2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_gpu:

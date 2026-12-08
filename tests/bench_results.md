@@ -59,10 +59,13 @@ Measured head-to-head on Jack Vanlightly's [`AtomicLog.tla`](https://github.com/
 | `SingletonDrive` (`-deadlock`) | `1,554,534` | `4,089,061` | `20` | 12T Cold | — | **`0.53s`** (`94ms` search) | — |
 | `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28x faster** |
 | `QuorumDriveTree` (`-deadlock`) | `65,606,927` | `295,847,264` | `29` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77x faster** |
+| `QuorumDriveTree` (`-deadlock`, `--compact --fp-bits 28`) | `65,606,927` | `295,764,044` | `29` | 12T Warm | `4.82s` | **`2.44s`** (`2.41s` search, **`122.5M st/s`**, `1.58 GB` RSS) | **1.98x faster** |
 | `QuorumDriveTree` (`-deadlock`, auto-tiered) | `65,606,927` | `295,847,264` | `29` | 12T Warm (no flag) | `4.82s` | **`2.75s`** (`2.70s` search, `<2.5 GB` RAM) | **1.75x faster** |
+| **`Grid1B` (1.00B distinct, `--compact --fp-bits 31`)** | **`1,000,000,000`** | **`2,997,000,001`** | `2998` | **12T Cold** | — | **`19.45s`** (**`18.93s`** search, **`158.3M st/s`**, `8.63 GB` RSS) | **8.63 B/state, 0 swaps** |
 
-- **Bug-Reproducing & 13B Config Parity:**
+- **Bug-Reproducing & Ultra-Large Config Parity:**
   - `AtomicLog_B1.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `54ms` (`2,451,488` gen / `677,747` distinct).
   - `AtomicLog_B3.cfg`: `AL_CheckTailPrefixIsWritten` violated in `11ms` (`48,712` gen / `20,394` distinct).
   - `AtomicLog_B4.cfg`: `AL_CheckTailIncludesCompletedAppends` violated in `9ms` (`158,381` gen / `50,179` distinct).
-  - `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 8`): `17,208 == 17,208` distinct states in `10ms`.
+  - `AtomicLog_2.5B.cfg` (`Instances={i1,i2}`, `-depth 15`, `--compact --fp-bits 30`): `287,580,118` gen / `68,443,438` distinct in `5.63s` (`51.0M st/s`).
+  - `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `-depth 15`, `--compact --fp-bits 30`): `59,991,865` gen / `11,978,328` distinct in `1.61s` (`37.2M st/s`).
