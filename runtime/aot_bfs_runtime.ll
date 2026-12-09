@@ -142,6 +142,10 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_dd_wbuf_p  = internal global ptr null, align 8 ; lazy per-process 64 KB write buffer (fp_mode=4 only)
 @g_dd_wlen_p  = internal global [64 x i32] zeroinitializer, align 16
 @g_dd_sbuf_p  = internal global ptr null, align 8 ; persistent per-process merge scratch buffer (zero per-epoch mmap!)
+@g_dd_cbuf_p  = internal global ptr null, align 8 ; persistent per-process candidate read buffer (zero per-part mmap!)
+@g_dd_cbuf_cap = internal global i64 0, align 8
+@g_dd_rtmp_p  = internal global ptr null, align 8 ; persistent per-process radix scatter buffer (zero copy-back!)
+@g_dd_rtmp_cap = internal global i64 0, align 8
 
 ; CLI flag strings
 @.fl_workers  = private unnamed_addr constant [9 x i8]  c"-workers\00"
@@ -694,10 +698,32 @@ emit_nz:
   %o_nz = add i64 %o, 1
   br label %cont
 zrun_init:
-  br label %zrun_loop
+  br label %zrun_w8
+zrun_w8:
+  ; 8-byte (i64) word-at-a-time zero-run scanner (8x faster on unchanged state fields!)
+  %zi8 = phi i64 [ %i, %zrun_init ], [ %zi8_n, %zrun_w8_inc ]
+  %zc8_r = phi i64 [ 0, %zrun_init ], [ %zc8_n, %zrun_w8_inc ]
+  %zi8_e = add i64 %zi8, 8
+  %zc8_e = add i64 %zc8_r, 8
+  %w8_ok1 = icmp sle i64 %zi8_e, %tot
+  %w8_ok2 = icmp sle i64 %zc8_e, 255
+  %w8_ok = and i1 %w8_ok1, %w8_ok2
+  br i1 %w8_ok, label %zrun_w8_chk, label %zrun_loop
+zrun_w8_chk:
+  %w8p_c = getelementptr inbounds i8, ptr %src, i64 %zi8
+  %zi8_p = sub i64 %zi8, %sb
+  %w8p_p = getelementptr inbounds i8, ptr %src, i64 %zi8_p
+  %w8_c = load i64, ptr %w8p_c, align 1
+  %w8_p = load i64, ptr %w8p_p, align 1
+  %w8_eq = icmp eq i64 %w8_c, %w8_p
+  br i1 %w8_eq, label %zrun_w8_inc, label %zrun_loop
+zrun_w8_inc:
+  %zi8_n = add i64 %zi8, 8
+  %zc8_n = add i64 %zc8_r, 8
+  br label %zrun_w8
 zrun_loop:
-  %zi = phi i64 [ %i, %zrun_init ], [ %zi1, %zrun_inc ]
-  %zc = phi i64 [ 0, %zrun_init ], [ %zc1, %zrun_inc ]
+  %zi = phi i64 [ %zi8, %zrun_w8 ], [ %zi8, %zrun_w8_chk ], [ %zi1, %zrun_inc ]
+  %zc = phi i64 [ %zc8_r, %zrun_w8 ], [ %zc8_r, %zrun_w8_chk ], [ %zc1, %zrun_inc ]
   %z_end = icmp sge i64 %zi, %tot
   %z_max = icmp sge i64 %zc, 255
   %z_stop = or i1 %z_end, %z_max
@@ -768,10 +794,23 @@ dec_z:
   %di_p2 = sub i64 %di, %sb
   %src_z = getelementptr inbounds i8, ptr %dst, i64 %di_p2
   %dst_z = getelementptr inbounds i8, ptr %dst, i64 %di
-  ; Copy c64 bytes from dst[di-sb ..] to dst[di ..] (safe byte-by-byte when c64 > sb!)
-  br label %zcp_loop
+  ; 8-byte word-at-a-time copy when sb >= 8 (safe forward copy even when c64 > sb!), then byte tail
+  %sb_ge8 = icmp sge i64 %sb, 8
+  br i1 %sb_ge8, label %zcp_w8, label %zcp_loop
+zcp_w8:
+  %k8 = phi i64 [ 0, %dec_z ], [ %k8_n, %zcp_w8_body ]
+  %k8_e = add i64 %k8, 8
+  %k8_ok = icmp sle i64 %k8_e, %c64
+  br i1 %k8_ok, label %zcp_w8_body, label %zcp_loop
+zcp_w8_body:
+  %zp8 = getelementptr inbounds i8, ptr %src_z, i64 %k8
+  %zv8 = load i64, ptr %zp8, align 1
+  %zd8 = getelementptr inbounds i8, ptr %dst_z, i64 %k8
+  store i64 %zv8, ptr %zd8, align 1
+  %k8_n = add i64 %k8, 8
+  br label %zcp_w8
 zcp_loop:
-  %k = phi i64 [ 0, %dec_z ], [ %k1, %zcp_body ]
+  %k = phi i64 [ 0, %dec_z ], [ %k8, %zcp_w8 ], [ %k1, %zcp_body ]
   %kd = icmp sge i64 %k, %c64
   br i1 %kd, label %zcp_done, label %zcp_body
 zcp_body:
@@ -1330,7 +1369,7 @@ probe:
 define internal void @aot_dd_put_uvarint(i32 %fd, ptr %obuf, ptr %opos_p, i64 %val) alwaysinline {
 entry:
   %pos0 = load i64, ptr %opos_p, align 8
-  %need_fl = icmp sge i64 %pos0, 65520
+  %need_fl = icmp sge i64 %pos0, 262128
   br i1 %need_fl, label %do_fl, label %enc_init
 do_fl:
   call void @aot_write_all(i32 %fd, ptr %obuf, i64 %pos0)
@@ -1395,7 +1434,7 @@ dec_loop:
   %need_ref = icmp sge i64 %pos, %len
   br i1 %need_ref, label %refill, label %read_b
 refill:
-  %n = call i64 @sys_read(i32 %fd, ptr %ibuf, i64 65536)
+  %n = call i64 @sys_read(i32 %fd, ptr %ibuf, i64 262144)
   %eof = icmp sle i64 %n, 0
   br i1 %eof, label %ret_acc, label %ref_ok
 ref_ok:
@@ -1600,7 +1639,7 @@ entry:
   %p_hcm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
   %hc_mask = load i64, ptr %p_hcm, align 8
   %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
-  %vbuf = call ptr @sys_mmap_shared(i64 65536)
+  %vbuf = call ptr @sys_mmap_shared(i64 262144)
   %vb_null = icmp eq ptr %vbuf, null
   br i1 %vb_null, label %ret_end, label %sort_loop
 
@@ -1625,7 +1664,7 @@ do_sort_ok:
   %sffd = load i32, ptr %sffdp, align 4
   call i64 @sys_lseek(i32 %sffd, i64 0, i32 0)
   call void @aot_read_all(i32 %sffd, ptr %sbuf, i64 %sbytes)
-  call void @aot_dd_radix_heapsort(ptr %sbuf, i64 %scnt, i64 8)
+  %sbuf_sorted = call ptr @aot_dd_radix_sort_into(ptr %sbuf, i64 %scnt, i64 8)
   ; Re-encode sorted 64-bit hashes as lossless LEB128 delta-varint stream!
   store i64 0, ptr %vpos_p, align 8
   call i32 @sys_ftruncate(i32 %sffd, i64 0)
@@ -1637,7 +1676,7 @@ venc_loop:
   %vd = icmp sge i64 %vi, %scnt
   br i1 %vd, label %venc_done, label %venc_body
 venc_body:
-  %vfp_p = getelementptr inbounds i64, ptr %sbuf, i64 %vi
+  %vfp_p = getelementptr inbounds i64, ptr %sbuf_sorted, i64 %vi
   %vfp = load i64, ptr %vfp_p, align 8
   ; Pre-warm the Full-RAM hot-cache in parallel across all 12 cores (after old slabs were freed!)
   %hc_sl_b = and i64 %vfp, %hc_mask
@@ -1659,7 +1698,7 @@ venc_cl:
   br label %sort_loop
 
 ret_clean:
-  call i32 @sys_munmap(ptr %vbuf, i64 65536)
+  call i32 @sys_munmap(ptr %vbuf, i64 262144)
   br label %ret_end
 
 ret_end:
@@ -1794,21 +1833,38 @@ ret_end:
   ret void
 }
 
-; O(M) 256-bucket L2-cache-resident MSB Radix Pre-Partition (bits 57..50) + SIMD Floyd Hole-Sift Heapsort
-; Eliminates DRAM cache misses during sorting of large partitions (4x-6x faster!)
-define internal void @aot_dd_radix_heapsort(ptr %buf, i64 %n, i64 %rec_sz) noinline {
+; Zero-Copy O(M) 256-bucket L2-cache-resident MSB Radix Pre-Partition (bits 57..50) + SIMD Floyd Hole-Sift
+; Uses persistent per-worker @g_dd_rtmp_p (zero per-partition mmap/munmap, zero copy-back!) and returns sorted ptr!
+define internal ptr @aot_dd_radix_sort_into(ptr %buf, i64 %n, i64 %rec_sz) noinline {
 entry:
   %small = icmp slt i64 %n, 1024
   br i1 %small, label %fallback, label %do_radix
 fallback:
   call void @aot_dd_heapsort(ptr %buf, i64 %n, i64 %rec_sz)
-  ret void
+  ret ptr %buf
 do_radix:
   %tot_b = mul i64 %n, %rec_sz
-  %tmp = call ptr @sys_mmap_shared(i64 %tot_b)
-  %t_null = icmp eq ptr %tmp, null
-  br i1 %t_null, label %fallback, label %cnt_init
+  %rtmp0 = load ptr, ptr @g_dd_rtmp_p, align 8
+  %rcap0 = load i64, ptr @g_dd_rtmp_cap, align 8
+  %r_ok1 = icmp ne ptr %rtmp0, null
+  %r_ok2 = icmp uge i64 %rcap0, %tot_b
+  %r_fit = and i1 %r_ok1, %r_ok2
+  br i1 %r_fit, label %cnt_init, label %grow_rtmp
+grow_rtmp:
+  br i1 %r_ok1, label %unmap_old_rt, label %alloc_new_rt
+unmap_old_rt:
+  call i32 @sys_munmap(ptr %rtmp0, i64 %rcap0)
+  br label %alloc_new_rt
+alloc_new_rt:
+  %r_new = call ptr @sys_mmap_shared(i64 %tot_b)
+  %t_null = icmp eq ptr %r_new, null
+  br i1 %t_null, label %fallback, label %save_rt
+save_rt:
+  store ptr %r_new, ptr @g_dd_rtmp_p, align 8
+  store i64 %tot_b, ptr @g_dd_rtmp_cap, align 8
+  br label %cnt_init
 cnt_init:
+  %tmp = phi ptr [ %rtmp0, %do_radix ], [ %r_new, %save_rt ]
   %cnts = alloca [256 x i64], align 16
   %offs = alloca [256 x i64], align 16
   call void @llvm.memset.p0.i64(ptr %cnts, i8 0, i64 2048, i1 false)
@@ -1849,7 +1905,7 @@ scat_init:
 scat_loop:
   %si = phi i64 [ 0, %scat_init ], [ %si1, %scat_body ]
   %sd = icmp sge i64 %si, %n
-  br i1 %sd, label %copy_back, label %scat_body
+  br i1 %sd, label %sub_loop_entry, label %scat_body
 scat_body:
   %soff = mul i64 %si, %rec_sz
   %sp = getelementptr inbounds i8, ptr %buf, i64 %soff
@@ -1865,13 +1921,11 @@ scat_body:
   call void @llvm.memcpy.p0.p0.i64(ptr %dp, ptr %sp, i64 %rec_sz, i1 false)
   %si1 = add i64 %si, 1
   br label %scat_loop
-copy_back:
-  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %tmp, i64 %tot_b, i1 false)
-  call i32 @sys_munmap(ptr %tmp, i64 %tot_b)
+sub_loop_entry:
   br label %sub_loop
 sub_loop:
-  %bi = phi i64 [ 0, %copy_back ], [ %bi1, %sub_next ]
-  %bpos = phi i64 [ 0, %copy_back ], [ %bpos1, %sub_next ]
+  %bi = phi i64 [ 0, %sub_loop_entry ], [ %bi1, %sub_next ]
+  %bpos = phi i64 [ 0, %sub_loop_entry ], [ %bpos1, %sub_next ]
   %bd = icmp sge i64 %bi, 256
   br i1 %bd, label %done, label %sub_body
 sub_body:
@@ -1881,7 +1935,7 @@ sub_body:
   br i1 %bneed, label %sub_sort, label %sub_next
 sub_sort:
   %boff = mul i64 %bpos, %rec_sz
-  %bptr = getelementptr inbounds i8, ptr %buf, i64 %boff
+  %bptr = getelementptr inbounds i8, ptr %tmp, i64 %boff
   call void @aot_dd_heapsort(ptr %bptr, i64 %bcnt, i64 %rec_sz)
   br label %sub_next
 sub_next:
@@ -1889,7 +1943,7 @@ sub_next:
   %bi1 = add i64 %bi, 1
   br label %sub_loop
 done:
-  ret void
+  ret ptr %tmp
 }
 
 ; Parallel worker-stealing level-end O(N + M) external-memory streaming merge across 64 partitions
@@ -1914,10 +1968,10 @@ entry:
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
   %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
 
-  ; Persistent per-worker L2-hot streaming buffers (64 KB read + 64 KB write) + 256-state merge batch buffer
-  ; Allocated ONCE per worker (zero per-epoch mmap/munmap TLB shootdowns!)
+  ; Persistent per-worker streaming buffers (256 KB read + 256 KB write) + 256-state merge batch buffer
+  ; Allocated ONCE per worker (zero per-epoch mmap/munmap TLB shootdowns, 4x fewer read/write syscalls!)
   %mbuf_sz = mul i64 256, %sb
-  %sbuf_tot = add i64 131072, %mbuf_sz
+  %sbuf_tot = add i64 524288, %mbuf_sz
   %sbuf0 = load ptr, ptr @g_dd_sbuf_p, align 8
   %has_sbuf = icmp ne ptr %sbuf0, null
   br i1 %has_sbuf, label %sbuf_ok, label %alloc_sbuf
@@ -1934,8 +1988,8 @@ dd_oom_early:
 sbuf_ok:
   %sbuf = phi ptr [ %sbuf0, %entry ], [ %sbuf_new, %store_sbuf ]
   %ibuf = getelementptr inbounds i8, ptr %sbuf, i64 0
-  %obuf = getelementptr inbounds i8, ptr %sbuf, i64 65536
-  %mbuf = getelementptr inbounds i8, ptr %sbuf, i64 131072
+  %obuf = getelementptr inbounds i8, ptr %sbuf, i64 262144
+  %mbuf = getelementptr inbounds i8, ptr %sbuf, i64 524288
   %mcnt_p = alloca i64, align 8
   %ib_pos_p = alloca i64, align 8
   %ib_len_p = alloca i64, align 8
@@ -1977,16 +2031,33 @@ do_part:
   %n_old = load i64, ptr %fcp, align 8
 
   %cbytes = mul i64 %m, %rec_sz
-  %cbuf = call ptr @sys_mmap_shared(i64 %cbytes)
-  %cb_null = icmp eq ptr %cbuf, null
-  br i1 %cb_null, label %dd_oom, label %dd_read_c
+  %cbuf0 = load ptr, ptr @g_dd_cbuf_p, align 8
+  %ccap0 = load i64, ptr @g_dd_cbuf_cap, align 8
+  %c_ok1 = icmp ne ptr %cbuf0, null
+  %c_ok2 = icmp uge i64 %ccap0, %cbytes
+  %c_fit = and i1 %c_ok1, %c_ok2
+  br i1 %c_fit, label %dd_read_c, label %grow_cbuf
+grow_cbuf:
+  br i1 %c_ok1, label %unmap_old_cb, label %alloc_new_cb
+unmap_old_cb:
+  call i32 @sys_munmap(ptr %cbuf0, i64 %ccap0)
+  br label %alloc_new_cb
+alloc_new_cb:
+  %cbuf_new = call ptr @sys_mmap_shared(i64 %cbytes)
+  %cb_null = icmp eq ptr %cbuf_new, null
+  br i1 %cb_null, label %dd_oom, label %save_cb
+save_cb:
+  store ptr %cbuf_new, ptr @g_dd_cbuf_p, align 8
+  store i64 %cbytes, ptr @g_dd_cbuf_cap, align 8
+  br label %dd_read_c
 dd_oom:
   cmpxchg ptr %p_ec, i32 0, i32 152 acq_rel monotonic, align 4
   br label %ret_clean
 dd_read_c:
+  %cbuf = phi ptr [ %cbuf0, %do_part ], [ %cbuf_new, %save_cb ]
   call i64 @sys_lseek(i32 %cfd, i64 0, i32 0)
   call void @aot_read_all(i32 %cfd, ptr %cbuf, i64 %cbytes)
-  call void @aot_dd_radix_heapsort(ptr %cbuf, i64 %m, i64 %rec_sz)
+  %cbuf_s = call ptr @aot_dd_radix_sort_into(ptr %cbuf, i64 %m, i64 %rec_sz)
 
   call i64 @sys_lseek(i32 %old_fd, i64 0, i32 0)
   call i64 @sys_lseek(i32 %new_fd, i64 0, i32 0)
@@ -2020,7 +2091,7 @@ m_step:
 
 m_chk_c:
   %coff = mul i64 %ci, %rec_sz
-  %crec = getelementptr inbounds i8, ptr %cbuf, i64 %coff
+  %crec = getelementptr inbounds i8, ptr %cbuf_s, i64 %coff
   %cfp = load i64, ptr %crec, align 8
   %dup_in_c = icmp eq i64 %cfp, %prev_c
   br i1 %dup_in_c, label %m_skip_c, label %m_cmp_old
@@ -2146,7 +2217,6 @@ trunc_cfd_f:
   call i32 @sys_ftruncate(i32 %cfd, i64 0)
   call i64 @sys_lseek(i32 %cfd, i64 0, i32 0)
   store i64 0, ptr %cp, align 8
-  call i32 @sys_munmap(ptr %cbuf, i64 %cbytes)
   br label %ploop
 
 ret_clean:
@@ -4023,7 +4093,7 @@ expand_batch_loop:
 dd_merge_lvl:
   %p_rcur_dd = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   store i64 0, ptr %p_rcur_dd, align 8
-  ; On <=1 GiB RAM budgets (small partitions), sequential merge avoids APFS ftruncate contention; >1 GiB uses parallel merge
+  ; On <=1 GiB RAM budgets (small partitions), sequential merge avoids APFS lock contention; >1 GiB uses parallel merge
   %tiny_ram_m = icmp ule i64 %ram_budget, 1073741824
   br i1 %tiny_ram_m, label %dd_merge_seq, label %dd_merge_par
 dd_merge_seq:

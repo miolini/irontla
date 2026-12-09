@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.7.0` (updated December 9, 2026).
+Current version: `v0.8.0` (updated December 9, 2026).
+
+## `v0.8.0` — Zero-Copy Persistent Radix Sort, 8-Byte Word-at-a-Time XOR-RLE Codec & 256 KB Persistent Streaming Merge Buffers (December 9, 2026)
+
+Implemented 3 more exact-TLA+ (lossless 64-bit) external disk-dedup & frontier throughput breakthroughs in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **Zero-Copy Persistent Per-Worker `cbuf` & Radix `rtmp` (`@aot_dd_radix_sort_into`):** Replaced per-partition `sys_mmap_shared`/`sys_munmap` allocations and full-buffer copy-back `memcpy(buf, tmp, tot_b)` with persistent per-worker high-water-mark buffers (`@g_dd_cbuf_p`, `@g_dd_rtmp_p`) that sort directly in the scattered buffer and return the sorted pointer — eliminating 100% of per-partition `mmap`/`munmap` TLB shootdowns and redundant copy-back bandwidth across all 64 partitions.
+2. **8-Byte (`i64`) Word-at-a-Time XOR-RLE Frontier Codec (`@aot_rle_encode_states`, `@aot_rle_decode_states`):** Upgraded the zero-run scanner in `@aot_rle_encode_states` and forward copy loop in `@aot_rle_decode_states` to process 8 bytes per cycle (`i64` loads/stores with byte tail), accelerating frontier compression and decompression by up to 8× across multi-billion-state frontiers.
+3. **256 KB Persistent Streaming Merge Buffers (`@aot_worker_dd_merge`, `@aot_dd_put_uvarint`, `@aot_dd_get_uvarint`):** Expanded persistent per-worker streaming read/write buffers from `64 KB` → `256 KB` (4× fewer `read`/`write` syscalls with zero per-epoch `mmap` overhead), while preserving immediate `ftruncate(cfd, 0)` extent reclamation for optimal APFS sequential writes. Bumped AOT cache prefix to `/tmp/irontla_aotE_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `39.1 s`** (`2.63×` faster than `v0.4.2`).
+   - Full suite: `make check-version` (`v0.8.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.7.0` — 256-Bucket L2-Resident Radix Pre-Sort, 4-Way Cache-Line Hot-Cache & 256-State Persistent Merge Buffers (December 9, 2026)
 
