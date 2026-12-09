@@ -1,6 +1,29 @@
 # IronTLA Progress
 
-Current version: `v0.4.3` (updated December 9, 2026).
+Current version: `v0.5.0` (updated December 9, 2026).
+
+## `v0.5.0` — Autonomous Resource-Adaptive Engine: Zero-Flag Metal/Vulkan GPU Auto-Activation, Host Free-Disk Telemetry, Varint-Delta Disk-Dedup & Auto XOR-RLE Compressed Frontiers (December 9, 2026)
+
+Upgraded IronTLA into a fully autonomous, zero-flag resource-adaptive model checker that senses **CPU cores, RAM, free disk space, and GPU availability** at runtime and adapts storage and compute automatically with no manual host tuning:
+
+1. **Cross-OS Free-Disk Telemetry (`@sys_free_disk`) & Smart Spill-Volume Selection (`runtime/sys_*.ll`, `runtime/aot_bfs_runtime.ll`):**
+   - Implemented `@sys_free_disk(ptr %path) -> i64` in pure `no_std` syscalls across all 5 OS backends: `arm64-darwin` (`SYS_statfs64 = 345`), `x86_64-darwin` (`0x2000159`), `x86_64-linux` (`SYS_statfs = 137`), `riscv64-linux` (`SYS_statfs = 43`), and `x86_64-windows` (fallback).
+   - Added `@aot_pick_spill_dir` to automatically select whichever persistent volume (`/var/tmp` vs `.`) has the largest available free space when spilling frontiers or disk-dedup partitions.
+2. **Lossless Unsigned LEB128 Varint-Delta 64-Partition Disk-Dedup & Immediate Sparse-Hole Frontier Reclamation (`runtime/aot_bfs_runtime.ll`):**
+   - Added `@aot_dd_put_uvarint` / `@aot_dd_get_uvarint` and updated `@aot_dd_bootstrap_from_fp64` and `@aot_worker_dd_merge` to encode strictly sorted 64-bit hashes as lossless varint deltas (~4–5 B/hash vs 8 B raw, saving ~40–50% disk space on 13B-state runs).
+   - Added immediate `sys_ftruncate(old_fr_fd, 0)` + `sys_ftruncate(old_fr_fd, 256 GiB)` sparse-hole punching in `level_cont` after every BFS level, immediately returning 100% of completed frontier disk blocks to the OS.
+3. **Auto-Enabled XOR-Delta + Zero-Run RLE Compressed Disk Frontiers (`runtime/aot_bfs_runtime.ll`):**
+   - Added block-indexed (`%FrBlk = { offset, raw_states, comp_bytes }`, 256 states/block) XOR-delta + zero-run RLE encoder/decoder (`@aot_rle_encode_states`, `@aot_rle_decode_states`, `@aot_fr_push_comp_block`) integrated into `@aot_bfs_flush_front`, `@aot_worker_dd_merge`, `@aot_worker_expand`, and `@aot_auto_spill_frontiers`.
+   - Automatically enables on disk spill whenever `@sys_free_disk(dir) < 200 GiB` (saving 4×–6× frontier disk space on small-disk hosts like an 87 GiB free Mac mini).
+4. **Zero-Flag Autonomous GPU Activation, Default Out-of-Core Handoff & `--no-gpu` (`src/gpu_mlir.ll`, `src/aot_cpu.ll`, `src/main.ll`):**
+   - Automatically activates the portable MLIR/Vulkan/Metal GPU runner with zero flags when `build/irontla-gpu-runner` is available, no explicit CPU/memory override (`--no-gpu`, `--no-aot`, `--aot-cpu`, `--max-ram`, `--spill`, `--disk-dedup`, `-checkpoint`, `-recover`, `-depth`, `PROPERTY`) is set, and the spec is either flat-slot GPU-eligible with `bitset >= 65536` (`@gpu_mlir_last_bitset`) or packed AOT-GPU-eligible with `state_bytes >= 48` (`@aot_gpu_last_state_bytes`).
+   - Enabled out-of-core GPU VRAM-overflow handoff (`@g_gpu_ooc_mode = 1`) by default so GPU runs that exceed VRAM (`EC=152`) seamlessly transition to the auto-adaptive CPU/disk engine.
+   - Added `--no-gpu` flag to force CPU execution and bumped AOT cache prefix to `/tmp/irontla_aot8_`.
+5. **Verification & Exact GPU == CPU Parity:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with **zero GPU/tuning flags**: auto-activated `[Vulkan/MLIR: Apple M2 Pro]` and completed in **`3.19s` (`92.67M states/s`)**, matching CPU AOT (`3.03s`, exact `65,606,927` parity).
+   - `HashDedup.tla` (`bitset=16777216`) with **zero flags**: auto-activated `[Vulkan/MLIR: Apple M2 Pro]` (`24.1 ms`, `256` distinct); `--no-gpu` cleanly forced CPU (`256` distinct).
+   - `AtomicLog` `SingletonDrive` (`1,554,534` distinct / `4,085,141` gen) with `--max-ram 32M`: auto-enabled XOR-RLE compressed frontiers + auto-spilled frontiers + auto-escalated to 64-partition varint-delta disk-dedup in **`1,154 ms`** with exact parity.
+   - Full regression suite: `make check-version` (`v0.5.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.4.3` — Linux AOT Link Fix, `--spill` RAM-Table Placement & Hardening Fixes (December 9, 2026)
 

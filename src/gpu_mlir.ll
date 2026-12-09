@@ -278,6 +278,12 @@ entry:
   ret ptr %r
 }
 
+define i64 @gpu_mlir_last_bitset() {
+entry:
+  %b = load i64, ptr @g_gpu_last_bitset_states, align 8
+  ret i64 %b
+}
+
 define ptr @gpu_mlir_last_summary() {
 entry:
   ret ptr @g_gpu_ok_buf

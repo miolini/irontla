@@ -333,6 +333,28 @@ fb:
   ret i64 17179869184
 }
 
+; Return available free disk bytes at %path via Linux x86_64 SYS_statfs = 137
+; struct statfs: f_bsize (i64) at offset 8, f_bavail (i64) at offset 32
+define i64 @sys_free_disk(ptr %path) {
+entry:
+  %buf = alloca [128 x i8], align 8
+  %rc = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 137, ptr %path, ptr %buf)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %calc, label %fail
+calc:
+  %p_bs = getelementptr inbounds i8, ptr %buf, i64 8
+  %bs = load i64, ptr %p_bs, align 8
+  %p_ba = getelementptr inbounds i8, ptr %buf, i64 32
+  %ba = load i64, ptr %p_ba, align 8
+  %bytes = mul i64 %bs, %ba
+  ret i64 %bytes
+fail:
+  ret i64 -1
+}
+
 ; Monotonic time in milliseconds via SYS_clock_gettime = 228 (CLOCK_MONOTONIC = 1)
 define i64 @sys_time_ms() {
 entry:

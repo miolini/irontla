@@ -35,6 +35,8 @@
 ; External Runtime & Cross-Module Declarations
 ; -----------------------------------------------------------------------------
 declare i32  @sys_ncpu()
+declare i32  @sys_open(ptr, i32, i32)
+declare i32  @sys_close(i32)
 declare ptr  @sys_getenv(ptr)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
@@ -44,6 +46,10 @@ declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
 declare i32  @checker_aot_gpu_emit_mlir(ptr, ptr, ptr, ptr)
 declare ptr  @gpu_mlir_last_reason()
+declare i64  @gpu_mlir_last_bitset()
+declare i32  @aot_cpu_get_mode()
+declare i64  @aot_gpu_last_state_bytes()
+declare i32  @aot_cpu_has_explicit_mem_cfg()
 declare ptr  @gpu_mlir_last_summary()
 declare void @gpu_mlir_set_report_mode(i32)
 declare void @gpu_mlir_print_report(i32, i32)
@@ -126,7 +132,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.3 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.5.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -158,6 +164,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.fl_gpu_device    = private unnamed_addr constant [13 x i8] c"--gpu-device\00"
 @.fl_gpu_ooc       = private unnamed_addr constant [10 x i8] c"--gpu-ooc\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
+@.fl_no_gpu        = private unnamed_addr constant [9 x i8] c"--no-gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
 @.fl_gpu_report_json = private unnamed_addr constant [18 x i8] c"--gpu-report=json\00"
 @.fl_json          = private unnamed_addr constant [6 x i8] c"-json\00"
@@ -208,6 +215,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.msg_gpu_fb       = private unnamed_addr constant [41 x i8] c"Note: Spec not eligible for GPU kernel (\00"
 @.msg_gpu_fb2      = private unnamed_addr constant [42 x i8] c"); falling back to no_std CPU checker...\0A\00"
 @.msg_gpu_norun    = private unnamed_addr constant [82 x i8] c"Note: irontla-gpu-runner not found (build with 'make gpu'); falling back to CPU.\0A\00"
+@.msg_gpu_ooc_fb   = private unnamed_addr constant [85 x i8] c"[IronTLA] GPU VRAM limit reached; handing off to resource-adaptive CPU/disk engine.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
 @.fl_num           = private unnamed_addr constant [5 x i8] c"-num\00"
@@ -1817,7 +1825,17 @@ do_gpu_ooc:
 
 chk_gpu:
   %is_gpu = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu)
-  br i1 %is_gpu, label %do_gpu, label %chk_gpu_rep
+  br i1 %is_gpu, label %do_gpu, label %chk_no_gpu
+
+chk_no_gpu:
+  %is_ngpu = call i1 @rt_cstreq(ptr %arg, ptr @.fl_no_gpu)
+  br i1 %is_ngpu, label %do_no_gpu, label %chk_gpu_rep
+
+do_no_gpu:
+  store i32 -1, ptr %gpu_mode_p, align 4
+  %idx_ng1 = add i32 %idx, 1
+  store i32 %idx_ng1, ptr %arg_idx_p, align 4
+  br label %arg_loop
 
 chk_gpu_rep:
   %is_grep = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_report)
@@ -3199,8 +3217,57 @@ do_gpu_report:
 
 chk_gpu_mode:
   %gm_v = load i32, ptr %gpu_mode_p, align 4
-  %is_gm = icmp ne i32 %gm_v, 0
-  br i1 %is_gm, label %do_gpu_run, label %do_run_checker
+  %is_gm_on = icmp sgt i32 %gm_v, 0
+  br i1 %is_gm_on, label %do_gpu_run, label %chk_auto_gpu
+
+chk_auto_gpu:
+  ; Autonomous GPU activation (zero flags!): when neither --gpu nor --no-gpu nor explicit CPU AOT/no-aot
+  ; was passed, if irontla-gpu-runner exists and the spec is a large GPU-eligible spec (>= 65536 states)
+  ; with no depth cap or temporal properties, automatically accelerate on Metal/Vulkan GPU!
+  %is_gm_auto = icmp eq i32 %gm_v, 0
+  %ag_aotm = call i32 @aot_cpu_get_mode()
+  %ag_aot0 = icmp eq i32 %ag_aotm, 0
+  %p_ag_np = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
+  %ag_np = load i64, ptr %p_ag_np, align 8
+  %ag_no_prop = icmp eq i64 %ag_np, 0
+  %p_ag_md = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
+  %ag_md = load i64, ptr %p_ag_md, align 8
+  %ag_no_md = icmp eq i64 %ag_md, 0
+  %ag_c1 = and i1 %is_gm_auto, %ag_aot0
+  %ag_c2 = and i1 %ag_no_prop, %ag_no_md
+  %ag_c3 = and i1 %ag_c1, %ag_c2
+  br i1 %ag_c3, label %probe_auto_gpu, label %do_run_checker
+
+probe_auto_gpu:
+  %ag_fd = call i32 @sys_open(ptr @.str_gpu_runner_fb, i32 0, i32 0)
+  %ag_has_bin = icmp sge i32 %ag_fd, 0
+  br i1 %ag_has_bin, label %probe_auto_gpu_elig, label %do_run_checker
+
+probe_auto_gpu_elig:
+  call i32 @sys_close(i32 %ag_fd)
+  %ag_erc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %ag_eok = icmp eq i32 %ag_erc, 0
+  br i1 %ag_eok, label %probe_auto_gpu_sz, label %probe_auto_gpu_aot
+
+probe_auto_gpu_sz:
+  %ag_bs = call i64 @gpu_mlir_last_bitset()
+  %ag_big = icmp sge i64 %ag_bs, 65536
+  br i1 %ag_big, label %gpu_exec_prep, label %do_run_checker
+
+probe_auto_gpu_aot:
+  %ag_exp_mem = call i32 @aot_cpu_has_explicit_mem_cfg()
+  %ag_no_emem = icmp eq i32 %ag_exp_mem, 0
+  br i1 %ag_no_emem, label %probe_auto_gpu_aot_emit, label %do_run_checker
+
+probe_auto_gpu_aot_emit:
+  %ag_arc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %ag_aok = icmp eq i32 %ag_arc, 0
+  br i1 %ag_aok, label %probe_auto_gpu_aot_sz, label %do_run_checker
+
+probe_auto_gpu_aot_sz:
+  %ag_sb = call i64 @aot_gpu_last_state_bytes()
+  %ag_abig = icmp sge i64 %ag_sb, 48
+  br i1 %ag_abig, label %gpu_exec_prep, label %do_run_checker
 
 do_gpu_run:
   %gm_erc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
@@ -3323,7 +3390,12 @@ gpu_chk_ooc_fb:
   %g_ovf = icmp eq i32 %g_ec, 152
   %g_ooc_on = icmp ne i32 %gooc, 0
   %g_ooc_fb = and i1 %g_ovf, %g_ooc_on
-  br i1 %g_ooc_fb, label %do_run_checker, label %gpu_done
+  br i1 %g_ooc_fb, label %gpu_ooc_handoff, label %gpu_done
+
+gpu_ooc_handoff:
+  call void @io_write_cstr(i32 2, ptr @.msg_gpu_ooc_fb)
+  call void @io_flush_all()
+  br label %do_run_checker
 
 gpu_fallback_norun:
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_norun)

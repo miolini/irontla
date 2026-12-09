@@ -5,7 +5,7 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.4.3-0ea5e9?style=for-the-badge" alt="Version v0.4.3" />
+  <img src="https://img.shields.io/badge/version-v0.5.0-0ea5e9?style=for-the-badge" alt="Version v0.5.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-559_KB_LTO-22c55e?style=for-the-badge" alt="559 KB binary" />
@@ -19,7 +19,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 108,455 lines of hand-written modern LLVM IR across 24 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native 100B+ CPU AOT + Portable MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 109,826 lines of hand-written modern LLVM IR across 24 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native 100B+ CPU AOT + Portable MLIR GPU)
 </p>
 
 <p>
@@ -162,7 +162,7 @@ Specs outside this subset automatically fall back to the `no_std` CPU checker un
 | Subsystem | Design |
 | :--- | :--- |
 | **Whole-Program LLVM LTO** | `llvm-link` → `opt -passes='internalize,default<O3>'` → `llc -O3` (NEON / AVX2+BMI2+POPCNT / RV64GC+Zba+Zbb+V) → `no_std` link (**0 undefined libc/CRT symbols** across all 6 targets, incl. Win64 COFF `kernel32`-only). |
-| **Native Packed-State CPU AOT & 100B+ Scale Engine** | Auto-adaptive OOM-proof defaults (automatic AOT promotion at `4,096` states + auto-detected host CPUs up to 128 threads + **75% OS-safe RAM budget reserving 25% for OS/desktop** + `--max-ram <MB|GB>` + **automatic mid-BFS frontier disk-spilling & progressive per-chunk `MADV_DONTNEED`** + **automatic mid-BFS escalation to 4B compact on >=32 GiB hosts or exact 64-partition O(1)-RAM streaming disk-dedup on low-RAM / 1 GB VMs**) with SIMD `@llvm.memcpy`, 2-pass `@llvm.prefetch` 64-entry batched probing, 4-way ILP parallel hashing, dynamic work-stealing chunking (`256..2048`), OS Transparent Huge Pages (`MADV_HUGEPAGE` on Linux), symmetry-invariant variable skipping (`@ac_type_has_model`), recursive `AST_OR_LIST`/`BOP_OR` static incremental invariant checking (`@aot_check_invariants_mask`), `--compact-bits 16|24|32|64`, **streaming O(1)-RAM (128 KB/worker) 64-partition external-memory disk dedup (`--disk-dedup <dir>`) + RAM hot-cache (`--cache-mb <M>`)**, AOT `-checkpoint`/`-recover`, and live 2s progress — reaching **`182.9M st/s`** (`1.617s`, exact) / **`192.3M st/s`** (`1.538s`, 16-bit) on `AtomicLog` `65.6M`, **`148.0M st/s`** on **`1,000,000,000` distinct states** (`20.25s`, `8.04 GiB` RSS), and solving `65.6M`–`13B+` state spaces even inside a **1 GB RAM VM** with zero flags. |
+| **Autonomous Resource-Adaptive Engine (CPU + RAM + Disk + GPU)** | Zero-flag host telemetry across all 5 OS backends (`@sys_ncpu`, `@sys_total_ram`, `@sys_free_disk` via `statfs64`/`statfs`): **automatic Metal/Vulkan GPU activation** for large GPU-eligible specs (`bitset >= 65536` or packed AOT-GPU `state_bytes >= 48`) with **out-of-core VRAM-overflow handoff enabled by default** (`--no-gpu` overrides), automatic AOT promotion at `4,096` states, **75% OS-safe RAM budget reserving 25% for OS/desktop** (`--max-ram <MB|GB>`), automatic spill-volume selection (largest free disk between `/var/tmp` and `.`), **auto-enabled XOR-delta + zero-run RLE compressed disk frontiers** (4×–6× smaller on disks with `< 200 GiB` free), **immediate sparse-hole frontier reclamation** (`ftruncate(0)`) after every BFS level, **progressive per-chunk `MADV_DONTNEED`**, and **lossless unsigned LEB128 varint-delta 64-partition external disk-dedup** (~4–5 B/hash, O(1) 128 KB/worker streaming merge). Reaches **`182.9M st/s`** (`1.617s`, exact) / **`192.3M st/s`** (`1.538s`, 16-bit) on `AtomicLog` `65.6M` CPU, **`92.7M–96.0M st/s`** (`3.08s–3.19s`) on `AtomicLog` `65.6M` Apple M2 Pro Metal GPU with **zero flags**, **`148.0M st/s`** on **`1,000,000,000` distinct states** (`20.25s`, `8.04 GiB` RSS), and solves `65.6M`–`13B+` state spaces even on low-RAM / small-disk machines. |
 | **16-Way SIMD SwissTable** | 1-byte control metadata probed 16 slots at a time via `<16 x i8>` SIMD (`87.5%` load factor: NEON on arm64, AVX2 `vpmovmskb` on x86_64, RVV `vmseq.vx` on riscv64) with `@llvm.prefetch.p0` 8 entries ahead. |
 | **Load-Time Bytecode VM** | Compiles hot predicates, guards, and `\A`/`\E` quantifiers (`BC_FORALL`/`BC_EXISTS`, `BC_LOAD_LOCAL_FIELD`) into compact linear bytecode over a flat `sym_id`-indexed local register file. |
 | **Zero-Copy Streaming BFS & DFID** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet`, plus `-dfid <N>`, true mid-BFS binary `-checkpoint`/`-recover` (full `%FpSet` + frontier `%Val` codec), and `-disktrace <path>` `mmap` trace store. |
@@ -306,7 +306,7 @@ make test-runtime TARGET=x86_64-darwin
 | `--aot-cpu` / `--no-aot` | Force immediate native packed-state CPU AOT compilation (`--aot-cpu`, `src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`) or disable automatic tiered AOT promotion (`--no-aot`; default auto-promotes safety specs at `4,096` distinct states) |
 | `--compact` / `--compact-bits <16\|24\|32\|64>` / `--fp-bits <N>` / `--shards <K>` | Compact RAM tables (16-bit, 24-bit 64B cache-line-bucketed, 32-bit, or 64-bit), fixed `2^N` (`20..36`, auto-sized to 50% of host RAM when omitted), and power-of-2 NUMA/multi-CCD shards (`1..64`) |
 | `--spill <dir>` / `--disk-dedup <dir>` / `--cache-mb <M>` | Sparse file-backed `MAP_SHARED` NVMe spill (`--spill`), or **100B+ level-synchronous 64-partition external-memory disk dedup** (`--disk-dedup`) with lock-free RAM hot-cache front-end (`--cache-mb`, default `256 MB`) |
-| `--gpu` / `--gpu-backend <b\>` / `--gpu-device <idx>` / `--gpu-ooc` | Execute BFS on any GPU via portable MLIR (`vulkan`\|`spirv`\|`nvptx`\|`rocdl`); auto-prefers discrete GPUs (`--gpu-device <idx>` overrides), `--gpu-ooc` hands off VRAM overflows cleanly to CPU AOT |
+| `--gpu` / `--no-gpu` / `--gpu-backend <b\>` / `--gpu-device <idx>` / `--gpu-ooc` | Execute BFS on any GPU via portable MLIR (`vulkan`\|`spirv`\|`nvptx`\|`rocdl`); large GPU-eligible specs auto-activate GPU with zero flags (`--no-gpu` forces CPU), auto-prefers discrete GPUs (`--gpu-device <idx>` overrides), and out-of-core VRAM-overflow handoff (`--gpu-ooc`) is enabled by default |
 | `--emit-mlir <out.mlir>` | Emit portable MLIR `gpu` dialect module directly from the `no_std` binary |
 | `tlc2.TLC` / `sany` / `pcal` / `tlatex` / `repl` | Drop-in companion subcommands (TLC, SANY level checker, PlusCal transpiler, TLATeX LaTeX renderer, interactive REPL) |
 

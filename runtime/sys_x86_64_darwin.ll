@@ -315,6 +315,27 @@ entry:
   ret i64 %res
 }
 
+; Return available free disk bytes at %path via Darwin x86_64 SYS_statfs64 (0x2000159 = 33554777)
+define i64 @sys_free_disk(ptr %path) {
+entry:
+  %buf = alloca [2176 x i8], align 8
+  %rc = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554777, ptr %path, ptr %buf)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %calc, label %fail
+calc:
+  %bs32 = load i32, ptr %buf, align 4
+  %bs64 = zext i32 %bs32 to i64
+  %p_ba = getelementptr inbounds i8, ptr %buf, i64 24
+  %ba = load i64, ptr %p_ba, align 8
+  %bytes = mul i64 %bs64, %ba
+  ret i64 %bytes
+fail:
+  ret i64 -1
+}
+
 ; Wall-clock time in milliseconds via Darwin SYS_gettimeofday (0x2000074 = 33554548)
 ; Darwin x86_64 gettimeofday(&tv, NULL, NULL) returns tv_sec in rax, tv_usec in rdx (and writes tv).
 define i64 @sys_time_ms() {

@@ -320,6 +320,29 @@ entry:
   ret i64 %res
 }
 
+; Return available free disk bytes at %path via Darwin SYS_statfs64 = 345
+; struct statfs64: f_bsize (u32) at offset 0, f_bavail (u64) at offset 24
+define i64 @sys_free_disk(ptr %path) {
+entry:
+  %buf = alloca [2176 x i8], align 8
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #345\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},~{x16},~{cc},~{memory}"
+    (ptr %path, ptr %buf)
+  %rc = extractvalue { i64, i64 } %res, 0
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %calc, label %fail
+calc:
+  %bs32 = load i32, ptr %buf, align 4
+  %bs64 = zext i32 %bs32 to i64
+  %p_ba = getelementptr inbounds i8, ptr %buf, i64 24
+  %ba = load i64, ptr %p_ba, align 8
+  %bytes = mul i64 %bs64, %ba
+  ret i64 %bytes
+fail:
+  ret i64 -1
+}
+
 ; Monotonic wall-clock time in milliseconds via ARM64 generic timer (cntvct_el0 / cntfrq_el0)
 define i64 @sys_time_ms() {
 entry:

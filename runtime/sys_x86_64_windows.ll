@@ -307,6 +307,11 @@ entry:
   ret i32 -1
 }
 
+define i64 @sys_free_disk(ptr %path) {
+entry:
+  ret i64 1099511627776
+}
+
 define i32 @sys_wait4(i32 %pid, ptr %status) {
 entry:
   ret i32 -1

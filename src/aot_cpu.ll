@@ -7894,8 +7894,35 @@ fail_ret:
 @g_aot_disk_dedup      = global ptr null, align 8 ; non-null=100B+ partitioned external disk dedup dir
 @g_aot_ckpt_dir        = global ptr null, align 8 ; non-null=AOT checkpoint dir
 @g_aot_recover_dir     = global ptr null, align 8 ; non-null=AOT recover dir
+@g_aot_gpu_last_sb     = global i64 0, align 8    ; last packed state_bytes emitted by @aot_gpu_emit_mlir
+
+define i64 @aot_gpu_last_state_bytes() {
+entry:
+  %v = load i64, ptr @g_aot_gpu_last_sb, align 8
+  ret i64 %v
+}
+
+define i32 @aot_cpu_has_explicit_mem_cfg() {
+entry:
+  %mr = load i64, ptr @g_aot_max_ram_mb, align 8
+  %b0 = icmp sgt i64 %mr, 0
+  %sp = load ptr, ptr @g_aot_spill_dir, align 8
+  %b1 = icmp ne ptr %sp, null
+  %dd = load ptr, ptr @g_aot_disk_dedup, align 8
+  %b2 = icmp ne ptr %dd, null
+  %ck = load ptr, ptr @g_aot_ckpt_dir, align 8
+  %b3 = icmp ne ptr %ck, null
+  %rc = load ptr, ptr @g_aot_recover_dir, align 8
+  %b4 = icmp ne ptr %rc, null
+  %o0 = or i1 %b0, %b1
+  %o1 = or i1 %b2, %b3
+  %o2 = or i1 %o0, %o1
+  %o3 = or i1 %o2, %b4
+  %r  = zext i1 %o3 to i32
+  ret i32 %r
+}
 @g_gpu_device_idx      = global i32 -1, align 4   ; -1=auto, >=0=explicit Vulkan device index
-@g_gpu_ooc_mode        = global i32 0, align 4    ; 1=--gpu-ooc out-of-core GPU batch expander
+@g_gpu_ooc_mode        = global i32 1, align 4    ; 1=auto out-of-core GPU -> AOT handoff on VRAM EC=152 (default ON)
 
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
@@ -8015,7 +8042,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot7_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot8_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -8684,6 +8711,7 @@ schema_done:
   br i1 %sb_big, label %fail_ret, label %setup_meta
 
 setup_meta:
+  store i64 %state_bytes, ptr @g_aot_gpu_last_sb, align 8
   %p_sb = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 10
   store i64 %state_bytes, ptr %p_sb, align 8
   %packed_words = lshr i64 %state_bytes, 2
