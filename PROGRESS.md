@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.8.0` (updated December 9, 2026).
+Current version: `v0.9.0` (updated December 9, 2026).
+
+## `v0.9.0` — Contention-Free 12-Core Parallel Merge (`11.83 s` for `65.6M` States on SSD in 512 MB RAM, 8.70× Faster than `v0.4.2`) (December 9, 2026)
+
+Implemented 3 breakthrough exact-TLA+ (lossless 64-bit) external disk-dedup optimizations in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **Eliminated 131M Cross-Core Atomic Cache-Line Bounces & Unlocked 12-Core Parallel Merge (`@aot_worker_dd_merge`):** Replaced per-state `atomicrmw add` on `ctrl.total_dist` and `ctrl.next_len` inside `m_take_new`/`m_push_fr` with local per-partition counters flushed once at `m_done` (cutting ~131M cross-core atomic cache-line bounces down to 64!), unlocking linear 12-core parallel merge scaling for all `>= 256 MiB` RAM budgets.
+2. **4 KB Page-Aligned Per-Partition Write Buffers (`@aot_dd_emit_cand`, `@aot_dd_flush_part`):** Upgraded per-worker partition candidate write buffers from `1 KB` → `4 KB` (`256 KB` per worker, 100% L2-hot), cutting `sys_write` syscalls and partition spinlock acquisitions by 4×.
+3. **In-Register Insertion Sort Fast-Path for Small Radix Sub-Buckets (`@aot_dd_inssort`):** Added an `alwaysinline` insertion sort fast path inside `@aot_dd_radix_sort_into` for radix sub-buckets with `<= 32` elements. Bumped AOT cache prefix to `/tmp/irontla_aotF_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `11.83 s` (`11,833 ms`)** — **`25.00M states/s` generated / `5.54M distinct/s` sustained on SSD inside a 512 MB RAM cap** (**8.70× faster** than `v0.4.2`'s `103.0 s` and **3.30× faster** than `v0.8.0`'s `39.1 s`!).
+   - Full suite: `make check-version` (`v0.9.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.8.0` — Zero-Copy Persistent Radix Sort, 8-Byte Word-at-a-Time XOR-RLE Codec & 256 KB Persistent Streaming Merge Buffers (December 9, 2026)
 

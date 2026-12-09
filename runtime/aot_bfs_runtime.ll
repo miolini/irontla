@@ -485,7 +485,7 @@ entry:
 do_fl:
   %p_wb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
   %wbuf = load ptr, ptr %p_wb, align 8
-  %boff = shl i64 %part, 10
+  %boff = shl i64 %part, 12
   %bptr = getelementptr inbounds i8, ptr %wbuf, i64 %boff
   %blen = sext i32 %blen32 to i64
   %p_sb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 8
@@ -603,8 +603,8 @@ hc_miss:
   %wbuf = load ptr, ptr %p_wb, align 8
   %p_wl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 19
   %wlen_arr = load ptr, ptr %p_wl, align 8
-  ; If rec_sz > 1024 (very large state_bytes), write directly under partition lock
-  %oversize = icmp sgt i64 %rec_sz, 1024
+  ; If rec_sz > 4096 (very large state_bytes), write directly under partition lock
+  %oversize = icmp sgt i64 %rec_sz, 4096
   br i1 %oversize, label %direct_rec, label %buf_rec
 
 direct_rec:
@@ -640,7 +640,7 @@ buf_rec:
   %cur32 = load i32, ptr %lp, align 4
   %cur64 = sext i32 %cur32 to i64
   %next64 = add i64 %cur64, %rec_sz
-  %need_fl = icmp sgt i64 %next64, 1024
+  %need_fl = icmp sgt i64 %next64, 4096
   br i1 %need_fl, label %fl_first, label %append_rec
 
 fl_first:
@@ -649,7 +649,7 @@ fl_first:
 
 append_rec:
   %off_in = phi i64 [ %cur64, %buf_rec ], [ 0, %fl_first ]
-  %pbase = shl i64 %part, 10
+  %pbase = shl i64 %part, 12
   %tot_off = add i64 %pbase, %off_in
   %dst = getelementptr inbounds i8, ptr %wbuf, i64 %tot_off
   store i64 %fp, ptr %dst, align 1
@@ -1833,7 +1833,50 @@ ret_end:
   ret void
 }
 
-; Zero-Copy O(M) 256-bucket L2-cache-resident MSB Radix Pre-Partition (bits 57..50) + SIMD Floyd Hole-Sift
+; Fast in-place insertion sort for small radix sub-buckets (<= 32 elements)
+define internal void @aot_dd_inssort(ptr %buf, i64 %n, i64 %rec_sz) alwaysinline {
+entry:
+  %tmp = alloca i8, i64 %rec_sz, align 8
+  br label %outer
+outer:
+  %i = phi i64 [ 1, %entry ], [ %i1, %outer_next ]
+  %odone = icmp sge i64 %i, %n
+  br i1 %odone, label %ret_end, label %outer_body
+outer_body:
+  %ioff = mul i64 %i, %rec_sz
+  %ip = getelementptr inbounds i8, ptr %buf, i64 %ioff
+  %ik = load i64, ptr %ip, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %tmp, ptr %ip, i64 %rec_sz, i1 false)
+  br label %inner
+inner:
+  %j = phi i64 [ %i, %outer_body ], [ %jm1, %shift ]
+  %j0 = icmp sle i64 %j, 0
+  br i1 %j0, label %place, label %chk_prev
+chk_prev:
+  %jm1 = sub i64 %j, 1
+  %joff = mul i64 %jm1, %rec_sz
+  %jp = getelementptr inbounds i8, ptr %buf, i64 %joff
+  %jk = load i64, ptr %jp, align 8
+  %gt = icmp ugt i64 %jk, %ik
+  br i1 %gt, label %shift, label %place
+shift:
+  %jcur_off = mul i64 %j, %rec_sz
+  %jcur_p = getelementptr inbounds i8, ptr %buf, i64 %jcur_off
+  call void @llvm.memcpy.p0.p0.i64(ptr %jcur_p, ptr %jp, i64 %rec_sz, i1 false)
+  br label %inner
+place:
+  %poff = mul i64 %j, %rec_sz
+  %pp = getelementptr inbounds i8, ptr %buf, i64 %poff
+  call void @llvm.memcpy.p0.p0.i64(ptr %pp, ptr %tmp, i64 %rec_sz, i1 false)
+  br label %outer_next
+outer_next:
+  %i1 = add i64 %i, 1
+  br label %outer
+ret_end:
+  ret void
+}
+
+; Zero-Copy O(M) 256-bucket L2-cache-resident MSB Radix Pre-Partition (bits 57..50) + Insertion/Floyd Heapsort
 ; Uses persistent per-worker @g_dd_rtmp_p (zero per-partition mmap/munmap, zero copy-back!) and returns sorted ptr!
 define internal ptr @aot_dd_radix_sort_into(ptr %buf, i64 %n, i64 %rec_sz) noinline {
 entry:
@@ -1936,6 +1979,12 @@ sub_body:
 sub_sort:
   %boff = mul i64 %bpos, %rec_sz
   %bptr = getelementptr inbounds i8, ptr %tmp, i64 %boff
+  %b_tiny = icmp sle i64 %bcnt, 32
+  br i1 %b_tiny, label %sub_ins, label %sub_heap
+sub_ins:
+  call void @aot_dd_inssort(ptr %bptr, i64 %bcnt, i64 %rec_sz)
+  br label %sub_next
+sub_heap:
   call void @aot_dd_heapsort(ptr %bptr, i64 %bcnt, i64 %rec_sz)
   br label %sub_next
 sub_next:
@@ -1991,6 +2040,8 @@ sbuf_ok:
   %obuf = getelementptr inbounds i8, ptr %sbuf, i64 262144
   %mbuf = getelementptr inbounds i8, ptr %sbuf, i64 524288
   %mcnt_p = alloca i64, align 8
+  %ldist_p = alloca i64, align 8
+  %lnlen_p = alloca i64, align 8
   %ib_pos_p = alloca i64, align 8
   %ib_len_p = alloca i64, align 8
   %ob_pos_p = alloca i64, align 8
@@ -2065,6 +2116,8 @@ dd_read_c:
   store i64 0, ptr %ib_len_p, align 8
   store i64 0, ptr %ob_pos_p, align 8
   store i64 0, ptr %mcnt_p, align 8
+  store i64 0, ptr %ldist_p, align 8
+  store i64 0, ptr %lnlen_p, align 8
   %has_old0 = icmp sgt i64 %n_old, 0
   br i1 %has_old0, label %prime_old, label %mloop_entry
 prime_old:
@@ -2130,7 +2183,9 @@ m_take_new:
   %del_new = sub i64 %cfp, %prev_out
   call void @aot_dd_put_uvarint(i32 %new_fd, ptr %obuf, ptr %ob_pos_p, i64 %del_new)
   %cst = getelementptr inbounds i8, ptr %crec, i64 8
-  atomicrmw add ptr %p_tdist, i64 1 monotonic, align 8
+  %ld0 = load i64, ptr %ldist_p, align 8
+  %ld1 = add i64 %ld0, 1
+  store i64 %ld1, ptr %ldist_p, align 8
   %inv_rc = call i32 @aot_check_invariants(ptr %cst)
   %inv_ok = icmp eq i32 %inv_rc, 0
   br i1 %inv_ok, label %m_push_fr, label %m_inv_fail
@@ -2144,9 +2199,11 @@ m_st_inv:
   br label %m_done
 
 m_push_fr:
-  %nl0 = atomicrmw add ptr %p_nlen, i64 1 monotonic, align 8
   br i1 %is_fc_m, label %m_fr_comp, label %m_fr_raw
 m_fr_comp:
+  %ln0 = load i64, ptr %lnlen_p, align 8
+  %ln1 = add i64 %ln0, 1
+  store i64 %ln1, ptr %lnlen_p, align 8
   %mc0 = load i64, ptr %mcnt_p, align 8
   %mcoff = mul i64 %mc0, %sb
   %mcdst = getelementptr inbounds i8, ptr %mbuf, i64 %mcoff
@@ -2162,6 +2219,7 @@ m_st_mc:
   store i64 %mc1, ptr %mcnt_p, align 8
   br label %m_fr_done_step
 m_fr_raw:
+  %nl0 = atomicrmw add ptr %p_nlen, i64 1 monotonic, align 8
   %foff = mul i64 %nl0, %sb
   %fend = add i64 %foff, %sb
   %dd_fovf = icmp ugt i64 %fend, 274877906944
@@ -2189,6 +2247,20 @@ m_cont:
 
 m_done:
   %final_wi = phi i64 [ %wi, %mloop ], [ %wi, %m_inv_fail ], [ %wi, %m_st_inv ], [ %wi, %m_fr_ovf ]
+  %ld_tot = load i64, ptr %ldist_p, align 8
+  %has_ldt = icmp sgt i64 %ld_tot, 0
+  br i1 %has_ldt, label %fl_ldist, label %chk_lnlen
+fl_ldist:
+  atomicrmw add ptr %p_tdist, i64 %ld_tot monotonic, align 8
+  br label %chk_lnlen
+chk_lnlen:
+  %ln_tot = load i64, ptr %lnlen_p, align 8
+  %has_lnt = icmp sgt i64 %ln_tot, 0
+  br i1 %has_lnt, label %fl_lnlen, label %chk_mc_rem
+fl_lnlen:
+  atomicrmw add ptr %p_nlen, i64 %ln_tot monotonic, align 8
+  br label %chk_mc_rem
+chk_mc_rem:
   %mc_rem = load i64, ptr %mcnt_p, align 8
   %has_mc_rem = icmp sgt i64 %mc_rem, 0
   br i1 %has_mc_rem, label %m_fl_rem, label %m_chk_ob
@@ -2446,7 +2518,7 @@ init_dd_wb:
   %has_wb = icmp ne ptr %wb0, null
   br i1 %has_wb, label %use_dd_wb, label %alloc_dd_wb
 alloc_dd_wb:
-  %wb_new = call ptr @sys_mmap_shared(i64 65536)
+  %wb_new = call ptr @sys_mmap_shared(i64 262144)
   store ptr %wb_new, ptr @g_dd_wbuf_p, align 8
   br label %use_dd_wb
 use_dd_wb:
@@ -3771,7 +3843,7 @@ do_init_states:
   %icdms = alloca [64 x i64], align 16
   %icsts_b = mul i64 64, %sb
   %icsts = alloca i8, i64 %icsts_b, align 16
-  %idd_wb = alloca [65536 x i8], align 16
+  %idd_wb = call ptr @sys_mmap_shared(i64 262144)
   %idd_wl = alloca [64 x i32], align 16
   call void @llvm.memset.p0.i64(ptr %idd_wl, i8 0, i64 256, i1 false)
   %init_ctx = alloca %AotCtx, align 8
@@ -3827,6 +3899,7 @@ set_afr_init1:
 run_emit_init:
   call void @aot_emit_init(ptr %init_ctx)
   call void @aot_bfs_flush(ptr %init_ctx)
+  call i32 @sys_munmap(ptr %idd_wb, i64 262144)
   store i32 0, ptr %p_afr, align 4
 
   %init_gen = load i64, ptr %ic6, align 8
@@ -4093,8 +4166,8 @@ expand_batch_loop:
 dd_merge_lvl:
   %p_rcur_dd = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   store i64 0, ptr %p_rcur_dd, align 8
-  ; On <=1 GiB RAM budgets (small partitions), sequential merge avoids APFS lock contention; >1 GiB uses parallel merge
-  %tiny_ram_m = icmp ule i64 %ram_budget, 1073741824
+  ; With zero-contention per-partition atomics & persistent buffers, 12-core parallel merge flies on >=256 MiB RAM!
+  %tiny_ram_m = icmp ult i64 %ram_budget, 268435456
   br i1 %tiny_ram_m, label %dd_merge_seq, label %dd_merge_par
 dd_merge_seq:
   call void @aot_worker_dd_merge(ptr %ctrl)
