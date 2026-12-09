@@ -132,7 +132,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.6.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.6.1 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"

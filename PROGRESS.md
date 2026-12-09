@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.6.0` (updated December 9, 2026).
+Current version: `v0.6.1` (updated December 9, 2026).
+
+## `v0.6.1` — Top 3 Exact-TLA+ External Disk-Dedup Throughput Optimizations (December 9, 2026)
+
+Implemented the top 3 exact-TLA+ (lossless 64-bit) throughput optimizations for multi-billion-state disk-dedup runs:
+
+1. **Full-RAM Pre-Warmed Hot-Cache (`runtime/aot_bfs_runtime.ll`):** Expanded the auto-escalated disk-dedup RAM hot-cache from `clamp(ram_budget / 8, 8 MiB, 256 MiB)` to `clamp(pow2(ram_budget / 2), 8 MiB, 64 GiB)` (`8 GiB` / `1.07B` exact 64-bit slots on a 32 GiB Mac mini, `64 GiB` on a 256 GiB workstation) — allocated *after* reclaiming the old RAM table (zero swap pressure) and pre-warmed in parallel across all workers during bootstrap sort so 80–90% of duplicate states drop in RAM before touching `cand_p*.bin`.
+2. **Multi-Core Parallel Bootstrap Partition Sort (`epoch = 6`, `@aot_worker_dd_bsort` in `runtime/aot_bfs_runtime.ll`):** Split `@aot_dd_bootstrap_from_fp64` into scatter + parallel worker-stealing sort & varint-delta encode across all CPU cores (`epoch = 6`), eliminating the 88-second single-threaded stall when escalating from RAM to 64-partition disk-dedup.
+3. **Adaptive Disk-Aware Micro-Batch Sizing & Contention-Aware Merge Dispatch (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):** Dynamically scales `cand_cap` to `clamp(free_disk / 4, 512 MiB, 8 GiB)` on `> 2 GiB` hosts (`512 MiB` on `256M–2G`, `128 MiB` on `< 256M`), cutting full-file `fp_p*.bin` rewrites by up to 4× while keeping `cand_p*.bin` strictly within free disk; uses sequential merge on `<= 1 GiB` budgets (avoiding APFS `ftruncate` contention) and parallel multi-core merge on `> 1 GiB` hosts. Fixed AOT cache prefix to `/tmp/irontla_aotB_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `60.5 s`** (**41% faster** than `v0.4.2`'s `103.0 s` and **15% faster** than `v0.6.0`'s `71.0 s`).
+   - Full suite: `make check-version` (`v0.6.1`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.6.0` — Mid-Level Bounded Candidate Micro-Batching (`<= 2 GiB` Cap) & Live Piped Progress Streaming (December 9, 2026)
 

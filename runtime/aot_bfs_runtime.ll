@@ -1530,41 +1530,61 @@ fl_next:
 
 sort_init:
   call i32 @sys_munmap(ptr %bbuf, i64 262144)
-  br label %sort_loop
+  ret void
+}
+
+; Parallel worker-stealing bootstrap sort & varint-delta encode across 64 partitions (epoch = 6)
+define internal void @aot_worker_dd_bsort(ptr %ctrl) noinline {
+entry:
+  %vpos_p = alloca i64, align 8
+  %fcnts = load ptr, ptr @g_dd_fcnt, align 8
+  %hc_tbl = load ptr, ptr @g_fp_a, align 8
+  %p_hcm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
+  %hc_mask = load i64, ptr %p_hcm, align 8
+  %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  %vbuf = call ptr @sys_mmap_shared(i64 65536)
+  %vb_null = icmp eq ptr %vbuf, null
+  br i1 %vb_null, label %ret_end, label %sort_loop
 
 sort_loop:
-  %sp = phi i64 [ 0, %sort_init ], [ %sp1, %sort_next ]
+  %sp = atomicrmw add ptr %p_rcur, i64 1 monotonic, align 8
   %sd = icmp sge i64 %sp, 64
-  br i1 %sd, label %ret_end, label %sort_body
+  br i1 %sd, label %ret_clean, label %sort_body
 
 sort_body:
   %sfcp = getelementptr inbounds i64, ptr %fcnts, i64 %sp
   %scnt = load i64, ptr %sfcp, align 8
   %shas = icmp sgt i64 %scnt, 0
-  br i1 %shas, label %do_sort, label %sort_next
+  br i1 %shas, label %do_sort, label %sort_loop
 
 do_sort:
   %sbytes = shl i64 %scnt, 3
   %sbuf = call ptr @sys_mmap_shared(i64 %sbytes)
+  %sb_null = icmp eq ptr %sbuf, null
+  br i1 %sb_null, label %ret_clean, label %do_sort_ok
+do_sort_ok:
   %sffdp = getelementptr inbounds [64 x i32], ptr @g_dd_ffds, i64 0, i64 %sp
   %sffd = load i32, ptr %sffdp, align 4
   call i64 @sys_lseek(i32 %sffd, i64 0, i32 0)
   call void @aot_read_all(i32 %sffd, ptr %sbuf, i64 %sbytes)
   call void @aot_dd_heapsort(ptr %sbuf, i64 %scnt, i64 8)
   ; Re-encode sorted 64-bit hashes as lossless LEB128 delta-varint stream!
-  %vbuf = call ptr @sys_mmap_shared(i64 65536)
   store i64 0, ptr %vpos_p, align 8
   call i32 @sys_ftruncate(i32 %sffd, i64 0)
   call i64 @sys_lseek(i32 %sffd, i64 0, i32 0)
   br label %venc_loop
 venc_loop:
-  %vi = phi i64 [ 0, %do_sort ], [ %vi1, %venc_body ]
-  %vprev = phi i64 [ 0, %do_sort ], [ %vfp, %venc_body ]
+  %vi = phi i64 [ 0, %do_sort_ok ], [ %vi1, %venc_body ]
+  %vprev = phi i64 [ 0, %do_sort_ok ], [ %vfp, %venc_body ]
   %vd = icmp sge i64 %vi, %scnt
   br i1 %vd, label %venc_done, label %venc_body
 venc_body:
   %vfp_p = getelementptr inbounds i64, ptr %sbuf, i64 %vi
   %vfp = load i64, ptr %vfp_p, align 8
+  ; Pre-warm the Full-RAM hot-cache in parallel across all 12 cores (after old slabs were freed!)
+  %hc_sl_b = and i64 %vfp, %hc_mask
+  %hc_p_b = getelementptr inbounds i64, ptr %hc_tbl, i64 %hc_sl_b
+  store i64 %vfp, ptr %hc_p_b, align 8
   %vdel = sub i64 %vfp, %vprev
   call void @aot_dd_put_uvarint(i32 %sffd, ptr %vbuf, ptr %vpos_p, i64 %vdel)
   %vi1 = add i64 %vi, 1
@@ -1577,13 +1597,12 @@ venc_fl:
   call void @aot_write_all(i32 %sffd, ptr %vbuf, i64 %vrem)
   br label %venc_cl
 venc_cl:
-  call i32 @sys_munmap(ptr %vbuf, i64 65536)
   call i32 @sys_munmap(ptr %sbuf, i64 %sbytes)
-  br label %sort_next
-
-sort_next:
-  %sp1 = add i64 %sp, 1
   br label %sort_loop
+
+ret_clean:
+  call i32 @sys_munmap(ptr %vbuf, i64 65536)
+  br label %ret_end
 
 ret_end:
   ret void
@@ -1694,7 +1713,7 @@ entry:
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
   %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
 
-  ; Constant 128 KB streaming buffers + 64-state merge batch buffer for compressed frontiers
+  ; Constant 128 KB L2-hot streaming buffers (64 KB read + 64 KB write) + 64-state merge batch buffer
   %mbuf_sz = mul i64 64, %sb
   %sbuf_tot = add i64 131072, %mbuf_sz
   %sbuf = call ptr @sys_mmap_shared(i64 %sbuf_tot)
@@ -2543,10 +2562,18 @@ run_ddm:
 
 chk_creh:
   %is_creh = icmp eq i32 %cmd, 5
-  br i1 %is_creh, label %run_creh, label %do_exit
+  br i1 %is_creh, label %run_creh, label %chk_bsort
 
 run_creh:
   call void @aot_worker_compact_rehash(ptr %ctrl)
+  br label %signal_done
+
+chk_bsort:
+  %is_bsort = icmp eq i32 %cmd, 6
+  br i1 %is_bsort, label %run_bsort, label %do_exit
+
+run_bsort:
+  call void @aot_worker_dd_bsort(ptr %ctrl)
   br label %signal_done
 
 signal_done:
@@ -2582,6 +2609,7 @@ single_run:
     i32 1, label %s_exp
     i32 4, label %s_ddm
     i32 5, label %s_creh
+    i32 6, label %s_bsort
   ]
 s_exp:
   call void @aot_worker_expand(ptr %ctrl, ptr %lbuf)
@@ -2594,6 +2622,9 @@ s_ddm:
   ret void
 s_creh:
   call void @aot_worker_compact_rehash(ptr %ctrl)
+  ret void
+s_bsort:
+  call void @aot_worker_dd_bsort(ptr %ctrl)
   ret void
 
 par_start:
@@ -2612,6 +2643,7 @@ par_start:
     i32 1, label %p_exp
     i32 4, label %p_ddm
     i32 5, label %p_creh
+    i32 6, label %p_bsort
   ]
 p_exp:
   call void @aot_worker_expand(ptr %ctrl, ptr %lbuf)
@@ -2624,6 +2656,9 @@ p_ddm:
   br label %p_barrier
 p_creh:
   call void @aot_worker_compact_rehash(ptr %ctrl)
+  br label %p_barrier
+p_bsort:
+  call void @aot_worker_dd_bsort(ptr %ctrl)
   br label %p_barrier
 
 p_barrier:
@@ -3629,21 +3664,22 @@ add_init_shm:
   store ptr %adc, ptr @g_dd_ccnt, align 8
   store ptr %adf, ptr @g_dd_fcnt, align 8
   store ptr %ada, ptr @g_dd_factive, align 8
-  ; Bootstrap exact 64-bit hashes from current RAM fp table into 64 sorted partitions!
+  ; 1) Scatter exact 64-bit hashes from current RAM fp table into 64 partition files (256 KB buffer, 0 extra RAM)
   %afp_cur_dd = load i32, ptr %p_afp, align 4
   %cur_is_a_dd = icmp eq i32 %afp_cur_dd, 0
   %cur_fpa_dd = load ptr, ptr @g_fp_a, align 8
   %cur_fpb_dd = load ptr, ptr @g_fp_b, align 8
   %cur_tbl_dd = select i1 %cur_is_a_dd, ptr %cur_fpa_dd, ptr %cur_fpb_dd
   call void @aot_dd_bootstrap_from_fp64(ptr %cur_tbl_dd, i64 %fcap_now)
-  ; Reclaim old 64-bit fp slabs & allocate small RAM hot-cache (clamp(ram_budget/8, 8MB, 256MB))
+  ; 2) Immediately reclaim old 64-bit fp slabs BEFORE allocating the Full-RAM hot-cache (zero swap!)
   call i32 @sys_munmap(ptr %cur_fpa_dd, i64 137438953472)
   call i32 @sys_munmap(ptr %cur_fpb_dd, i64 137438953472)
-  %ahc_b0 = lshr i64 %ram_budget, 3
+  ; 3) Allocate Full-RAM hot-cache (pow2 <= ram_budget/2, up to 64 GiB -> 8 GiB / 1.07B slots on 32 GiB host!)
+  %ahc_b0 = lshr i64 %ram_budget, 1
   %ahc_lo = icmp ult i64 %ahc_b0, 8388608
   %ahc_b1 = select i1 %ahc_lo, i64 8388608, i64 %ahc_b0
-  %ahc_hi = icmp ugt i64 %ahc_b1, 268435456
-  %ahc_b2 = select i1 %ahc_hi, i64 268435456, i64 %ahc_b1
+  %ahc_hi = icmp ugt i64 %ahc_b1, 68719476736
+  %ahc_b2 = select i1 %ahc_hi, i64 68719476736, i64 %ahc_b1
   %ahc_ents = lshr i64 %ahc_b2, 3
   br label %ahc_pow
 ahc_pow:
@@ -3660,10 +3696,10 @@ ahc_done:
   %ahc_null = icmp eq ptr %ahc_ptr, null
   br i1 %ahc_null, label %oom_err, label %ahc_ok_store
 ahc_ok_store:
+  %ahc_mask = sub i64 %ahc_c, 1
   store ptr %ahc_ptr, ptr @g_fp_a, align 8
   store ptr null, ptr @g_fp_b, align 8
   store i32 0, ptr %p_afp, align 4
-  %ahc_mask = sub i64 %ahc_c, 1
   store i64 %ahc_c, ptr %p_fcap, align 8
   store i64 %ahc_mask, ptr %p_fmsk, align 8
   %p_ddm_c = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
@@ -3672,7 +3708,12 @@ ahc_ok_store:
   ; Also spill BFS frontiers to disk so peak RAM stays strictly inside 1GB VM budget!
   call void @aot_auto_spill_frontiers(ptr %ctrl, ptr %add_dir, i64 %clen, i64 %sb, ptr %fd_fra, ptr %fd_frb)
   call void @io_write_cstr(i32 2, ptr @.msg_auto_dd)
+  call void @io_flush_all()
   call void @aot_spawn_workers(ptr %ctrl, ptr %lbuf, ptr %pids, i32 %nw)
+  ; Parallel 12-core sort & varint-delta encode of all 64 bootstrapped partitions (epoch = 6)!
+  %p_rcur_bs = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  store i64 0, ptr %p_rcur_bs, align 8
+  call void @aot_dispatch_epoch(ptr %ctrl, i32 6, ptr %lbuf)
   br label %run_level
 
 chk_auto_cmp:
@@ -3738,10 +3779,24 @@ run_level:
   %p_ccap_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 28
   store i64 0, ptr %p_nblk_r, align 8
   store i64 0, ptr %p_nby_r, align 8
-  ; Cap mid-level cand_p*.bin micro-batches at 2 GiB (or 256 MiB on <=2 GiB RAM VMs) so disk never spikes!
+  ; Adaptive disk-aware cand_cap: clamp(free_disk / 4, 512 MiB, 8 GiB) on >2 GiB hosts (512 MiB on 256M-2G, 128 MiB on <256M)
+  ; Cuts full-file fp_p*.bin merge passes by 4x while staying strictly within free disk!
   %tiny_ram_cap = icmp ule i64 %ram_budget, 2147483648
-  %ccap_val = select i1 %tiny_ram_cap, i64 268435456, i64 2147483648
-  store i64 %ccap_val, ptr %p_ccap_r, align 8
+  br i1 %tiny_ram_cap, label %set_ccap_tiny, label %calc_ccap_disk
+set_ccap_tiny:
+  %micro_ram = icmp ult i64 %ram_budget, 268435456
+  %tiny_cap_v = select i1 %micro_ram, i64 134217728, i64 536870912
+  store i64 %tiny_cap_v, ptr %p_ccap_r, align 8
+  br label %expand_batch_loop
+calc_ccap_disk:
+  %cd_dir = call ptr @aot_pick_spill_dir(ptr %spill_dir)
+  %cd_free = call i64 @sys_free_disk(ptr %cd_dir)
+  %cd_q = lshr i64 %cd_free, 2
+  %cd_lo = icmp ult i64 %cd_q, 536870912
+  %cd_c1 = select i1 %cd_lo, i64 536870912, i64 %cd_q
+  %cd_hi = icmp ugt i64 %cd_c1, 8589934592
+  %cd_c2 = select i1 %cd_hi, i64 8589934592, i64 %cd_c1
+  store i64 %cd_c2, ptr %p_ccap_r, align 8
   br label %expand_batch_loop
 
 expand_batch_loop:
@@ -3754,8 +3809,8 @@ expand_batch_loop:
 dd_merge_lvl:
   %p_rcur_dd = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   store i64 0, ptr %p_rcur_dd, align 8
-  ; On <=2 GiB RAM budgets (e.g. 1 GB VM), merge 1 partition at a time to bound peak cbuf RAM!
-  %tiny_ram_m = icmp ule i64 %ram_budget, 2147483648
+  ; On <=1 GiB RAM budgets (small partitions), sequential merge avoids APFS ftruncate contention; >1 GiB uses parallel merge
+  %tiny_ram_m = icmp ule i64 %ram_budget, 1073741824
   br i1 %tiny_ram_m, label %dd_merge_seq, label %dd_merge_par
 dd_merge_seq:
   call void @aot_worker_dd_merge(ptr %ctrl)
