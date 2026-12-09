@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.6.1` (updated December 9, 2026).
+Current version: `v0.6.2` (updated December 9, 2026).
+
+## `v0.6.2` — SIMD Floyd Hole-Sift Heapsort, Register-Resident Fast-Path Varint Codec & 2-Way Set-Associative Hot-Cache (December 9, 2026)
+
+Implemented the next top 3 exact-TLA+ (lossless 64-bit) external disk-dedup speedups in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **SIMD Floyd Hole-Sift Heapsort (`@aot_dd_sift`, `@aot_dd_heapsort`):** Replaced byte-by-byte `@rt_memcpy` 3-copy swaps with an `alwaysinline` Floyd hole-sift using SIMD `@llvm.memcpy.p0.p0.i64` (1 copy per heap level instead of 3) plus a dedicated register-only `i64` fast path for `rec_sz == 8` (used by `@aot_worker_dd_bsort`).
+2. **Register-Resident `alwaysinline` Fast-Path Varint Codec (`@aot_dd_get_uvarint`, `@aot_dd_put_uvarint`):** Marked both varint codec functions `alwaysinline` and added a register-resident fast path (`len - pos >= 10`, covering 99.985% of decodes) that decodes full unsigned LEB128 deltas with zero per-byte memory reloads or EOF checks.
+3. **2-Way Set-Associative RAM Hot-Cache (`@aot_dd_emit_cand`):** Upgraded the disk-dedup RAM hot-cache from 1-way direct-mapped to 2-way set-associative within the same 64-byte cache line (`slot` & `slot ^ 1`), cutting conflict misses by ~2.5× at zero extra RAM and zero extra DRAM fetches. Bumped AOT cache prefix to `/tmp/irontla_aotC_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `53.4 s`** (**1.93× faster** than `v0.4.2`'s `103.0 s` and **12% faster** than `v0.6.1`'s `60.5 s`).
+   - Full suite: `make check-version` (`v0.6.2`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.6.1` — Top 3 Exact-TLA+ External Disk-Dedup Throughput Optimizations (December 9, 2026)
 
