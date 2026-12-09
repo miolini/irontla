@@ -51,6 +51,7 @@ declare i64  @sys_free_disk(ptr)
 declare i64  @sys_time_ms()
 declare void @io_write_cstr(i32, ptr)
 declare void @io_write_i64(i32, i64)
+declare void @io_flush_all()
 declare void @io_write_nl(i32)
 declare ptr  @rt_memcpy(ptr, ptr, i64)
 declare i1   @rt_cstreq(ptr, ptr)
@@ -85,13 +86,16 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 ; 24: i64 cur_blks       (number of compressed blocks in cur_front when fr_comp=1)
 ; 25: i64 next_blks      (atomic compressed block count in next_front)
 ; 26: i64 next_bytes     (atomic compressed byte offset in next_front)
+; 27: i64 cand_bytes     (atomic bytes written to cand_p*.bin in current micro-batch)
+; 28: i64 cand_cap       (max bytes per mid-level cand_p*.bin micro-batch; 0=unlimited)
 %AotCtrl = type {
   i64, i64, i32, i32,
   i64, i64, i64, i64, i64,
   i32, i32, i32, i32, i32, i32,
   i64, i64, i32, i32,
   i32, i64, i64, i64,
-  i32, i64, i64, i64
+  i32, i64, i64, i64,
+  i64, i64
 }
 %FrBlk = type { i64, i32, i32 } ; { byte_off, comp_bytes, state_cnt }
 
@@ -503,6 +507,10 @@ do_write:
   %c1 = add i64 %c0, %nrecs
   store i64 %c1, ptr %cp, align 8
   store atomic i32 0, ptr %lptr release, align 4
+  %p_ctrl_fl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
+  %ctrl_fl = load ptr, ptr %p_ctrl_fl, align 8
+  %p_cb_fl = getelementptr inbounds %AotCtrl, ptr %ctrl_fl, i32 0, i32 27
+  atomicrmw add ptr %p_cb_fl, i64 %blen monotonic, align 8
   store i32 0, ptr %lp, align 4
   br label %ret_end
 
@@ -585,6 +593,10 @@ d_write:
   %dc1 = add i64 %dc0, 1
   store i64 %dc1, ptr %dcp, align 8
   store atomic i32 0, ptr %dlptr release, align 4
+  %p_ctrl_dr = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
+  %ctrl_dr = load ptr, ptr %p_ctrl_dr, align 8
+  %p_cb_dr = getelementptr inbounds %AotCtrl, ptr %ctrl_dr, i32 0, i32 27
+  atomicrmw add ptr %p_cb_dr, i64 %rec_sz monotonic, align 8
   br label %ret_done
 
 buf_rec:
@@ -2149,6 +2161,11 @@ load_chunk:
   %chk_sz0 = load i64, ptr %p_chk, align 8
   %chk_ok = icmp sgt i64 %chk_sz0, 0
   %chunk_sz = select i1 %chk_ok, i64 %chk_sz0, i64 256
+  %p_cby_w = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 27
+  %p_ccap_w = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 28
+  %cand_cap_w = load i64, ptr %p_ccap_w, align 8
+  %has_ccap_w = icmp sgt i64 %cand_cap_w, 0
+  %chk_ccap_w = and i1 %is_dd_w, %has_ccap_w
   %dec_heap_p = alloca ptr, align 8
   store ptr null, ptr %dec_heap_p, align 8
   %dec_hsz_p = alloca i64, align 8
@@ -2186,7 +2203,13 @@ dec_ready:
 steal_comp:
   %ec_c = load atomic i32, ptr %p_ec monotonic, align 4
   %err_c = icmp ne i32 %ec_c, 0
-  br i1 %err_c, label %finish, label %do_steal_c
+  br i1 %err_c, label %finish, label %chk_ccap_c
+chk_ccap_c:
+  br i1 %chk_ccap_w, label %test_ccap_c, label %do_steal_c
+test_ccap_c:
+  %cby_c = load atomic i64, ptr %p_cby_w monotonic, align 8
+  %chit_c = icmp sge i64 %cby_c, %cand_cap_w
+  br i1 %chit_c, label %finish, label %do_steal_c
 do_steal_c:
   %bid_w = atomicrmw add ptr %p_wcur, i64 1 monotonic, align 8
   %cdone = icmp sge i64 %bid_w, %cur_blks
@@ -2225,7 +2248,13 @@ cnext:
 steal_chunk:
   %ec = load atomic i32, ptr %p_ec monotonic, align 4
   %has_err = icmp ne i32 %ec, 0
-  br i1 %has_err, label %finish, label %do_steal
+  br i1 %has_err, label %finish, label %chk_ccap_r
+chk_ccap_r:
+  br i1 %chk_ccap_w, label %test_ccap_r, label %do_steal
+test_ccap_r:
+  %cby_r = load atomic i64, ptr %p_cby_w monotonic, align 8
+  %chit_r = icmp sge i64 %cby_r, %cand_cap_w
+  br i1 %chit_r, label %finish, label %do_steal
 
 do_steal:
   %start = atomicrmw add ptr %p_wcur, i64 %chunk_sz monotonic, align 8
@@ -3705,8 +3734,18 @@ run_level:
   store i64 0, ptr %p_nlen, align 8
   %p_nblk_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 25
   %p_nby_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 26
+  %p_cby_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 27
+  %p_ccap_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 28
   store i64 0, ptr %p_nblk_r, align 8
   store i64 0, ptr %p_nby_r, align 8
+  ; Cap mid-level cand_p*.bin micro-batches at 2 GiB (or 256 MiB on <=2 GiB RAM VMs) so disk never spikes!
+  %tiny_ram_cap = icmp ule i64 %ram_budget, 2147483648
+  %ccap_val = select i1 %tiny_ram_cap, i64 268435456, i64 2147483648
+  store i64 %ccap_val, ptr %p_ccap_r, align 8
+  br label %expand_batch_loop
+
+expand_batch_loop:
+  store i64 0, ptr %p_cby_r, align 8
   call void @aot_dispatch_epoch(ptr %ctrl, i32 1, ptr %lbuf)
   %fm_run = load i32, ptr %p_cfp_c, align 4
   %is_dd_now = icmp eq i32 %fm_run, 4
@@ -3720,10 +3759,54 @@ dd_merge_lvl:
   br i1 %tiny_ram_m, label %dd_merge_seq, label %dd_merge_par
 dd_merge_seq:
   call void @aot_worker_dd_merge(ptr %ctrl)
-  br label %chk_lvl_err
+  br label %chk_batch_more
 dd_merge_par:
   call void @aot_dispatch_epoch(ptr %ctrl, i32 4, ptr %lbuf)
-  br label %chk_lvl_err
+  br label %chk_batch_more
+
+chk_batch_more:
+  %ec_b = load i32, ptr %p_ec, align 4
+  %err_b = icmp ne i32 %ec_b, 0
+  br i1 %err_b, label %bfs_done, label %chk_wcur_rem
+
+chk_wcur_rem:
+  %wcur_now = load i64, ptr %p_wcur, align 8
+  %p_fc_bm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 23
+  %fc_bm = load i32, ptr %p_fc_bm, align 4
+  %is_fc_bm = icmp ne i32 %fc_bm, 0
+  %p_cblk_bm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 24
+  %cblk_bm = load i64, ptr %p_cblk_bm, align 8
+  %lim_bm = select i1 %is_fc_bm, i64 %cblk_bm, i64 %clen
+  %more_b = icmp slt i64 %wcur_now, %lim_bm
+  br i1 %more_b, label %batch_prog, label %chk_lvl_err
+
+batch_prog:
+  %now_bm = call i64 @sys_time_ms()
+  %last_bm = load i64, ptr %last_prog_p, align 8
+  %elap_bm = sub i64 %now_bm, %last_bm
+  %do_pbm = icmp sge i64 %elap_bm, 2000
+  br i1 %do_pbm, label %emit_batch_prog, label %expand_batch_loop
+
+emit_batch_prog:
+  store i64 %now_bm, ptr %last_prog_p, align 8
+  %tms_bm = sub i64 %now_bm, %t0
+  %tsec_bm = sdiv i64 %tms_bm, 1000
+  %pgen_bm = load i64, ptr %p_tgen, align 8
+  %pdist_bm = load i64, ptr %p_tdist, align 8
+  %nlen_bm = load i64, ptr %p_nlen, align 8
+  call void @io_write_cstr(i32 1, ptr @.msg_prog1)
+  call void @io_write_i64(i32 1, i64 %depth)
+  call void @io_write_cstr(i32 1, ptr @.msg_prog2)
+  call void @io_write_i64(i32 1, i64 %tsec_bm)
+  call void @io_write_cstr(i32 1, ptr @.msg_prog3)
+  call void @io_write_i64(i32 1, i64 %pgen_bm)
+  call void @io_write_cstr(i32 1, ptr @.msg_st1)
+  call void @io_write_i64(i32 1, i64 %pdist_bm)
+  call void @io_write_cstr(i32 1, ptr @.msg_st2)
+  call void @io_write_i64(i32 1, i64 %nlen_bm)
+  call void @io_write_cstr(i32 1, ptr @.msg_st3)
+  call void @io_flush_all()
+  br label %expand_batch_loop
 
 chk_lvl_err:
   %ec_lvl = load i32, ptr %p_ec, align 4
@@ -3792,14 +3875,15 @@ emit_prog:
   call void @io_write_cstr(i32 1, ptr @.msg_st2)
   call void @io_write_i64(i32 1, i64 %nlen)
   call void @io_write_cstr(i32 1, ptr @.msg_st3)
+  call void @io_flush_all()
   br label %level_done_prog
 
 level_done_prog:
   br label %bfs_level
 
 bfs_done:
-  %final_depth = phi i64 [ %depth, %bfs_level ], [ %depth, %chk_depth ], [ %depth, %chk_lvl_err ], [ %depth, %advance_front ]
-  %qleft = phi i64 [ 0, %bfs_level ], [ %clen, %chk_depth ], [ 0, %chk_lvl_err ], [ 0, %advance_front ]
+  %final_depth = phi i64 [ %depth, %bfs_level ], [ %depth, %chk_depth ], [ %depth, %chk_batch_more ], [ %depth, %chk_lvl_err ], [ %depth, %advance_front ]
+  %qleft = phi i64 [ 0, %bfs_level ], [ %clen, %chk_depth ], [ 0, %chk_batch_more ], [ 0, %chk_lvl_err ], [ 0, %advance_front ]
   ; Save checkpoint metadata if --checkpoint-dir was provided
   br i1 %has_ckp, label %do_save_ckpt, label %after_ckpt
 do_save_ckpt:

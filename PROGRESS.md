@@ -1,6 +1,23 @@
 # IronTLA Progress
 
-Current version: `v0.5.1` (updated December 9, 2026).
+Current version: `v0.6.0` (updated December 9, 2026).
+
+## `v0.6.0` — Mid-Level Bounded Candidate Micro-Batching (`<= 2 GiB` Cap) & Live Piped Progress Streaming (December 9, 2026)
+
+Eliminated the last remaining disk-space spike observed during live `AtomicLog_13B` runs on an 87 GiB free-disk Mac mini (where raw per-level `cand_p*.bin` spools grew to 37 GiB+ before level-end merge):
+
+1. **Mid-Level Bounded `cand_p*.bin` Micro-Batching (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):**
+   - Extended `%AotCtrl` with `cand_bytes` (atomic counter updated on every candidate spool write in `@aot_dd_flush_part` and `@aot_dd_emit_cand`) and `cand_cap` (`2 GiB` on standard hosts, `256 MiB` on `<= 2 GiB` RAM VMs).
+   - Inside `@aot_worker_expand`, workers cleanly yield before stealing the next block/chunk whenever `cand_bytes >= cand_cap`, leaving `ctrl.work_cur` at the exact next unprocessed frontier block.
+   - `run_level` loops over `expand_batch_loop`: expanding one bounded micro-batch, running `@aot_worker_dd_merge` to merge & truncate all 64 `cand_p*.bin` files back to `0 B`, and resuming expansion until `work_cur` reaches the end of the BFS level.
+   - Bounds peak temporary candidate disk usage to `<= 2 GiB` (even on 13B–100B+ wide BFS levels) AND keeps each partition's `heapsort` cache-hot (`<= 32 MB/partition`), speeding up `--max-ram 512M` `AtomicLog 65M` by **31%** (`71.0 s` vs `103.0 s` in `v0.4.2`).
+2. **Live Flushed `Progress(...)` Updates (`runtime/aot_bfs_runtime.ll`):**
+   - Added `@io_flush_all()` after every 2s `Progress(...)` line (both mid-level between micro-batches and at level boundaries) so piped logs stream live state counts immediately.
+   - Bumped AOT cache prefix to `/tmp/irontla_aot10`.
+3. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M` (256 MiB micro-batches): **exact parity in `71.0 s`** (`31%` faster than `v0.4.2`).
+   - `AtomicLog` `SingletonDrive` (`1,554,534` distinct / `4,085,141` gen) with `--max-ram 16M`: **exact parity in `1,180 ms`**.
+   - Full suite: `make check-version` (`v0.6.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.5.1` — Bug-Hunting & Hardening Release: 7 Auto-GPU, XOR-RLE Compressed Frontier & Runtime Fixes (December 9, 2026)
 
