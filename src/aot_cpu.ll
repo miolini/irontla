@@ -7887,6 +7887,7 @@ fail_ret:
 @g_aot_fp_bits         = global i32 0, align 4 ; 0=auto, 20..36=fixed 2^N slots
 @g_aot_shards          = global i32 0, align 4 ; 0=auto, 1..64=power-of-2 NUMA/CCD shards
 @g_aot_cache_mb        = global i32 0, align 4 ; 0=auto(25% RAM), >0=MB hot cache for --disk-dedup
+@g_aot_max_ram_mb      = global i64 0, align 8 ; 0=auto(75% host RAM), >0=explicit MB RAM budget
 @g_aot_compress_fr     = global i32 0, align 4 ; 1=--compress-frontier
 @g_aot_workers_exp     = global i32 0, align 4 ; 1=user explicitly passed -workers
 @g_aot_spill_dir       = global ptr null, align 8 ; null=anon RAM, non-null=file-backed spill dir
@@ -7944,6 +7945,11 @@ entry:
 define void @aot_cpu_set_cache_mb(i32 %v) {
 entry:
   store i32 %v, ptr @g_aot_cache_mb, align 4
+  ret void
+}
+define void @aot_cpu_set_max_ram_mb(i64 %v) {
+entry:
+  store i64 %v, ptr @g_aot_max_ram_mb, align 8
   ret void
 }
 
@@ -8009,7 +8015,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot5_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot6_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -8023,6 +8029,7 @@ entry:
 @.s_fl_fpb   = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
 @.s_fl_shd   = private unnamed_addr constant [9 x i8]  c"--shards\00"
 @.s_fl_cmb   = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
+@.s_fl_mram  = private unnamed_addr constant [10 x i8] c"--max-ram\00"
 @.s_fl_cfr   = private unnamed_addr constant [20 x i8] c"--compress-frontier\00"
 @.s_fl_spl   = private unnamed_addr constant [8 x i8]  c"--spill\00"
 @.s_fl_dd    = private unnamed_addr constant [13 x i8] c"--disk-dedup\00"
@@ -8358,7 +8365,7 @@ add_shd:
 chk_cmb_arg:
   %use_cmb = load i32, ptr @g_aot_cache_mb, align 4
   %has_cmb = icmp sgt i32 %use_cmb, 0
-  br i1 %has_cmb, label %add_cmb, label %chk_cfr_arg
+  br i1 %has_cmb, label %add_cmb, label %chk_mram_arg
 add_cmb:
   %cmb64 = sext i32 %use_cmb to i64
   call void @ac_fmt_i64_cstr(ptr %mbuf, i64 %cmb64)
@@ -8370,6 +8377,23 @@ add_cmb:
   store ptr %mbuf, ptr %pcm2, align 8
   %icm2 = add i64 %icm1, 1
   store i64 %icm2, ptr %idx_p, align 8
+  br label %chk_mram_arg
+
+chk_mram_arg:
+  %use_mram = load i64, ptr @g_aot_max_ram_mb, align 8
+  %has_mram = icmp sgt i64 %use_mram, 0
+  br i1 %has_mram, label %add_mram, label %chk_cfr_arg
+add_mram:
+  %mrbuf = alloca [32 x i8], align 1
+  call void @ac_fmt_i64_cstr(ptr %mrbuf, i64 %use_mram)
+  %imr0 = load i64, ptr %idx_p, align 8
+  %pmr1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %imr0
+  store ptr @.s_fl_mram, ptr %pmr1, align 8
+  %imr1 = add i64 %imr0, 1
+  %pmr2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %imr1
+  store ptr %mrbuf, ptr %pmr2, align 8
+  %imr2 = add i64 %imr1, 1
+  store i64 %imr2, ptr %idx_p, align 8
   br label %chk_cfr_arg
 
 chk_cfr_arg:

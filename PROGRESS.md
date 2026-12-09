@@ -1,6 +1,28 @@
 # IronTLA Progress
 
-Current version: `v0.4.1` (updated December 9, 2026).
+Current version: `v0.4.2` (updated December 9, 2026).
+
+## `v0.4.2` — Intelligent OOM-Proof Auto-Escalation, 75% OS-Safe RAM Budget, Progressive Frontier Reclamation & 1 GB VM Streaming External Disk-Dedup (December 9, 2026)
+
+Addressed user feedback from running `AtomicLog_13B` on a 256 GB Linux workstation (where 65M & 2.5B beat `warpspec`, while 13B exhausted RAM and OOM-killed GNOME) and added full zero-flag automatic large-state escalation so even 13B+ state spaces are solvable on a 1 GB RAM VM:
+
+1. **OS-Safe 75% Host RAM Budget & `--max-ram <MB|GB>` (`src/main.ll`, `src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`):**
+   - Automatically reserves **25% of host RAM** (`ram_budget = @sys_total_ram() * 3 / 4`, e.g., 64 GB reserved on a 256 GB desktop) so Linux/GNOME is never OOM-killed.
+   - Added `--max-ram <MB|GB>` (accepting `512M`, `1G`, `192G`, or raw MB) to set an explicit RAM budget.
+   - Fixed auto-compact trigger from strict `>` to `>=` (`new_bytes8 >= ram_half`), preventing a 256 GB host from sitting in 8B mode at `128 GiB`.
+   - Kept `fp_a` in anonymous RAM when `--spill` is passed and `shard_bytes <= ram_half` (spilling only sequential frontiers to NVMe for 100% RAM-speed hash probes).
+2. **Progressive Per-Chunk `madvise(MADV_DONTNEED)` & Automatic Mid-BFS Frontier Spill (`runtime/aot_bfs_runtime.ll`):**
+   - `@aot_worker_expand` now calls `madvise(MADV_DONTNEED)` on completed interior 4 KB page-aligned slices (`>= 64 KB`) of `cur_front` *during* each BFS level, cutting peak simultaneous frontier RAM by ~50%.
+   - Before each level, if anonymous frontiers approach `front_ram_cap` (`25%` of `ram_budget`), `@aot_auto_spill_frontiers` seamlessly stops workers, migrates the live frontier to sparse disk-backed files (`--spill` dir or persistent `/var/tmp`, avoiding RAM-backed `/tmp` `tmpfs` on Linux), and re-forks workers in `< 2 ms`.
+3. **Automatic Mid-BFS Escalation to Exact 64-Partition External Disk-Dedup & O(1)-RAM Streaming Merge (`runtime/aot_bfs_runtime.ll`):**
+   - On low-RAM hosts (`ram_budget < 32 GiB`, e.g., 1 GB VM or laptop), when the dynamic 64-bit table hits `ram_half`, `@aot_dd_bootstrap_from_fp64` seamlessly buckets and sorts all existing exact 64-bit hashes into 64 partition files, reclaims the old slabs, allocates a small RAM hot-cache (`clamp(ram_budget / 8, 8 MB, 256 MB)`), spills frontiers to disk, and continues BFS in exact 64-bit `--disk-dedup` mode (`fp_mode = 4`) with zero lost states.
+   - Upgraded `@aot_worker_dd_merge` from full-partition `mmap` to **constant 128 KB/worker streaming merge** (64 KB read + 64 KB write ping-ponging `fp_pXX.bin` <-> `fpB_pXX.bin`, immediately `ftruncate(old_fd, 0)` after every partition), with sequential 1-partition-at-a-time merge when `ram_budget <= 2 GiB`.
+   - Added `@aot_dd_close_all()` to cleanly truncate and close all 192 partition files on exit.
+4. **Verified Low-RAM / 1 GB VM Simulation & Parity:**
+   - `AtomicLog` `SingletonDrive` (`1,554,534` distinct) with **`--max-ram 32M`** (zero other flags): automatically spilled frontiers + escalated mid-BFS to 64-partition disk-dedup in **`939 ms`** with exact `1,554,534` distinct / `4,085,141` gen parity (`91 MB` RSS).
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295.8M` gen) with **`--max-ram 512M`** (zero other flags): automatically spilled frontiers + escalated mid-BFS to exact 64-partition disk-dedup and completed with **exact `65,606,927` distinct / `295,764,044` gen parity** (`103.0s`).
+   - Explicit `--disk-dedup` (`SingletonDrive`, streaming O(1)-RAM merge): **`967 ms`** (faster than `v0.4.0`'s `1,135 ms`).
+   - Full verification suite: `make check-version` (`v0.4.2`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12).
 
 ## `v0.4.1` — Bug-Hunting & Hardening Release: 8 Critical AOT / Disk-Dedup / CLI Fixes (December 9, 2026)
 

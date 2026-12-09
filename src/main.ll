@@ -111,6 +111,7 @@ declare void @aot_cpu_set_compact_bits(i32)
 declare void @aot_cpu_set_fp_bits(i32)
 declare void @aot_cpu_set_shards(i32)
 declare void @aot_cpu_set_cache_mb(i32)
+declare void @aot_cpu_set_max_ram_mb(i64)
 declare void @aot_cpu_set_compress_fr(i32)
 declare void @aot_cpu_set_workers_explicit(i32)
 declare void @aot_cpu_set_spill_dir(ptr)
@@ -125,7 +126,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.1 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.2 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -150,6 +151,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.fl_fp_bits       = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
 @.fl_shards        = private unnamed_addr constant [9 x i8] c"--shards\00"
 @.fl_cache_mb      = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
+@.fl_max_ram       = private unnamed_addr constant [10 x i8] c"--max-ram\00"
 @.fl_compress_fr   = private unnamed_addr constant [20 x i8] c"--compress-frontier\00"
 @.fl_spill         = private unnamed_addr constant [8 x i8] c"--spill\00"
 @.fl_disk_dedup    = private unnamed_addr constant [13 x i8] c"--disk-dedup\00"
@@ -1685,7 +1687,7 @@ parse_shards_ok:
 
 chk_cache_mb:
   %is_cmb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_cache_mb)
-  br i1 %is_cmb, label %do_cache_mb, label %chk_cfr
+  br i1 %is_cmb, label %do_cache_mb, label %chk_max_ram
 
 do_cache_mb:
   %cm_next = add i32 %idx, 1
@@ -1705,6 +1707,47 @@ parse_cache_mb_ok:
   call void @aot_cpu_set_cache_mb(i32 %cm_v32)
   %idx_cm2 = add i32 %idx, 2
   store i32 %idx_cm2, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_max_ram:
+  %is_mram = call i1 @rt_cstreq(ptr %arg, ptr @.fl_max_ram)
+  br i1 %is_mram, label %do_max_ram, label %chk_cfr
+
+do_max_ram:
+  %mr_next = add i32 %idx, 1
+  %mr_oob = icmp sge i32 %mr_next, %argc
+  br i1 %mr_oob, label %err_missing_arg, label %parse_max_ram
+
+parse_max_ram:
+  %mr64 = sext i32 %mr_next to i64
+  %mr_slot = getelementptr inbounds ptr, ptr %argv, i64 %mr64
+  %mr_str = load ptr, ptr %mr_slot, align 8
+  %mr_len = call i64 @rt_strlen(ptr %mr_str)
+  %mr_empty = icmp sle i64 %mr_len, 0
+  br i1 %mr_empty, label %err_bad_int, label %parse_mr_suf
+
+parse_mr_suf:
+  %mr_last_i = sub i64 %mr_len, 1
+  %mr_last_p = getelementptr inbounds i8, ptr %mr_str, i64 %mr_last_i
+  %mr_last = load i8, ptr %mr_last_p, align 1
+  %mr_is_G = icmp eq i8 %mr_last, 71
+  %mr_is_g = icmp eq i8 %mr_last, 103
+  %mr_g = or i1 %mr_is_G, %mr_is_g
+  %mr_is_M = icmp eq i8 %mr_last, 77
+  %mr_is_m = icmp eq i8 %mr_last, 109
+  %mr_m = or i1 %mr_is_M, %mr_is_m
+  %mr_has_s = or i1 %mr_g, %mr_m
+  %mr_nlen = select i1 %mr_has_s, i64 %mr_last_i, i64 %mr_len
+  %mr_v64 = call i64 @str_to_i64(ptr %mr_str, i64 %mr_nlen, ptr %ok_p)
+  %mr_ok = load i1, ptr %ok_p, align 1
+  br i1 %mr_ok, label %parse_mr_ok, label %err_bad_int
+
+parse_mr_ok:
+  %mr_mb_g = shl i64 %mr_v64, 10
+  %mr_mb = select i1 %mr_g, i64 %mr_mb_g, i64 %mr_v64
+  call void @aot_cpu_set_max_ram_mb(i64 %mr_mb)
+  %idx_mr2 = add i32 %idx, 2
+  store i32 %idx_mr2, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_cfr:
