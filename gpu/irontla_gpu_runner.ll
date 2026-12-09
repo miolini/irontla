@@ -230,7 +230,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_roc_m1        = private unnamed_addr constant [22 x i8] c"%s/%016llx.rocdl.mlir\00"
 @.s_roc_m2        = private unnamed_addr constant [27 x i8] c"%s/%016llx.rocdl.body.mlir\00"
 @.s_roc_s         = private unnamed_addr constant [20 x i8] c"%s/%016llx.amdgcn.s\00"
-@.s_cmd_spv1      = private unnamed_addr constant [576 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' | \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(map-memref-spirv-storage-class),convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; else \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; fi\00"
+@.s_cmd_spv1      = private unnamed_addr constant [593 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,canonicalize,cse,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' | \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(map-memref-spirv-storage-class),convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; else \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))\22 -o \22%s\22; fi\00"
 @.s_cmd_spv2      = private unnamed_addr constant [57 x i8] c"\22%s\22 --no-implicit-module --serialize-spirv \22%s\22 -o \22%s\22\00"
 @.s_cmd_nvptx     = private unnamed_addr constant [499 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' -e 's/, 6>/>/g'; else cat \22%s\22; fi | \22%s\22 --pass-pipeline=\22builtin.module(nvvm-attach-target{chip=sm_80},convert-scf-to-cf,gpu.module(convert-gpu-to-nvvm,reconcile-unrealized-casts),gpu-module-to-binary{format=isa})\22 -o \22%s\22\00"
 @.s_cmd_roc1      = private unnamed_addr constant [439 x i8] c"if grep -q 'func.func @' \22%s\22; then \22%s\22 \22%s\22 --pass-pipeline=\22builtin.module(gpu.module(lift-cf-to-scf,inline,symbol-dce,canonicalize,cse))\22 | sed -e 's/func\\.func @/gpu.func @/g' -e 's/) attributes {/) kernel attributes {/g' -e 's/^\\([[:space:]]*\\)return$/\\1gpu.return/g' -e 's/, 6>/, 5>/g'; else cat \22%s\22; fi | \22%s\22 --pass-pipeline=\22builtin.module(convert-scf-to-cf,gpu.module(convert-gpu-to-rocdl,reconcile-unrealized-casts))\22 -o \22%s\22\00"
@@ -3300,12 +3300,19 @@ dloop:
   %last_seq = phi i64 [ 1, %mk_cb ], [ %req_v, %d_ack ]
   br label %dwait
 dwait:
+  %sp_c = phi i32 [ 0, %dloop ], [ %sp_n, %d_spin ], [ 0, %d_sleep ]
   %req_v = load atomic i64, ptr %h_req acquire, align 8
   %is_quit = icmp slt i64 %req_v, 0
   br i1 %is_quit, label %d_done, label %d_chk_new
 d_chk_new:
   %has_work = icmp sgt i64 %req_v, %last_seq
-  br i1 %has_work, label %d_exec, label %d_sleep
+  br i1 %has_work, label %d_exec, label %d_backoff
+d_backoff:
+  %sp_hot = icmp ult i32 %sp_c, 512
+  br i1 %sp_hot, label %d_spin, label %d_sleep
+d_spin:
+  %sp_n = add i32 %sp_c, 1
+  br label %dwait
 d_sleep:
   call i32 @usleep(i32 50)
   br label %dwait

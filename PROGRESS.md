@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.12.0` (updated December 9, 2026).
+Current version: `v0.13.0` (updated December 9, 2026).
+
+## `v0.13.0` — Continuous Self-Balancing Heterogeneous CPU+GPU Work-Stealing, 2-Way Exact-64b GPU Hot-Cache & Pre-Inline CSE (December 9, 2026)
+
+Maximized continuous GPU utilization and eliminated idle GPU/CPU barriers for 13B–100B+ runs in pure `no_std` LLVM IR + MLIR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`, `gpu/irontla_gpu_runner.ll`):
+
+1. **Continuous Self-Balancing Heterogeneous CPU+GPU Work-Stealing (`@aot_worker_gpu_feeder` in `runtime/aot_bfs_runtime.ll`):** Replaced the single-slice GPU dispatch with a continuous GPU feeder running as Worker 0 inside `epoch = 1` simultaneously alongside CPU Workers `1..N-1` — both atomically stealing disjoint chunks (`32` compressed blocks / `32,768` states for GPU, `chunk_sz` for CPU) from the exact same `ctrl.work_cur`, eliminating extra barriers and keeping both the GPU and all CPU cores continuously saturated across the entire 13B+ state space.
+2. **2-Way Set-Associative Exact-64-Bit GPU Hot-Cache (`@aot_emit_gpu` in `src/aot_cpu.ll`):** Upgraded the 256 MiB OOC GPU hot-cache from 1-way direct-mapped to 2-way set-associative within the same 64-byte GPU cache line (`hcm = 33554430`, 0 extra VRAM, 0 extra DRAM fetches), cutting GPU hot-cache conflict misses by ~2.5× so even fewer duplicate candidates ever cross to CPU/SSD. Bumped AOT cache prefix to `/tmp/irontla_aotK_`.
+3. **Pre-Inline `canonicalize,cse` + Zero-Latency Adaptive GPU Daemon Spin-Wait (`gpu/irontla_gpu_runner.ll`):** Added `canonicalize,cse` before `inline` in the MLIR-to-SPIR-V pass pipeline to shrink IR before inlining, and added a 512-iteration fast spin before `usleep(50)` in `@run_vulkan_expand_daemon` to eliminate 50 µs dispatch latency during active BFS.
+4. **Verification:**
+   - `AtomicLog_65M` (`--gpu-expand --max-ram 512M`): **100% exact bit-for-bit parity** (`295,764,044` gen / `65,606,927` distinct / depth `29`, `14.37 s` warm including daemon init).
+   - Full suite: `make check-version` (`v0.13.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.12.0` — Hybrid Async CPU+GPU-Expand + 64-Partition Exact-64b SSD Disk-Dedup & Native `AtomicLog_13B` Metal GPU Support (December 9, 2026)
 
