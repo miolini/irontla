@@ -125,7 +125,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.1 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -313,6 +313,7 @@ entry:
 ; Error messages
 @.err_unknown_opt  = private unnamed_addr constant [29 x i8] c"Error: Unrecognized option: \00"
 @.err_missing_arg  = private unnamed_addr constant [37 x i8] c"Error: Missing argument for option: \00"
+@.err_bad_int      = private unnamed_addr constant [37 x i8] c"Error: Invalid integer for option:  \00"
 @.err_multi_spec   = private unnamed_addr constant [38 x i8] c"Error: Multiple spec files provided.\0A\00"
 @.err_no_spec      = private unnamed_addr constant [32 x i8] c"Error: No spec file specified.\0A\00"
 @.err_bad_depth    = private unnamed_addr constant [33 x i8] c"Error: Invalid -depth argument.\0A\00"
@@ -1607,6 +1608,9 @@ parse_fp_bits:
   %fb_str = load ptr, ptr %fb_slot, align 8
   %fb_len = call i64 @rt_strlen(ptr %fb_str)
   %fb_v64 = call i64 @str_to_i64(ptr %fb_str, i64 %fb_len, ptr %ok_p)
+  %fb_ok = load i1, ptr %ok_p, align 1
+  br i1 %fb_ok, label %parse_fp_bits_ok, label %err_bad_int
+parse_fp_bits_ok:
   %fb_v32 = trunc i64 %fb_v64 to i32
   call void @aot_cpu_set_fp_bits(i32 %fb_v32)
   %idx_fb2 = add i32 %idx, 2
@@ -1646,6 +1650,9 @@ parse_cbits:
   %cb_str = load ptr, ptr %cb_slot, align 8
   %cb_len = call i64 @rt_strlen(ptr %cb_str)
   %cb_v64 = call i64 @str_to_i64(ptr %cb_str, i64 %cb_len, ptr %ok_p)
+  %cb_ok = load i1, ptr %ok_p, align 1
+  br i1 %cb_ok, label %parse_cbits_ok, label %err_bad_int
+parse_cbits_ok:
   %cb_v32 = trunc i64 %cb_v64 to i32
   call void @aot_cpu_set_compact_bits(i32 %cb_v32)
   %idx_cb2 = add i32 %idx, 2
@@ -1667,6 +1674,9 @@ parse_shards:
   %sh_str = load ptr, ptr %sh_slot, align 8
   %sh_len = call i64 @rt_strlen(ptr %sh_str)
   %sh_v64 = call i64 @str_to_i64(ptr %sh_str, i64 %sh_len, ptr %ok_p)
+  %sh_ok = load i1, ptr %ok_p, align 1
+  br i1 %sh_ok, label %parse_shards_ok, label %err_bad_int
+parse_shards_ok:
   %sh_v32 = trunc i64 %sh_v64 to i32
   call void @aot_cpu_set_shards(i32 %sh_v32)
   %idx_sh2 = add i32 %idx, 2
@@ -1688,6 +1698,9 @@ parse_cache_mb:
   %cm_str = load ptr, ptr %cm_slot, align 8
   %cm_len = call i64 @rt_strlen(ptr %cm_str)
   %cm_v64 = call i64 @str_to_i64(ptr %cm_str, i64 %cm_len, ptr %ok_p)
+  %cm_ok = load i1, ptr %ok_p, align 1
+  br i1 %cm_ok, label %parse_cache_mb_ok, label %err_bad_int
+parse_cache_mb_ok:
   %cm_v32 = trunc i64 %cm_v64 to i32
   call void @aot_cpu_set_cache_mb(i32 %cm_v32)
   %idx_cm2 = add i32 %idx, 2
@@ -1737,6 +1750,9 @@ parse_gpu_dev:
   %gd_str = load ptr, ptr %gd_slot, align 8
   %gd_len = call i64 @rt_strlen(ptr %gd_str)
   %gd_v64 = call i64 @str_to_i64(ptr %gd_str, i64 %gd_len, ptr %ok_p)
+  %gd_ok = load i1, ptr %ok_p, align 1
+  br i1 %gd_ok, label %parse_gpu_dev_ok, label %err_bad_int
+parse_gpu_dev_ok:
   %gd_v32 = trunc i64 %gd_v64 to i32
   call void @gpu_set_device_idx(i32 %gd_v32)
   %idx_gd2 = add i32 %idx, 2
@@ -2611,6 +2627,13 @@ skip_two:
 
 err_missing_arg:
   call void @io_write_cstr(i32 2, ptr @.err_missing_arg)
+  call void @io_write_cstr(i32 2, ptr %arg)
+  call void @io_write_nl(i32 2)
+  call void @io_flush_all()
+  ret i32 1
+
+err_bad_int:
+  call void @io_write_cstr(i32 2, ptr @.err_bad_int)
   call void @io_write_cstr(i32 2, ptr %arg)
   call void @io_write_nl(i32 2)
   call void @io_flush_all()

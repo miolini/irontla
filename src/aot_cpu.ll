@@ -3946,10 +3946,18 @@ step_rec_ok:
   br label %path_step
 
 step_func:
-  %kval = alloca %CgVal, align 8
-  call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %kn, ptr null, ptr %kval)
+  %is_fn_ex = icmp eq i32 %ctk, 6
+  br i1 %is_fn_ex, label %step_func_ok, label %fail_exc
+
+step_func_ok:
   %sub_p = getelementptr inbounds %AotType, ptr %cur_ty, i32 0, i32 5
   %sub = load ptr, ptr %sub_p, align 8
+  %sub_nn = icmp ne ptr %sub, null
+  br i1 %sub_nn, label %step_func_go, label %fail_exc
+
+step_func_go:
+  %kval = alloca %CgVal, align 8
+  call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %kn, ptr null, ptr %kval)
   %ssb_p = getelementptr inbounds %AotType, ptr %sub, i32 0, i32 2
   %ssb = load i64, ptr %ssb_p, align 8
   %sidx = call i64 @ac_emit_slot_idx(ptr %cg, ptr %cur_ty, ptr %kval)
@@ -3958,8 +3966,8 @@ step_func:
   br label %path_step
 
 path_step:
-  %nxt_ptr = phi i64 [ %rp, %step_rec_ok ], [ %fp, %step_func ]
-  %nxt_ty = phi ptr [ %ft, %step_rec_ok ], [ %sub, %step_func ]
+  %nxt_ptr = phi i64 [ %rp, %step_rec_ok ], [ %fp, %step_func_go ]
+  %nxt_ty = phi ptr [ %ft, %step_rec_ok ], [ %sub, %step_func_go ]
   %pi1 = add i64 %pi, 1
   br label %path_loop
 
@@ -4534,7 +4542,17 @@ b_eval_both:
   %rhs_ht = select i1 %pass_ht, ptr %lhs_ty, ptr null
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %b_c1, ptr %rhs_ht, ptr %rhs)
   %rhs_k = load i32, ptr %rhs, align 4
+  %l_bad = icmp eq i32 %lhs_k, 0
+  %r_bad = icmp eq i32 %rhs_k, 0
+  %lr_bad = or i1 %l_bad, %r_bad
+  br i1 %lr_bad, label %b_eval_fail, label %b_eval_ok
 
+b_eval_fail:
+  call void @ac_fail(ptr %cg)
+  store i32 0, ptr %out_cgv, align 4
+  ret void
+
+b_eval_ok:
   ; Constant fold if BOTH lhs and rhs are CG_CONST (for arithmetic & comparisons & dotdot)
   %l_is_c = icmp eq i32 %lhs_k, 1
   %r_is_c = icmp eq i32 %rhs_k, 1
@@ -4705,7 +4723,18 @@ bd_in_bs_sh:
 
 bd_in_cset:
   ; RHS is CG_CONST set/interval: compare lhs against elements (or interval bounds)
+  %rhs_is_c1 = icmp eq i32 %rhs_k, 1
   %cs_v = load ptr, ptr %rhs_ty_p, align 8
+  %cs_nn = icmp ne ptr %cs_v, null
+  %cs_ok = and i1 %rhs_is_c1, %cs_nn
+  br i1 %cs_ok, label %bd_in_cset_ok, label %bd_in_fail
+
+bd_in_fail:
+  call void @ac_fail(ptr %cg)
+  store i32 0, ptr %out_cgv, align 4
+  ret void
+
+bd_in_cset_ok:
   %cs_t = load i32, ptr %cs_v, align 4
   %cs_is_iv = icmp eq i32 %cs_t, 8
   br i1 %cs_is_iv, label %bd_in_civ, label %bd_in_carr
@@ -6738,6 +6767,9 @@ walk_od:
   %rm_od = call i64 @ac_ast_var_reads(ptr %mod, ptr %odb, i32 %d1)
   ret i64 %rm_od
 chk_call:
+  %is_mref = icmp eq i32 %k, 41
+  br i1 %is_mref, label %ret_all, label %chk_call2
+chk_call2:
   %is_call = icmp eq i32 %k, 40
   br i1 %is_call, label %do_call, label %walk_children
 do_call:
@@ -6767,21 +6799,26 @@ walk_children_with:
   %m1 = or i64 %m0, %r0
   %m2 = or i64 %m1, %r1
   %m3 = or i64 %m2, %r2
-  ; Walk items[] only for AST kinds whose items are %AstNode* pointers
-  %it_ok1 = icmp eq i32 %k, 13
-  %it_ok2 = icmp eq i32 %k, 14
-  %it_ok3 = icmp eq i32 %k, 20
-  %it_ok4 = icmp eq i32 %k, 21
-  %it_ok5 = icmp eq i32 %k, 30
-  %it_ok6 = icmp eq i32 %k, 40
-  %it_ok7 = icmp eq i32 %k, 44
-  %o12 = or i1 %it_ok1, %it_ok2
-  %o34 = or i1 %it_ok3, %it_ok4
-  %o56 = or i1 %it_ok5, %it_ok6
-  %o14 = or i1 %o12, %o34
-  %o57 = or i1 %o56, %it_ok7
-  %walk_it = or i1 %o14, %o57
-  br i1 %walk_it, label %it_init, label %ret_m3
+  ; Walk items[] for all AST kinds whose items are %AstNode* pointers:
+  ; 12=AND_LIST, 13=OR_LIST, 15=CASE, 17=LET, 20=QUANT, 23=SET_ENUM,
+  ; 26=TUPLE, 30=RECORD, 31=RECORD_SET, 34=FUNC_DEF, 36=FUNC_APP,
+  ; 37=EXCEPT, 38=EXCEPT_SPEC, 40=CALL
+  switch i32 %k, label %ret_m3 [
+    i32 12, label %it_init
+    i32 13, label %it_init
+    i32 15, label %it_init
+    i32 17, label %it_init
+    i32 20, label %it_init
+    i32 23, label %it_init
+    i32 26, label %it_init
+    i32 30, label %it_init
+    i32 31, label %it_init
+    i32 34, label %it_init
+    i32 36, label %it_init
+    i32 37, label %it_init
+    i32 38, label %it_init
+    i32 40, label %it_init
+  ]
 it_init:
   %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
   %its = load ptr, ptr %itp, align 8
@@ -6866,6 +6903,9 @@ walk_iod:
   %w_iod = call i64 @ac_ast_var_writes(ptr %mod, ptr %iodb, i32 %d1)
   ret i64 %w_iod
 chk_call:
+  %is_mref_w = icmp eq i32 %k, 41
+  br i1 %is_mref_w, label %ret_all, label %chk_call2
+chk_call2:
   %is_call = icmp eq i32 %k, 40
   br i1 %is_call, label %do_call, label %walk_children
 do_call:
@@ -6895,14 +6935,23 @@ walk_children_with:
   %m1 = or i64 %m0, %r0
   %m2 = or i64 %m1, %r1
   %m3 = or i64 %m2, %r2
-  %it_ok1 = icmp eq i32 %k, 13
-  %it_ok2 = icmp eq i32 %k, 14
-  %it_ok3 = icmp eq i32 %k, 40
-  %it_ok4 = icmp eq i32 %k, 44
-  %o12 = or i1 %it_ok1, %it_ok2
-  %o34 = or i1 %it_ok3, %it_ok4
-  %walk_it = or i1 %o12, %o34
-  br i1 %walk_it, label %it_init, label %ret_m3
+  ; Walk items[] for all AST kinds whose items are %AstNode* pointers
+  switch i32 %k, label %ret_m3 [
+    i32 12, label %it_init
+    i32 13, label %it_init
+    i32 15, label %it_init
+    i32 17, label %it_init
+    i32 20, label %it_init
+    i32 23, label %it_init
+    i32 26, label %it_init
+    i32 30, label %it_init
+    i32 31, label %it_init
+    i32 34, label %it_init
+    i32 36, label %it_init
+    i32 37, label %it_init
+    i32 38, label %it_init
+    i32 40, label %it_init
+  ]
 it_init:
   %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
   %its = load ptr, ptr %itp, align 8
@@ -6998,12 +7047,12 @@ ret_f:
   ret i1 false
 }
 
-; Recursively emit top-level Next disjuncts (AST_DISJ_LIST=14 or AST_BINOP BOP_OR=2)
+; Recursively emit top-level Next disjuncts (AST_OR_LIST=13 or AST_BINOP=11 BOP_OR=2)
 ; with per-disjunct static write-set dirty_mask for incremental invariant checking!
 define internal void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %node) {
 entry:
   %nk = load i32, ptr %node, align 4
-  %is_dl = icmp eq i32 %nk, 14
+  %is_dl = icmp eq i32 %nk, 13
   br i1 %is_dl, label %do_dl, label %chk_or
 do_dl:
   %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
@@ -7022,7 +7071,7 @@ dl_body:
   %di1 = add i64 %di, 1
   br label %dl_loop
 chk_or:
-  %is_bin = icmp eq i32 %nk, 10
+  %is_bin = icmp eq i32 %nk, 11
   br i1 %is_bin, label %chk_or_op, label %emit_leaf
 chk_or_op:
   %opp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
@@ -7038,6 +7087,9 @@ do_or:
   call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %c1)
   ret void
 emit_leaf:
+  %sb_p = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 10
+  %sb_l = load i64, ptr %sb_p, align 8
+  call void @ac_emit_memcpy(ptr %cg, i64 -2, i64 -1, i64 %sb_l)
   %wmask = call i64 @ac_ast_var_writes(ptr %mod, ptr %node, i32 0)
   call void @ac_emit_set_dmask(ptr %cg, i64 %wmask)
   call void @ac_compile_action(ptr %cg, ptr null, ptr %node)
@@ -7957,7 +8009,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot4_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot5_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"

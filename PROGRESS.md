@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.4.0` (updated December 8, 2026).
+Current version: `v0.4.1` (updated December 9, 2026).
+
+## `v0.4.1` — Bug-Hunting & Hardening Release: 8 Critical AOT / Disk-Dedup / CLI Fixes (December 9, 2026)
+
+Performed a systematic static LLVM IR audit and differential `--aot-cpu` vs `--no-aot` fuzzing sweep across `tests/gpu_corpus/`, `tests/fixtures/`, `AtomicLog.tla`, and edge-case specs, identifying and fixing **8 real bugs**:
+
+1. **`@ac_emit_next_disj` Wrong AST Kind Constants (`src/aot_cpu.ll`):** Checked `14` (`AST_IF`) instead of `13` (`AST_OR_LIST`) and `10` (`AST_UNARY`) instead of `11` (`AST_BINOP`), which caused `Next == IF c THEN A ELSE B` to emit 0 transitions (`IfNext` explored 1 state instead of 6) and skipped disjunct splitting for `AST_OR_LIST`/`BOP_OR`. Fixed both constants to `13`/`11` and bumped AOT cache prefix to `/tmp/irontla_aot5_`.
+2. **`@ac_emit_next_disj` Missing Per-Disjunct `%cur -> %nxt` Reset (`src/aot_cpu.ll`):** When splitting top-level `AST_OR_LIST`/`BOP_OR` disjuncts, writes from disjunct `i` leaked into `%nxt` for disjunct `i+1` (caught by `HashDedup`: 9 distinct states instead of 256). Added `@ac_emit_memcpy(%nxt, %cur, state_bytes)` at the start of every leaf disjunct.
+3. **`@ac_ast_var_reads` & `@ac_ast_var_writes` Soundness & AST Coverage (`src/aot_cpu.ll`):** Replaced incomplete/misnumbered `items[]` checks with an exhaustive 14-kind `switch` (`12,13,15,17,20,23,26,30,31,34,36,37,38,40`, including `AST_LET`, `AST_CASE`, `AST_SET_ENUM`, `AST_TUPLE`, `AST_EXCEPT`, `AST_FUNC_DEF`, `AST_FUNC_APP`) and added conservative `-1` return on `AST_MODULE_REF (41)` so static incremental invariant checking never skips an affected invariant.
+4. **`ac_compile_expr` Null Dereference on Failed Operands (`src/aot_cpu.ll`):** Guarded `b_eval_both` against `%lhs_k == 0 || %rhs_k == 0` and `bd_in_cset` against `%rhs_k != 1 || %cs_v == null`, fixing `SIGSEGV` crashes under `--aot-cpu` on `EuclideanMod` (`x \in Nat`) and `CommunityStdlib` (`x \in Any`) so they fall back cleanly to the `no_std` CPU interpreter.
+5. **`ac_compile_except` Null Dereference on Non-Function Target (`src/aot_cpu.ll`):** Checked `cur_ty.kind == TY_FUNC (6)` and `sub != null` in `step_func`, fixing a `SIGSEGV` under `--aot-cpu` on `ExceptType` (`[x EXCEPT !.a[1] = 7]` where `x.a` is a string; now falls back cleanly and reports TLC `EC=75`).
+6. **`--disk-dedup` Buffer Overflow for `state_bytes > 1016` (`runtime/aot_bfs_runtime.ll`):** In `@aot_dd_emit_cand`, records with `rec_sz = sb + 8 > 1024` could overflow the 1 KB per-partition worker buffer; added a direct locked write path when `rec_sz > 1024`.
+7. **`--disk-dedup` >2 GiB Short `read`/`write`, OOM, & Frontier Overflow Guards + Auto-Compact Rehash Hardening (`runtime/aot_bfs_runtime.ll`):** Added `@aot_read_all` / `@aot_write_all` (1 GiB chunk loops) for 100B+ partitions >2 GiB, `null` OOM checks on `sys_mmap_shared`, 256 GiB frontier overflow guard in `@aot_worker_dd_merge`, 65,536-step probe limit in `@aot_worker_compact_rehash`, removed dead instructions in `chk_grow_fp`, and sized auto-compacted 4B tables to the full `ram_half` budget.
+8. **Strict CLI Integer Validation (`src/main.ll`):** Validated `str_to_i64` `%ok_p` for `--fp-bits`, `--compact-bits`, `--shards`, `--cache-mb`, and `--gpu-device` with `Error: Invalid integer for option:` (`rc=1`) instead of silently parsing garbage as `0`.
+
+- **Verification:** `0` differential mismatches across all `tests/gpu_corpus/` and `tests/fixtures/` (`--aot-cpu` vs `--no-aot`), exact `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct) CPU & GPU parity, `make check-version`, `make verify-ir`, `make test-runtime`, `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), and `tests/verify.sh` (12/12).
 
 ## Head-to-Head Benchmark: IronTLA `v0.4.0` vs `warpspec 0.3.1` vs Java TLC (December 8, 2026)
 
