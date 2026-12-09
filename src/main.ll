@@ -132,7 +132,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.5.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.5.1 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -3221,43 +3221,100 @@ chk_gpu_mode:
   br i1 %is_gm_on, label %do_gpu_run, label %chk_auto_gpu
 
 chk_auto_gpu:
-  ; Autonomous GPU activation (zero flags!): when neither --gpu nor --no-gpu nor explicit CPU AOT/no-aot
-  ; was passed, if irontla-gpu-runner exists and the spec is a large GPU-eligible spec (>= 65536 states)
+  ; Autonomous GPU activation (zero flags!): when neither --gpu nor --no-gpu nor explicit CPU/memory/trace/sim
+  ; flags were passed, if irontla-gpu-runner exists and the spec is a large GPU-eligible spec
   ; with no depth cap or temporal properties, automatically accelerate on Metal/Vulkan GPU!
   %is_gm_auto = icmp eq i32 %gm_v, 0
   %ag_aotm = call i32 @aot_cpu_get_mode()
   %ag_aot0 = icmp eq i32 %ag_aotm, 0
+  %ag_emem = call i32 @aot_cpu_has_explicit_mem_cfg()
+  %ag_no_em = icmp eq i32 %ag_emem, 0
   %p_ag_np = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
   %ag_np = load i64, ptr %p_ag_np, align 8
   %ag_no_prop = icmp eq i64 %ag_np, 0
   %p_ag_md = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 12
   %ag_md = load i64, ptr %p_ag_md, align 8
   %ag_no_md = icmp eq i64 %ag_md, 0
+  ; Also skip auto-GPU if any CPU-only CLI mode was requested (-simulate, -dump, -dfid, -continue, -tool, etc.)
+  %ag_sim = load i32, ptr %simulate_p, align 4
+  %ag_dt  = load i32, ptr %difftrace_p, align 4
+  %ag_ct  = load i32, ptr %continue_p, align 4
+  %ag_tl  = load i32, ptr %tool_p, align 4
+  %ag_gte = load i32, ptr %gen_te_p, align 4
+  %ag_f0  = or i32 %ag_sim, %ag_dt
+  %ag_f1  = or i32 %ag_ct, %ag_tl
+  %ag_f2  = or i32 %ag_f0, %ag_f1
+  %ag_f3  = or i32 %ag_f2, %ag_gte
+  %ag_no_f = icmp eq i32 %ag_f3, 0
+  %ag_dd  = load ptr, ptr %dump_dot_p, align 8
+  %ag_dj  = load ptr, ptr %dump_json_p, align 8
+  %ag_df  = load ptr, ptr %diskfp_p, align 8
+  %ag_dpl = load ptr, ptr %diskpool_p, align 8
+  %ag_ckp = load ptr, ptr %ckpt_p, align 8
+  %ag_rcv = load ptr, ptr %recover_p, align 8
+  %ag_dtr = load ptr, ptr %disktr_p, align 8
+  %ag_cov = load i64, ptr %coverage_p, align 8
+  %ag_dfi = load i64, ptr %dfid_p, align 8
+  %ag_p0  = icmp eq ptr %ag_dd, null
+  %ag_p1  = icmp eq ptr %ag_dj, null
+  %ag_p2  = icmp eq ptr %ag_df, null
+  %ag_p3  = icmp eq ptr %ag_dpl, null
+  %ag_p4  = icmp eq ptr %ag_ckp, null
+  %ag_p5  = icmp eq ptr %ag_rcv, null
+  %ag_p6  = icmp eq ptr %ag_dtr, null
+  %ag_p7  = icmp eq i64 %ag_cov, 0
+  %ag_p8  = icmp eq i64 %ag_dfi, 0
+  %ag_pa  = and i1 %ag_p0, %ag_p1
+  %ag_pb  = and i1 %ag_p2, %ag_p3
+  %ag_pc  = and i1 %ag_p4, %ag_p5
+  %ag_pd  = and i1 %ag_p6, %ag_p7
+  %ag_pe  = and i1 %ag_pa, %ag_pb
+  %ag_pf  = and i1 %ag_pc, %ag_pd
+  %ag_pg  = and i1 %ag_pe, %ag_pf
+  %ag_ph  = and i1 %ag_pg, %ag_p8
   %ag_c1 = and i1 %is_gm_auto, %ag_aot0
   %ag_c2 = and i1 %ag_no_prop, %ag_no_md
-  %ag_c3 = and i1 %ag_c1, %ag_c2
-  br i1 %ag_c3, label %probe_auto_gpu, label %do_run_checker
+  %ag_c3 = and i1 %ag_no_em, %ag_no_f
+  %ag_c4 = and i1 %ag_c1, %ag_c2
+  %ag_c5 = and i1 %ag_c3, %ag_ph
+  %ag_c6 = and i1 %ag_c4, %ag_c5
+  br i1 %ag_c6, label %probe_auto_gpu, label %do_run_checker
 
 probe_auto_gpu:
+  ; Check <exe_dir>/irontla-gpu-runner first, then fallback ./build/irontla-gpu-runner
+  %ag_e0 = load ptr, ptr %argv, align 8
+  %ag_e0l = call i64 @rt_strlen(ptr %ag_e0)
+  %ag_edl_p = alloca i64, align 8
+  store i64 0, ptr %ag_edl_p, align 8
+  %ag_edir = call ptr @extract_dir(ptr %perm_arena, ptr %ag_e0, i64 %ag_e0l, ptr %ag_edl_p)
+  %ag_edl = load i64, ptr %ag_edl_p, align 8
+  %ag_rpath = call ptr @str_concat2(ptr %perm_arena, ptr %ag_edir, i64 %ag_edl, ptr @.str_gpu_runner, i64 18)
+  %ag_fd0 = call i32 @sys_open(ptr %ag_rpath, i32 0, i32 0)
+  %ag_has0 = icmp sge i32 %ag_fd0, 0
+  br i1 %ag_has0, label %probe_auto_gpu_close0, label %probe_auto_gpu_fb
+
+probe_auto_gpu_close0:
+  call i32 @sys_close(i32 %ag_fd0)
+  br label %probe_auto_gpu_elig
+
+probe_auto_gpu_fb:
   %ag_fd = call i32 @sys_open(ptr @.str_gpu_runner_fb, i32 0, i32 0)
   %ag_has_bin = icmp sge i32 %ag_fd, 0
-  br i1 %ag_has_bin, label %probe_auto_gpu_elig, label %do_run_checker
+  br i1 %ag_has_bin, label %probe_auto_gpu_close1, label %do_run_checker
+
+probe_auto_gpu_close1:
+  call i32 @sys_close(i32 %ag_fd)
+  br label %probe_auto_gpu_elig
 
 probe_auto_gpu_elig:
-  call i32 @sys_close(i32 %ag_fd)
   %ag_erc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
   %ag_eok = icmp eq i32 %ag_erc, 0
-  br i1 %ag_eok, label %probe_auto_gpu_sz, label %probe_auto_gpu_aot
+  br i1 %ag_eok, label %probe_auto_gpu_sz, label %probe_auto_gpu_aot_emit
 
 probe_auto_gpu_sz:
   %ag_bs = call i64 @gpu_mlir_last_bitset()
   %ag_big = icmp sge i64 %ag_bs, 65536
   br i1 %ag_big, label %gpu_exec_prep, label %do_run_checker
-
-probe_auto_gpu_aot:
-  %ag_exp_mem = call i32 @aot_cpu_has_explicit_mem_cfg()
-  %ag_no_emem = icmp eq i32 %ag_exp_mem, 0
-  br i1 %ag_no_emem, label %probe_auto_gpu_aot_emit, label %do_run_checker
 
 probe_auto_gpu_aot_emit:
   %ag_arc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
@@ -3390,7 +3447,23 @@ gpu_chk_ooc_fb:
   %g_ovf = icmp eq i32 %g_ec, 152
   %g_ooc_on = icmp ne i32 %gooc, 0
   %g_ooc_fb = and i1 %g_ovf, %g_ooc_on
-  br i1 %g_ooc_fb, label %gpu_ooc_handoff, label %gpu_done
+  br i1 %g_ooc_fb, label %gpu_ooc_handoff, label %gpu_chk_auto_fb
+
+gpu_chk_auto_fb:
+  ; If GPU was auto-selected (gm_v == 0) and runner crashed or failed Vulkan/Metal init
+  ; (signaled, or exit code not in {0, 11, 12}), transparently fall back to CPU!
+  %g_was_auto = icmp eq i32 %gm_v, 0
+  %g_sig = and i32 %gwstat, 127
+  %g_signaled = icmp ne i32 %g_sig, 0
+  %g_ok0 = icmp eq i32 %g_ec, 0
+  %g_ok11 = icmp eq i32 %g_ec, 11
+  %g_ok12 = icmp eq i32 %g_ec, 12
+  %g_ok01 = or i1 %g_ok0, %g_ok11
+  %g_ok_any = or i1 %g_ok01, %g_ok12
+  %g_bad_ec = xor i1 %g_ok_any, true
+  %g_auto_err = or i1 %g_signaled, %g_bad_ec
+  %g_auto_fb = and i1 %g_was_auto, %g_auto_err
+  br i1 %g_auto_fb, label %do_run_checker, label %gpu_done
 
 gpu_ooc_handoff:
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_ooc_fb)

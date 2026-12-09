@@ -1,6 +1,20 @@
 # IronTLA Progress
 
-Current version: `v0.5.0` (updated December 9, 2026).
+Current version: `v0.5.1` (updated December 9, 2026).
+
+## `v0.5.1` — Bug-Hunting & Hardening Release: 7 Auto-GPU, XOR-RLE Compressed Frontier & Runtime Fixes (December 9, 2026)
+
+Conducted a systematic static LLVM IR audit, cross-OS `statfs64`/`statfs` ABI verification, and adversarial differential fuzzing sweep across `v0.5.0`, identifying and fixing **7 real bugs**:
+
+1. **Auto-GPU Hijacked CPU-Only CLI Modes & Explicit Memory Flags (`src/main.ll`, `src/aot_cpu.ll`):** `chk_auto_gpu` previously did not check `-simulate`, `-generate`, `-dump`, `-dfid`, `-continue`, `-tool`, `-coverage`, `-difftrace`, `-generateSpecTE`, `-checkpoint`, `-recover`, `-diskfp`, `-diskpool`, `-disktrace`, or explicit AOT memory/tuning flags (`--max-ram`, `--spill`, `--disk-dedup`, `--compress-frontier`, `--compact`, `--compact-bits`, `--fp-bits`, `--shards`, `--cache-mb`), causing commands like `irontla -simulate -num 5 HashDedup.tla` or `irontla --max-ram 32M HashDedup.tla` to run on GPU instead of honoring the flag. Gated `chk_auto_gpu` on all 14 CPU-only flags and expanded `@aot_cpu_has_explicit_mem_cfg()`.
+2. **Auto-GPU Missing Transparent CPU Fallback on Headless/No-GPU Runner Errors (`src/main.ll`):** When GPU was auto-selected (`gm_v == 0`), if `irontla-gpu-runner` failed Vulkan/Metal initialization or terminated via signal, IronTLA returned the failure code instead of transparently falling back to CPU. Added automatic CPU fallback in `gpu_chk_auto_fb` when `gm_v == 0` and the runner is signaled or exits outside `{0, 11, 12}` (explicit `--gpu` still surfaces GPU errors loudly).
+3. **Auto-GPU Runner Discovery Ignored `<exe_dir>/irontla-gpu-runner` (`src/main.ll`):** `probe_auto_gpu` only probed relative `./build/irontla-gpu-runner`, missing Auto-GPU whenever `irontla` was invoked from another working directory (e.g., `/tmp`). Now probes `<exe_dir>/irontla-gpu-runner` first before falling back to `./build/irontla-gpu-runner`.
+4. **Explicit `--compress-frontier` Was a Dead No-Op & Missing Startup `cur_blks` Sync (`runtime/aot_bfs_runtime.ll`):** Wired `--compress-frontier` into `aot_bfs_main`'s arg loop and startup allocation of `@g_fr_idx_a`/`@g_fr_idx_b`, flipped `active_front=1` during `init_ctx` when `fr_comp=1` so initial blocks index into `g_fr_idx_a`, and synced `next_blks -> cur_blks` in `init_finish`. Verified `SingletonDrive` (`1,554,534` distinct) in `126 ms` (`--compress-frontier`) and `724 ms` (`--compress-frontier --disk-dedup`).
+5. **Compressed Frontier Block Index Cap Too Low for 13B-State Peak Levels (`runtime/aot_bfs_runtime.ll`):** Raised `@g_fr_idx_a`/`@g_fr_idx_b` from `2,097,152` blocks (`536M` states/level max) to `16,777,216` blocks (`256 MiB` lazy `MAP_SHARED`, supporting up to **4.29B states per single BFS level** with 0 physical RAM for unused pages).
+6. **Loop Dynamic `alloca`s & Unbounded Stack `alloca` in XOR-RLE Codec (`runtime/aot_bfs_runtime.ll`):** Hoisted `%vpos_p` out of `sort_loop` in `@aot_dd_bootstrap_from_fp64` and `%ib_pos_p`/`%ib_len_p`/`%ob_pos_p` out of `ploop` in `@aot_worker_dd_merge`; replaced unbounded stack `alloca`s in `@aot_fr_push_comp_block` and `@aot_worker_expand` with a 64 KB stack fast-path + `sys_mmap_shared`/`sys_munmap` fallback for arbitrarily large `state_bytes`.
+7. **Out-of-Order Piped Stdout Before AOT Child Fork (`src/aot_cpu.ll`):** Added `@io_flush_all()` right before `sys_fork()` in `@aot_cpu_compile_and_run` (and bumped AOT cache prefix to `/tmp/irontla_aot9_`), fixing parent/child stdout reordering when piped.
+
+- **Verification:** `make check-version` (`v0.5.1`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19), 0 differential mismatches across all `tests/gpu_corpus/` and `tests/fixtures/`, plus exact `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) zero-flag Auto-GPU (`2.77s`, `106.90M states/s`) vs `--no-gpu` CPU AOT (`2.40s`) parity.
 
 ## `v0.5.0` — Autonomous Resource-Adaptive Engine: Zero-Flag Metal/Vulkan GPU Auto-Activation, Host Free-Disk Telemetry, Varint-Delta Disk-Dedup & Auto XOR-RLE Compressed Frontiers (December 9, 2026)
 

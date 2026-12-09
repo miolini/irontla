@@ -7914,16 +7914,35 @@ entry:
   %b3 = icmp ne ptr %ck, null
   %rc = load ptr, ptr @g_aot_recover_dir, align 8
   %b4 = icmp ne ptr %rc, null
+  %cp = load i32, ptr @g_aot_compact, align 4
+  %b5 = icmp ne i32 %cp, 0
+  %cb = load i32, ptr @g_aot_compact_bits, align 4
+  %b6 = icmp ne i32 %cb, 0
+  %fb = load i32, ptr @g_aot_fp_bits, align 4
+  %b7 = icmp ne i32 %fb, 0
+  %sh = load i32, ptr @g_aot_shards, align 4
+  %b8 = icmp ne i32 %sh, 0
+  %cm = load i32, ptr @g_aot_cache_mb, align 4
+  %b9 = icmp ne i32 %cm, 0
+  %cf = load i32, ptr @g_aot_compress_fr, align 4
+  %b10 = icmp ne i32 %cf, 0
   %o0 = or i1 %b0, %b1
   %o1 = or i1 %b2, %b3
-  %o2 = or i1 %o0, %o1
-  %o3 = or i1 %o2, %b4
-  %r  = zext i1 %o3 to i32
+  %o2 = or i1 %b4, %b5
+  %o3 = or i1 %b6, %b7
+  %o4 = or i1 %b8, %b9
+  %o5 = or i1 %o0, %o1
+  %o6 = or i1 %o2, %o3
+  %o7 = or i1 %o4, %b10
+  %o8 = or i1 %o5, %o6
+  %o9 = or i1 %o8, %o7
+  %r  = zext i1 %o9 to i32
   ret i32 %r
 }
 @g_gpu_device_idx      = global i32 -1, align 4   ; -1=auto, >=0=explicit Vulkan device index
 @g_gpu_ooc_mode        = global i32 1, align 4    ; 1=auto out-of-core GPU -> AOT handoff on VRAM EC=152 (default ON)
 
+declare void @io_flush_all()
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
 declare i64  @sys_execve(ptr, ptr, ptr)
@@ -8042,7 +8061,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot8_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot9_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -8498,6 +8517,7 @@ term_argv:
   %pend = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %iend
   store ptr null, ptr %pend, align 8
 
+  call void @io_flush_all()
   %envp2 = call ptr @sys_get_envp()
   %rpid = call i32 @sys_fork()
   %r_is_ch = icmp eq i32 %rpid, 0
