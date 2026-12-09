@@ -2,6 +2,16 @@
 
 Current version: `v0.4.0` (updated December 8, 2026).
 
+## Head-to-Head Benchmark: IronTLA `v0.4.0` vs `warpspec 0.3.1` vs Java TLC (December 8, 2026)
+
+Benchmarked IronTLA `v0.4.0` (`1,083 KB` `no_std` LLVM IR binary) against the latest official **`warpspec 0.3.1`** (`51.7 MB` arm64-darwin release, tier-0 interpreter + Cranelift JIT + Metal GPU) and Java TLC `v1.7.4` on Apple M2 Pro (12-Core, 32 GB RAM), with 100% exact exit-code and distinct-state parity:
+
+- **12 Golden Specs (`-workers 1`):** IronTLA `126.1 ms` total vs `warpspec 0.3.1` `1,632.7 ms` cold (**12.9×** faster) and `295.0 ms` warm (**2.3×** median speedup, **4.9×** lower median RSS; IronTLA wins **12/12**), and vs Java TLC `8,602.1 ms` (**68.2×** overall, **102.2×** median).
+- **Multi-Core (`-workers 4`):** `simplified_paxos` `41.40 ms` vs `122.12 ms` (**2.9×** faster); `inner_fifo` `9.87 ms` vs `37.15 ms` (**3.8×** faster); `3.1 Chandy-Lamport` (`604,236` distinct) `-w 1`: `4,689.4 ms` vs `6,314.5 ms` (**1.35×** faster, `356 MB` vs `423 MB` RSS); `-w 4`: `2,583.1 ms` vs `2,330.1 ms` (`0.90×`, `362 MB` vs `437 MB` RSS).
+- **`AtomicLog` `SingletonDrive` (`1,554,534` distinct):** 1T Warm `0.32s` vs `1.15s` (**3.59×** faster); 12T Cold `0.14s` vs `0.52s` (**3.71×** faster); 12T Warm `0.14s` vs `0.20s` (**1.43×** faster); GPU Metal: IronTLA **`78.1 ms`** kernel vs `warpspec 0.3.1 --gpu` **FAILED** (Apple Metal MSL compiler rejected `ws_step`).
+- **`AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295.8M` gen):** IronTLA `--compact --fp-bits 27` **`1.68s` E2E (`1.617s` search, `182.9M st/s`, 0 collisions)** vs `warpspec 0.3.1` `3.98s` (`--slots 2^27`, `3.87s` search, `2.16 GiB` RSS — **2.37× faster**) and `5.31s` (`--compact 10M` — **3.16× faster**); IronTLA 16-bit compact **`1.60s` E2E (`1.538s` search, `192.3M st/s`)**; GPU Metal: IronTLA **`3.29s`** kernel (`89.9M st/s`, exact parity) vs `warpspec 0.3.1 --gpu` **FAILED** (MSL compiler rejected `ws_step`).
+- **`Grid1B` (`1,000,000,000` distinct, `2,997,000,001` gen):** IronTLA `--compact --fp-bits 31` **`20.81s` E2E (`20.25s` search, `148.0M st/s`, `8.04 GiB` RSS)** vs `warpspec 0.3.1 --compact 160M` `53.49s` (`53.3s` search, `56.3M st/s`, `10.65 GiB` RSS) — **2.57× faster E2E, 1.32× less RAM, 4.5× less CPU user time**.
+
 ## `v0.4.0` — Next-Wave AOT Performance: 4-Way ILP Hashing, SIMD State Copies, 64-Entry Prefetch Batching, Dynamic Chunking, Parallel Buffered `--disk-dedup` (9.36× Faster), Symmetry-Invariant Variable Skip, Auto-Sharding, Auto-Compact Rehash & Linux Huge Pages (December 8, 2026)
 
 Implemented the next 10 performance & ultra-scale upgrades in 100% pure `no_std` LLVM IR (`runtime/sys_*.ll`, `runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):

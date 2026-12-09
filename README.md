@@ -24,7 +24,7 @@
 
 <p>
   <a href="#live-demo">Demo</a> &bull;
-  <a href="#benchmarks-java-tlc-vs-warpspec-021-vs-irontla">Benchmarks</a> &bull;
+  <a href="#benchmarks-java-tlc-vs-warpspec-031-vs-irontla">Benchmarks</a> &bull;
   <a href="#key-performance-highlights">Highlights</a> &bull;
   <a href="#architecture">Architecture</a> &bull;
   <a href="#quick-start">Quick Start</a> &bull;
@@ -50,67 +50,66 @@
 
 ---
 
-## Benchmarks: Java TLC vs `warpspec 0.2.1` vs IronTLA
+## Benchmarks: Java TLC vs `warpspec 0.3.1` vs IronTLA
 
-All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.2.1** (Cranelift JIT + C/Rust fallback, both cold first-run and warm cached) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples) plus `3.1 Chandy-Lamport` (`3.5M` generated / `604,236` distinct states) on Apple Silicon (`arm64`), verifying **100% exact exit codes and distinct state counts**.
+All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.3.1** (tier-0 interpreter + Cranelift JIT + Metal/CUDA GPU, both cold first-run and warm cached) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples), `3.1 Chandy-Lamport` (`3.5M` generated / `604,236` distinct states), Jack Vanlightly's `AtomicLog.tla` (`1.55M` & `65.6M` distinct), and `Grid1B` (`1.00B` distinct states) on Apple Silicon (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM), verifying **100% exact exit codes and distinct state counts**.
 
-All 3 tools pass **12/12** golden benchmarks — and **IronTLA beats BOTH Java TLC and `warpspec 0.2.1` (even warm cached Cranelift JIT) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
+All 3 tools pass **12/12** golden benchmarks — and **IronTLA `v0.4.0` beats BOTH Java TLC and `warpspec 0.3.1` (even warm cached) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
 
 <div align="center">
-  <img src="docs/assets/benchmarks.png" alt="3-Way Benchmarks: Java TLC v1.7.4 vs warpspec 0.2.1 vs IronTLA (Wall-Clock Time, Peak RSS, and Chandy-Lamport Stress)" width="100%" />
+  <img src="docs/assets/benchmarks.png" alt="3-Way Benchmarks: Java TLC v1.7.4 vs warpspec vs IronTLA (Wall-Clock Time, Peak RSS, and Chandy-Lamport Stress)" width="100%" />
 </div>
 
 ### Single-Worker (`-workers 1` / `--cpu --threads 1`, median of 3 runs)
 
-| Benchmark | Exit | Distinct | Java TLC (ms) | `warpspec 0.2.1` Cold (ms) | `warpspec 0.2.1` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` (Warm) | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
+| Benchmark | Exit | Distinct | Java TLC (ms) | `warpspec 0.3.1` Cold (ms) | `warpspec 0.3.1` Warm (ms) | **IronTLA `v0.4.0` (ms)** | Iron vs Java | Iron vs `warpspec` (Warm) | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `hour_clock` | `0` | 12 | 710.2 | 30.7 | 16.61 | **6.09** | **116.7×** | **2.7×** | 120.3 / 10.1 / **1.89** |
-| `cigarette_smokers` | `0` | 6 | 674.3 | 39.1 | 21.27 | **6.87** | **98.2×** | **3.1×** | 121.2 / 11.0 / **1.98** |
-| `asynch_interface` | `0` | 12 | 663.7 | 33.6 | 19.67 | **6.30** | **105.3×** | **3.1×** | 120.3 / 10.5 / **1.91** |
-| `die_hard` | `12` | 14 | 664.3 | 37.6 | 21.53 | **6.23** | **106.6×** | **3.5×** | 124.2 / 11.5 / **1.95** |
-| `tcommit` | `0` | 34 | 648.4 | 44.9 | 21.77 | **6.28** | **103.2×** | **3.5×** | 123.0 / 11.7 / **1.94** |
-| `tcommit_deadlock` | `11` | 30 | 637.5 | 42.8 | 24.80 | **7.30** | **87.3×** | **3.4×** | 123.0 / 12.8 / **1.98** |
-| `dining_philosophers` | `0` | 58 | 729.7 | 97.3 | 40.60 | **9.14** | **79.8×** | **4.4×** | 140.6 / 23.6 / **2.86** |
-| `missionaries_and_cannibals` | `12` | 61 | 731.1 | 41.2 | 23.18 | **7.56** | **96.7×** | **3.1×** | 130.5 / 12.4 / **2.02** |
-| `echo` | `0` | 75 | 804.6 | 105.5 | 35.21 | **9.20** | **87.4×** | **3.8×** | 149.1 / 18.7 / **2.09** |
-| `two_phase` | `0` | 288 | 804.9 | 43.2 | 21.75 | **7.82** | **102.9×** | **2.8×** | 127.8 / 14.3 / **2.05** |
-| `simplified_paxos` | `0` | 1,207 | 1,718.7 | 2,246.1 | 725.88 | **60.87** | **28.2×** | **11.9×** | 439.9 / 265.8 / **6.91** |
-| `inner_fifo` | `0` | 3,864 | 736.6 | 54.8 | 27.62 | **12.32** | **59.8×** | **2.2×** | 146.2 / 23.3 / **2.66** |
-| **Total (all 12 specs)** | — | — | **9,524.2** | **2,816.7** | **999.9** | **146.0** | **65.2×** | **6.8×** | — |
+| `hour_clock` | `0` | 12 | 607.7 | 10.0 | 11.49 | **5.51** | **110.3×** | **2.1×** | 123.5 / 11.7 / **2.19** |
+| `cigarette_smokers` | `0` | 6 | 624.5 | 12.3 | 12.37 | **5.37** | **116.3×** | **2.3×** | 125.4 / 12.6 / **2.36** |
+| `asynch_interface` | `0` | 12 | 609.5 | 10.6 | 11.36 | **6.09** | **100.1×** | **1.9×** | 124.2 / 11.9 / **2.19** |
+| `die_hard` | `12` | 14 | 609.9 | 11.2 | 12.04 | **5.84** | **104.4×** | **2.1×** | 124.8 / 12.2 / **2.33** |
+| `tcommit` | `0` | 34 | 614.1 | 10.9 | 12.24 | **4.88** | **125.9×** | **2.5×** | 123.7 / 12.0 / **2.27** |
+| `tcommit_deadlock` | `11` | 30 | 600.1 | 11.6 | 11.83 | **5.14** | **116.7×** | **2.3×** | 123.4 / 12.2 / **2.34** |
+| `dining_philosophers` | `0` | 58 | 682.0 | 18.4 | 16.59 | **7.76** | **87.9×** | **2.1×** | 140.6 / 13.0 / **3.06** |
+| `missionaries_and_cannibals` | `12` | 61 | 649.3 | 14.2 | 15.60 | **6.50** | **99.8×** | **2.4×** | 131.0 / 12.6 / **2.39** |
+| `echo` | `0` | 75 | 712.8 | 91.9 | 17.80 | **6.27** | **113.7×** | **2.8×** | 150.9 / 11.9 / **2.53** |
+| `two_phase` | `0` | 288 | 638.4 | 15.1 | 16.34 | **7.24** | **88.2×** | **2.3×** | 128.9 / 12.8 / **2.47** |
+| `simplified_paxos` | `0` | 1,207 | 1,571.2 | 1,390.6 | 121.84 | **54.87** | **28.6×** | **2.2×** | 441.6 / 25.3 / **7.25** |
+| `inner_fifo` | `0` | 3,864 | 682.7 | 35.9 | 35.52 | **10.64** | **64.2×** | **3.3×** | 146.2 / 13.1 / **3.16** |
+| **Total (all 12 specs)** | — | — | **8,602.1** | **1,632.7** | **295.0** | **126.1** | **68.2×** | **2.3×** | — |
 
 ### Multi-Core (`-workers 4` / `--threads 4`) & Large-Scale Stress (`3.1 Chandy-Lamport`)
 
-| Benchmark | Workers | Java TLC (ms) | `warpspec 0.2.1` Warm (ms) | **IronTLA (ms)** | Iron vs Java | Iron vs `warpspec` | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
+| Benchmark | Workers | Java TLC (ms) | `warpspec 0.3.1` Warm (ms) | **IronTLA `v0.4.0` (ms)** | Iron vs Java | Iron vs `warpspec` | Peak RSS (Java / `warpspec` / **IronTLA** MB) |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `simplified_paxos` | `4` | 1,193.5 | 722.27 | **46.59** | **25.6×** | **15.5×** | 435.2 / 266.1 / **22.50** |
-| `inner_fifo` | `4` | 733.1 | 31.08 | **56.29** | **13.0×** | 0.6× | 146.1 / 23.4 / **17.69** |
-| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `1` | 245,019.1 | `TIMEOUT` | **5,741.9** | **42.7×** | — | 3,085.6 / — / **453.8** |
-| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `4` | 198,061.3 | `TIMEOUT` | **4,347.3** | **45.6×** | — | 3,008.0 / — / **464.3** |
+| `simplified_paxos` | `4` | 1,070.0 | 122.12 | **41.40** | **25.8×** | **2.9×** | 440.2 / 25.3 / **21.89** |
+| `inner_fifo` | `4` | 676.9 | 37.15 | **9.87** | **68.6×** | **3.8×** | 146.7 / 13.1 / **16.31** |
+| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `1` | 191,667.3 | 6,314.5 (`6,902` cold) | **4,689.4** | **40.9×** | **1.35×** | 2,909.5 / 423.1 / **356.1** |
+| `3.1 Chandy-Lamport` (`3.5M` gen / `604,236` distinct) | `4` | 81,046.1 | **2,330.1** | 2,583.1 | **31.4×** | 0.90× | 3,042.1 / 437.3 / **362.2** |
 
-### Large-Scale Native CPU AOT (`AtomicLog.tla`, Apple M2 Pro 12-Core, 32 GB RAM)
+### Large-Scale Native CPU AOT & GPU (`AtomicLog.tla` & `Grid1B`, Apple M2 Pro 12-Core, 32 GB RAM)
 
-On Jack Vanlightly's real-world [`AtomicLog.tla`](https://github.com/Vanlightly/log-drive-specs) specs, IronTLA's automatic tiered **Native Packed-State CPU AOT compiler** (`src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`, 100% `no_std` LLVM IR, packing states to `56–64 B` with lock-free read-before-CAS deduplication) reaches **`109.5M states/s`** and beats `warpspec v0.2.1` (Cranelift JIT) both cold and warm:
+On Jack Vanlightly's real-world [`AtomicLog.tla`](https://github.com/Vanlightly/log-drive-specs) specs and `Grid1B` (`1.00B` distinct states), IronTLA `v0.4.0`'s automatic tiered **Native Packed-State CPU AOT compiler** (`src/aot_cpu.ll` + `runtime/aot_bfs_runtime.ll`, 100% `no_std` LLVM IR) reaches **`182.9M–192.3M states/s`** and beats **`warpspec 0.3.1`** across CPU Cold, CPU Warm, Compact, 1-Billion-State, and Apple Metal GPU modes:
 
-| `AtomicLog.tla` Config | Distinct States | Mode | `warpspec 0.2.1` | **IronTLA (`--aot-cpu`)** | Speedup vs `warpspec` |
+| Spec / Config | Distinct States | Mode | `warpspec 0.3.1` | **IronTLA `v0.4.0`** | Speedup vs `warpspec 0.3.1` |
 | :--- | ---: | :--- | ---: | ---: | ---: |
-| `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 1T Warm | `0.61s` | **`0.37s`** (`366ms` search) | **1.65× faster** |
-| `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 12T Warm | `0.11s` | **`0.09s`** (`81ms` search) | **1.22× faster** |
-| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28× faster** |
-| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77× faster** |
-| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (`--compact --fp-bits 27`, auto 8 shards) | `4.82s` | **`1.68s`** (**`1.617s`** search, **`182.9M st/s`**, 0 collisions) | **2.87× faster** |
-| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (`--compact --compact-bits 16 --fp-bits 27`) | `4.82s` | **`1.60s`** (**`1.538s`** search, **`192.3M st/s`**, `256 MB` table) | **3.01× faster** |
-| `QuorumDriveTree` (`-deadlock`, zero-flag default) | `65,606,927` | Auto-adaptive (no flags!) | `4.82s` | **`2.81s`** search (**`105.3M st/s`**, auto 12T + AOT) | **1.72× faster** |
-| `SingletonDrive` (`--disk-dedup`, 64-part parallel) | `1,554,534` | 12T External Disk Dedup (buffered + parallel merge) | — | **`1.135s`** search (**9.36× faster** than `v0.3.0`'s `10.62s`) | **100B+ ready** |
-| `SingletonDrive` (`--gpu`, Metal/MoltenVK) | `1,554,534` | GPU Warm (19-core M2 Pro) | `0.11s` (12T CPU) | **`0.125s`** (**`68.1 ms`** kernel, `60.0M st/s`) | **1.6× faster kernel** |
-| `QuorumDriveTree` (`--gpu`, Metal/MoltenVK) | `65,606,927` | GPU Warm (19-core M2 Pro) | `4.82s` (12T CPU) | **`3.29s`** kernel (**`89.9M st/s`**, exact `65,606,927` parity) | **1.47× faster** |
-| **`Grid1B` (1.00 Billion distinct, `3.00B` gen)** | **`1,000,000,000`** | **12T (`--compact --fp-bits 31`, auto 8 shards)** | — | **`20.81s`** (**`20.25s`** search, **`148.0M st/s`**, `8.04 GiB` RSS) | **8.63 B/state, 0 swaps** |
+| `AtomicLog` `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 1T Warm | `1.15s` (`0.83s` search, `126 MB` RSS) | **`0.32s`** (`0.28s` search, `80 MB` RSS) | **3.59× faster E2E** (`2.96×` search) |
+| `AtomicLog` `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 12T Cold | `0.52s` (`0.13s` search, `151 MB` RSS) | **`0.14s`** (`0.11s` search, `71 MB` RSS) | **3.71× faster E2E** (`2.14×` less RAM) |
+| `AtomicLog` `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 12T Warm | `0.20s` (`0.12s` search, `113 MB` RSS) | **`0.14s`** (`0.12s` search, `69 MB` RSS) | **1.43× faster E2E** (`1.63×` less RAM) |
+| `AtomicLog` `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Cold (default) | `4.43s` (`3.96s` search, `2.76 GiB` RSS) | **`2.90s`** (`2.81s` search, zero-flag auto) | **1.53× faster E2E** |
+| `AtomicLog` `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (fixed slots / compact 32b) | `3.98s` (`3.87s` `--slots 2^27`, `2.16 GiB`) / `5.31s` (`--compact`) | **`1.68s`** (**`1.617s`** search, **`182.9M st/s`**, 0 collisions) | **2.37× faster** (`3.16×` vs compact) |
+| `AtomicLog` `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (16-bit compact, `256 MB` table) | `5.31s` (`--compact 10M`) | **`1.60s`** (**`1.538s`** search, **`192.3M st/s`**) | **3.32× faster** |
+| `AtomicLog` `SingletonDrive` (`--gpu`, Apple M2 Pro) | `1,554,534` | GPU Metal | `FAILED` (Metal MSL compiler rejected `ws_step`) | **`78.1 ms`** kernel (`52.3M st/s`, exact parity) | **Runs natively on Metal** |
+| `AtomicLog` `QuorumDriveTree` (`--gpu`, Apple M2 Pro) | `65,606,927` | GPU Metal | `FAILED` (Metal MSL compiler rejected `ws_step`) | **`3.29s`** kernel (`89.9M st/s`, exact `65.6M` parity) | **Runs natively on Metal** |
+| `AtomicLog` `SingletonDrive` (`--disk-dedup`, 64-part) | `1,554,534` | 12T External Disk Dedup (buffered + parallel merge) | — | **`1.135s`** search (**9.36× faster** than `v0.3.0`) | **100B+ ready** |
+| **`Grid1B` (1.00 Billion distinct, `3.00B` gen)** | **`1,000,000,000`** | **12T Compact (`--compact --fp-bits 31` vs `--compact 160M`)** | `53.49s` (`53.3s` search, `56.3M st/s`, `10.65 GiB` RSS) | **`20.81s`** (**`20.25s`** search, **`148.0M st/s`**, `8.04 GiB` RSS) | **2.57× faster E2E** (`1.32×` less RAM) |
 
 *Also verified with 100% exact invariant/state parity on `AtomicLog_B1.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `54ms`, `677,747` distinct), `AtomicLog_B3.cfg` (`AL_CheckTailPrefixIsWritten` violated in `11ms`, `20,394` distinct), `AtomicLog_B4.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `9ms`, `50,179` distinct), `AtomicLog_2.5B.cfg` (`SYMMETRY Symmetry`, `195.2M` gen / `44.23M` distinct at `-depth 15` in **`1.86s` / `104.9M st/s`**; exact `--no-aot` parity verified at depth 8 and 10), and `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `4.70M` gen / `1.005M` distinct at `-depth 12` in **`139ms`**).*
 
 > **Takeaways & Footprint:**
-> - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
-> - **Large-Scale Stress (`3.1 Chandy-Lamport`):** **42.7×** faster than Java TLC at `-workers 1` (**45.6×** at `-workers 4`) with **6.5×–6.8× lower peak RSS**; `warpspec 0.2.1` timed out in `tla-gpu-gen` codegen (`>7m42s`, `>3.2 GB` RAM).
-> - **Binary size:** `559 KB` standalone `no_std` binary (`0` libc symbols) vs `warpspec 0.2.1` `29.2 MB` (`warpspec` `20.7 MB` + `tla-gpu-gen` `8.5 MB`) vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
+> - **12 Golden Specs:** **126.1 ms** total vs `warpspec 0.3.1` **1,632.7 ms** cold (**12.9×** faster) and **295.0 ms** warm (**2.3×** median speedup, **4.9×** lower median RSS), and vs Java TLC **8,602.1 ms** (**68.2×** overall, **102.2×** median, **54.1×** lower RSS).
+> - **Large-Scale (`AtomicLog` `65.6M` & `Grid1B` `1.00B`):** IronTLA `v0.4.0` is **2.37×–3.32× faster** than `warpspec 0.3.1` on `AtomicLog` `QuorumDriveTree` (`1.62s` vs `3.87s`/`5.31s`), **2.57× faster** on `Grid1B` `1.00B` (`20.81s` vs `53.49s`, `8.04 GiB` vs `10.65 GiB` RSS), and runs `AtomicLog` natively on Apple Silicon Metal GPU (`3.29s` kernel for `65.6M` states) where `warpspec 0.3.1 --gpu` fails MSL compilation.
+> - **Binary size:** `1.06 MB` (`1,083 KB`) standalone `no_std` binary (`0` libc symbols) vs `warpspec 0.3.1` `51.7 MB` vs `2.17 MB` `tla2tools.jar` + `372 MB` OpenJDK. Full methodology and raw logs are in [`tests/bench_results.md`](tests/bench_results.md).
 
 ---
 
