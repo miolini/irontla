@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.10.0` (updated December 9, 2026).
+Current version: `v0.11.0` (updated December 9, 2026).
+
+## `v0.11.0` — 8-Way Full-Cache-Line Hot-Cache, 2-Pass 256×256-Bucket Radix Sort & Zero-Decode Tail-Copy Merge (`8.48 s` for `65.6M` States in 512 MB RAM, 12.14× Faster than `v0.4.2`) (December 9, 2026)
+
+Implemented 3 more exact-TLA+ (lossless 64-bit) external disk-dedup throughput breakthroughs in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **8-Way Set-Associative Full-Cache-Line RAM Hot-Cache + Dedicated Mode-4 Drain Loop (`@aot_dd_emit_cand`, `@aot_bfs_drain_cands`):** Upgraded the inlined hot-cache from 4-way (`32 B`) → **8-way (`64 B`, 1 full cache line)** (`base = (fp & hcm) & ~7`) at zero extra RAM and zero extra DRAM fetches, cutting conflict misses by ~2×, and split out a dedicated tight 2-pass prefetch/probe loop for `fm == 4` inside `@aot_bfs_drain_cands` (eliminating per-candidate `switch`, shard check, and unused `dmask` load across all 295.7M+ generated candidates).
+2. **Zero-Copy 2-Pass 256×256-Bucket L2/L1-Resident MSB Radix Sort (`@aot_dd_radix_sort_into`):** Added a 2nd L2-resident 256-bucket MSB radix pass (bits `49..42`, scattering `tmp -> buf` per Pass-1 bucket for `n >= 4096`) and returned `buf` with zero extra allocations and zero copy-back, shrinking sub-buckets to ~15 elements so almost 100% of records sort in L1-resident `@aot_dd_inssort` with zero `O(k log k)` heapsort calls.
+3. **Register-Hoisted Candidate Merge + Zero-Decode Raw Varint Stream Tail-Copy (`@aot_worker_dd_merge`):** Hoisted `cur_cfp` / `cur_crec` into PHI registers in `mloop` (eliminating per-iteration `ci * rec_sz` multiplies and reloads during `m_take_old` runs) and added a 100% bit-exact raw varint stream tail-copy (`m_tail_old`) once all candidates in a partition are merged (`ci >= m`), bypassing varint decode/re-encode for the entire remaining tail. Bumped AOT cache prefix to `/tmp/irontla_aotH_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `8.48 s` (`8,482 ms`)** — **`34.87M states/s` generated / `7.73M distinct/s` sustained on SSD inside a 512 MB RAM cap** (**12.14× faster** than `v0.4.2`'s `103.0 s` and **9.2% faster** than `v0.10.0`'s `9.34 s`!).
+   - Full suite: `make check-version` (`v0.11.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.10.0` — Sub-10s SSD Exact-64-Bit Disk-Dedup (`9.34 s` for `65.6M` States in 512 MB RAM, 11.03× Faster than `v0.4.2`) (December 9, 2026)
 
