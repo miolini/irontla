@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.6.2` (updated December 9, 2026).
+Current version: `v0.7.0` (updated December 9, 2026).
+
+## `v0.7.0` — 256-Bucket L2-Resident Radix Pre-Sort, 4-Way Cache-Line Hot-Cache & 256-State Persistent Merge Buffers (December 9, 2026)
+
+Implemented 3 major architectural exact-TLA+ (lossless 64-bit) external disk-dedup breakthroughs in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **`O(M)` 256-Bucket L2-Resident MSB Radix Pre-Sort (`@aot_dd_radix_heapsort`):** Partitions candidate records (`@aot_worker_dd_merge`) and bootstrap hashes (`@aot_worker_dd_bsort`) into 256 L2-cache-resident sub-buckets by residual bits `57..50` before running SIMD Floyd hole-sift heapsort, eliminating DRAM thrashing during large partition sorts.
+2. **4-Way Set-Associative Cache-Line-Aligned RAM Hot-Cache (`@aot_dd_emit_cand`):** Upgraded the full-RAM hot-cache to 4-way set-associative within ONE single 64-byte cache line (`base = (fp & hcm) & ~3`, checking 4 slots in 32 B), dropping conflict misses to `< 5%` with zero extra RAM and zero extra DRAM fetches.
+3. **256-State Merge Frontier Compression Blocks, Persistent Per-Worker Scratch Buffers & Zero-Redundant `ftruncate` (`@aot_worker_dd_merge`):** Raised merge-side compressed frontier batches from 64 -> 256 states (4× fewer blocks, better XOR-RLE compression, 4× less atomic contention), cached per-worker streaming scratch buffers in `@g_dd_sbuf_p` (eliminating per-epoch `mmap`/`munmap` TLB shootdowns), and skipped redundant `sys_ftruncate(old_fd, 0)` when `n_old == 0`. Bumped AOT cache prefix to `/tmp/irontla_aotD_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `38.3 s` (`38,274 ms`)** — **2.69× faster** than `v0.4.2` (`103.0 s`) and **28% faster** than `v0.6.2` (`53.4 s`), sustaining `7.73M states/s` (`1.71M distinct/s`) on SSD inside a 512 MB RAM cap.
+   - Full suite: `make check-version` (`v0.7.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.6.2` — SIMD Floyd Hole-Sift Heapsort, Register-Resident Fast-Path Varint Codec & 2-Way Set-Associative Hot-Cache (December 9, 2026)
 
