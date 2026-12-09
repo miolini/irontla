@@ -146,6 +146,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_dd_cbuf_cap = internal global i64 0, align 8
 @g_dd_rtmp_p  = internal global ptr null, align 8 ; persistent per-process radix scatter buffer (zero copy-back!)
 @g_dd_rtmp_cap = internal global i64 0, align 8
+@g_dd_lbytes  = internal global i64 0, align 8 ; per-process batched cand_bytes accumulator (64x fewer atomics!)
 
 ; CLI flag strings
 @.fl_workers  = private unnamed_addr constant [9 x i8]  c"-workers\00"
@@ -512,10 +513,21 @@ do_write:
   %c1 = add i64 %c0, %nrecs
   store i64 %c1, ptr %cp, align 8
   store atomic i32 0, ptr %lptr release, align 4
+  %lb0 = load i64, ptr @g_dd_lbytes, align 8
+  %lb1 = add i64 %lb0, %blen
+  %lb_fl = icmp sge i64 %lb1, 262144
+  br i1 %lb_fl, label %fl_cbytes, label %st_lbytes
+fl_cbytes:
   %p_ctrl_fl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
   %ctrl_fl = load ptr, ptr %p_ctrl_fl, align 8
   %p_cb_fl = getelementptr inbounds %AotCtrl, ptr %ctrl_fl, i32 0, i32 27
-  atomicrmw add ptr %p_cb_fl, i64 %blen monotonic, align 8
+  atomicrmw add ptr %p_cb_fl, i64 %lb1 monotonic, align 8
+  store i64 0, ptr @g_dd_lbytes, align 8
+  br label %done_cbytes
+st_lbytes:
+  store i64 %lb1, ptr @g_dd_lbytes, align 8
+  br label %done_cbytes
+done_cbytes:
   store i32 0, ptr %lp, align 4
   br label %ret_end
 
@@ -548,10 +560,10 @@ ret_end:
 ;   2) On miss: update hot-cache + buffer (fp64, state) into worker-local
 ;      1 KB partition buffer (0 locks, 0 syscalls until full!).
 ; -----------------------------------------------------------------------------
-define internal void @aot_dd_emit_cand(ptr %ctx, i64 %fp, ptr %st) {
+define internal void @aot_dd_emit_cand(ptr %ctx, i64 %fp, ptr %st) alwaysinline {
 entry:
   ; 4-way set-associative RAM hot-cache in ONE single 64-byte cache line (base = (fp & hcm) & ~3):
-  ; cuts conflict misses to <5% with zero extra RAM and zero extra DRAM fetches!
+  ; inlined directly into @aot_bfs_drain_cands (zero call overhead on 80-90% hot-cache hits!)
   %p_hc = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 1
   %hc = load ptr, ptr %p_hc, align 8
   %p_hcm = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 2
@@ -593,6 +605,15 @@ hc_miss:
   %hslot_w = or i64 %hslot0, %w_way
   %hptr_w = getelementptr inbounds i64, ptr %hc, i64 %hslot_w
   store i64 %fp, ptr %hptr_w, align 8
+  call void @aot_dd_emit_cand_miss(ptr %ctx, i64 %fp, ptr %st)
+  ret void
+
+ret_done:
+  ret void
+}
+
+define internal void @aot_dd_emit_cand_miss(ptr %ctx, i64 %fp, ptr %st) noinline {
+entry:
   %p_sb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 8
   %sb = load i64, ptr %p_sb, align 8
   %rec_sz = add i64 %sb, 8
@@ -2017,9 +2038,9 @@ entry:
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
   %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
 
-  ; Persistent per-worker streaming buffers (256 KB read + 256 KB write) + 256-state merge batch buffer
-  ; Allocated ONCE per worker (zero per-epoch mmap/munmap TLB shootdowns, 4x fewer read/write syscalls!)
-  %mbuf_sz = mul i64 256, %sb
+  ; Persistent per-worker streaming buffers (256 KB read + 256 KB write) + 1024-state merge batch buffer
+  ; Allocated ONCE per worker (zero per-epoch mmap/munmap, 4x fewer compressed blocks & atomics!)
+  %mbuf_sz = mul i64 1024, %sb
   %sbuf_tot = add i64 524288, %mbuf_sz
   %sbuf0 = load ptr, ptr @g_dd_sbuf_p, align 8
   %has_sbuf = icmp ne ptr %sbuf0, null
@@ -2209,7 +2230,7 @@ m_fr_comp:
   %mcdst = getelementptr inbounds i8, ptr %mbuf, i64 %mcoff
   call void @llvm.memcpy.p0.p0.i64(ptr %mcdst, ptr %cst, i64 %sb, i1 false)
   %mc1 = add i64 %mc0, 1
-  %mfull = icmp sge i64 %mc1, 256
+  %mfull = icmp sge i64 %mc1, 1024
   br i1 %mfull, label %m_fl_comp, label %m_st_mc
 m_fl_comp:
   call void @aot_fr_push_comp_block(ptr %ctrl, ptr %next_front, ptr %mbuf, i64 %mc1, i64 %sb)
@@ -2556,7 +2577,7 @@ comp_init:
   %ia_w = load ptr, ptr @g_fr_idx_a, align 8
   %ib_w = load ptr, ptr @g_fr_idx_b, align 8
   %cidx_w = select i1 %is_fra, ptr %ia_w, ptr %ib_w
-  %dec_sz = mul i64 256, %sb
+  %dec_sz = mul i64 1024, %sb
   %dec_sbuf = alloca [65536 x i8], align 16
   %dec_big = icmp ugt i64 %dec_sz, 65536
   br i1 %dec_big, label %dec_alloc_h, label %dec_use_s

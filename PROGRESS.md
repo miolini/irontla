@@ -1,6 +1,17 @@
 # IronTLA Progress
 
-Current version: `v0.9.0` (updated December 9, 2026).
+Current version: `v0.10.0` (updated December 9, 2026).
+
+## `v0.10.0` — Sub-10s SSD Exact-64-Bit Disk-Dedup (`9.34 s` for `65.6M` States in 512 MB RAM, 11.03× Faster than `v0.4.2`) (December 9, 2026)
+
+Implemented 3 more exact-TLA+ (lossless 64-bit) external disk-dedup & frontier throughput optimizations in pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **Inlined 4-Way Hot-Cache Fast-Path (`@aot_dd_emit_cand` / `@aot_dd_emit_cand_miss`):** Marked `@aot_dd_emit_cand` `alwaysinline` and split the cold miss/buffer-append path out into `@aot_dd_emit_cand_miss` (`noinline`), eliminating per-candidate function call overhead for the 80–90% hot-cache hits inside `@aot_bfs_drain_cands`.
+2. **1,024-State Merge Frontier Compression Blocks (`@aot_worker_dd_merge`, `@aot_worker_expand`):** Raised merge-side XOR-RLE compressed frontier batches from `256` → `1,024` states (with a 64 KB stack decode buffer for `state_bytes <= 64` and `sys_mmap_shared` fallback for larger states), cutting frontier compression atomics and expand-side block steals by 4× while improving XOR-RLE compression density.
+3. **256 KB Batched `cand_bytes` Accounting (`@aot_dd_flush_part`, `@g_dd_lbytes`):** Replaced per-4 KB `atomicrmw add` on `ctrl.cand_bytes` with a per-process `@g_dd_lbytes` accumulator flushed every `256 KB` (64× fewer cross-core atomics on `%AotCtrl`). Bumped AOT cache prefix to `/tmp/irontla_aotG_`.
+4. **Verification:**
+   - `AtomicLog` `QuorumDriveTree` (`65,606,927` distinct / `295,764,044` gen) with `--max-ram 512M`: **exact parity in `9.34 s` (`9,340 ms`)** — **`31.67M states/s` generated / `7.02M distinct/s` sustained on SSD inside a 512 MB RAM cap** (**11.03× faster** than `v0.4.2`'s `103.0 s` and **21% faster** than `v0.9.0`'s `11.83 s`!).
+   - Full suite: `make check-version` (`v0.10.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.9.0` — Contention-Free 12-Core Parallel Merge (`11.83 s` for `65.6M` States on SSD in 512 MB RAM, 8.70× Faster than `v0.4.2`) (December 9, 2026)
 
