@@ -26,7 +26,8 @@
   i64,        ; 6: has_inv
   i64,        ; 7: check_deadlock
   [2048 x i8], ; 8: var_names (comma-separated)
-  [512 x i8]  ; 9: inv_names (comma-separated)
+  [512 x i8], ; 9: inv_names (comma-separated)
+  i64         ; 10: single_step (1 = reuse bfs_step_ab/prepare_next_ab via descriptor-set ping-pong!)
 }
 
 %GpuBuf = type {
@@ -124,6 +125,11 @@ declare i32  @mkdir(ptr, i16)
 declare i32  @rename(ptr, ptr)
 declare i32  @unlink(ptr)
 declare i64  @write(i32, ptr, i64)
+declare i32  @open(ptr, i32, ...)
+declare i32  @close(i32)
+declare ptr  @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32  @munmap(ptr, i64)
+declare i32  @usleep(i32)
 declare i32  @gettimeofday(ptr, ptr)
 
 declare i32  @vkEnumerateInstanceExtensionProperties(ptr, ptr, ptr)
@@ -195,6 +201,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_k_dl          = private unnamed_addr constant [16 x i8] c"check_deadlock=\00"
 @.s_k_vnames      = private unnamed_addr constant [11 x i8] c"var_names=\00"
 @.s_k_inames      = private unnamed_addr constant [11 x i8] c"inv_names=\00"
+@.s_k_sstep       = private unnamed_addr constant [13 x i8] c"single_step=\00"
 @.s_viol_hdr      = private unnamed_addr constant [32 x i8] c"Error: The violating state is:\0A\00"
 @.s_viol_var      = private unnamed_addr constant [14 x i8] c"/\5C %.*s = %d\0A\00"
 @.s_viol_var_fb   = private unnamed_addr constant [15 x i8] c"/\5C v%lld = %d\0A\00"
@@ -247,6 +254,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_flag_dev      = private unnamed_addr constant [9 x i8]  c"--device\00"
 @.s_flag_ooc      = private unnamed_addr constant [6 x i8]  c"--ooc\00"
 @.s_flag_smt      = private unnamed_addr constant [6 x i8]  c"--smt\00"
+@.s_flag_expd     = private unnamed_addr constant [16 x i8] c"--expand-daemon\00"
 @.s_smt_entry     = private unnamed_addr constant [10 x i8] c"smt_solve\00"
 @.s_smt_log       = private unnamed_addr constant [77 x i8] c"IronTLA GPU SMT (Vulkan/MLIR): %d threads on %s in %.2f ms (witness=%s)\0A\00\00\00\00\00"
 @.s_smt_sat       = private unnamed_addr constant [4 x i8]  c"SAT\00"
@@ -381,6 +389,8 @@ entry:
   store i8 0, ptr %p8, align 1
   %p9 = getelementptr inbounds %GpuMeta, ptr %m, i32 0, i32 9, i64 0
   store i8 0, ptr %p9, align 1
+  %p10 = getelementptr inbounds %GpuMeta, ptr %m, i32 0, i32 10
+  store i64 0, ptr %p10, align 8
 
   %hdr = call ptr @strstr(ptr %src, ptr @.s_meta)
   %has_hdr = icmp ne ptr %hdr, null
@@ -470,6 +480,15 @@ s_dn:
   br label %tok_next
 
 c_vis:
+  %c_ss = call i32 @strncmp(ptr %tok, ptr @.s_k_sstep, i64 12)
+  %m_ss = icmp eq i32 %c_ss, 0
+  br i1 %m_ss, label %s_sstep, label %c_vis_real
+s_sstep:
+  %vssp = getelementptr inbounds i8, ptr %tok, i64 12
+  %vss = call i64 @atoll(ptr %vssp)
+  store i64 %vss, ptr %p10, align 8
+  br label %tok_next
+c_vis_real:
   %c4 = call i32 @strncmp(ptr %tok, ptr @.s_k_vis, i64 14)
   %m4 = icmp eq i32 %c4, 0
   br i1 %m4, label %s_vis, label %c_maxf
@@ -1481,8 +1500,12 @@ cp_loop:
   br i1 %cmore, label %cp_loop, label %cp_create
 
 cp_create:
+  %p_m_ss = getelementptr inbounds %GpuMeta, ptr %meta, i32 0, i32 10
+  %m_ss_v = load i64, ptr %p_m_ss, align 8
+  %is_ss = icmp ne i64 %m_ss_v, 0
+  %npipes = select i1 %is_ss, i32 3, i32 5
   %pipes = alloca [5 x ptr], align 8
-  %r_cp = call i32 @vkCreateComputePipelines(ptr %dev, ptr %pcache, i32 5, ptr %cpcis, ptr null, ptr %pipes)
+  %r_cp = call i32 @vkCreateComputePipelines(ptr %dev, ptr %pcache, i32 %npipes, ptr %cpcis, ptr null, ptr %pipes)
   %ok_cp = icmp eq i32 %r_cp, 0
   br i1 %ok_cp, label %chk_save_vkc, label %fail_vk
 
@@ -1525,7 +1548,7 @@ mk_dset:
   %dps0 = getelementptr inbounds %VkDescriptorPoolSize, ptr %dps, i32 0, i32 0
   %dps1 = getelementptr inbounds %VkDescriptorPoolSize, ptr %dps, i32 0, i32 1
   store i32 7, ptr %dps0, align 4
-  store i32 5, ptr %dps1, align 4
+  store i32 10, ptr %dps1, align 4
 
   %dpci = alloca %VkDescriptorPoolCreateInfo, align 8
   call ptr @memset(ptr %dpci, i32 0, i64 40)
@@ -1534,13 +1557,18 @@ mk_dset:
   %dp_pc = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 4
   %dp_ps = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 5
   store i32 33, ptr %dp_st, align 4      ; VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
-  store i32 1, ptr %dp_ms, align 4
+  store i32 2, ptr %dp_ms, align 4
   store i32 1, ptr %dp_pc, align 4
   store ptr %dps, ptr %dp_ps, align 8
   %dpool_p = alloca ptr, align 8
   call i32 @vkCreateDescriptorPool(ptr %dev, ptr %dpci, ptr null, ptr %dpool_p)
   %dpool = load ptr, ptr %dpool_p, align 8
 
+  %dsl2 = alloca [2 x ptr], align 8
+  %dsl2_0 = getelementptr inbounds [2 x ptr], ptr %dsl2, i64 0, i64 0
+  %dsl2_1 = getelementptr inbounds [2 x ptr], ptr %dsl2, i64 0, i64 1
+  store ptr %dsl, ptr %dsl2_0, align 8
+  store ptr %dsl, ptr %dsl2_1, align 8
   %dsai = alloca %VkDescriptorSetAllocateInfo, align 8
   call ptr @memset(ptr %dsai, i32 0, i64 40)
   %da_st = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 0
@@ -1549,11 +1577,15 @@ mk_dset:
   %da_sl = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 4
   store i32 34, ptr %da_st, align 4      ; VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO
   store ptr %dpool, ptr %da_dp, align 8
-  store i32 1, ptr %da_sc, align 4
-  store ptr %dsl_p, ptr %da_sl, align 8
-  %dset_p = alloca ptr, align 8
-  call i32 @vkAllocateDescriptorSets(ptr %dev, ptr %dsai, ptr %dset_p)
+  store i32 2, ptr %da_sc, align 4
+  store ptr %dsl2, ptr %da_sl, align 8
+  %dsets = alloca [2 x ptr], align 8
+  call i32 @vkAllocateDescriptorSets(ptr %dev, ptr %dsai, ptr %dsets)
+  %dset_p = getelementptr inbounds [2 x ptr], ptr %dsets, i64 0, i64 0
+  %dset_ba_p = getelementptr inbounds [2 x ptr], ptr %dsets, i64 0, i64 1
   %dset = load ptr, ptr %dset_p, align 8
+  %dset_ba = load ptr, ptr %dset_ba_p, align 8
+  %dset_odd_p = select i1 %is_ss, ptr %dset_ba_p, ptr %dset_p
 
   ; Update 5 storage buffer descriptors
   %h_fa   = load ptr, ptr %b_fa,   align 8
@@ -1619,6 +1651,27 @@ wd_loop:
 
 wd_upd:
   call void @vkUpdateDescriptorSets(ptr %dev, i32 5, ptr %wds, i32 0, ptr null)
+  ; Also populate dset_ba with binding 0 = front_b, binding 1 = front_a (for single_step=1 ping-pong!)
+  %dbi_0p = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 0
+  %dbi_1p = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1
+  br label %wd_ba_loop
+wd_ba_loop:
+  %wbi = phi i32 [ 0, %wd_upd ], [ %wbi_n, %wd_ba_loop ]
+  %wbi64 = zext i32 %wbi to i64
+  %wb_ds = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wbi64, i32 2
+  %wb_bi = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wbi64, i32 8
+  store ptr %dset_ba, ptr %wb_ds, align 8
+  %is_b0 = icmp eq i32 %wbi, 0
+  %is_b1 = icmp eq i32 %wbi, 1
+  %dbi_cur = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 %wbi64
+  %dbi_s1 = select i1 %is_b1, ptr %dbi_0p, ptr %dbi_cur
+  %dbi_sw = select i1 %is_b0, ptr %dbi_1p, ptr %dbi_s1
+  store ptr %dbi_sw, ptr %wb_bi, align 8
+  %wbi_n = add i32 %wbi, 1
+  %wbmore = icmp ult i32 %wbi_n, 5
+  br i1 %wbmore, label %wd_ba_loop, label %wd_ba_upd
+wd_ba_upd:
+  call void @vkUpdateDescriptorSets(ptr %dev, i32 5, ptr %wds, i32 0, ptr null)
 
   ; Command pool & 3 command buffers (cb_init, cb_small[2 pairs], cb_batch[128 pairs])
   %cp_ci = alloca %VkCommandPoolCreateInfo, align 8
@@ -1657,8 +1710,10 @@ wd_upd:
   %pipe0 = load ptr, ptr %pipe0_p, align 8
   %pipe1 = load ptr, ptr %pipe1_p, align 8
   %pipe2 = load ptr, ptr %pipe2_p, align 8
-  %pipe3 = load ptr, ptr %pipe3_p, align 8
-  %pipe4 = load ptr, ptr %pipe4_p, align 8
+  %pipe3_raw = load ptr, ptr %pipe3_p, align 8
+  %pipe4_raw = load ptr, ptr %pipe4_p, align 8
+  %pipe3 = select i1 %is_ss, ptr %pipe1, ptr %pipe3_raw
+  %pipe4 = select i1 %is_ss, ptr %pipe2, ptr %pipe4_raw
 
   %cb0_p = getelementptr inbounds [2 x ptr], ptr %cbs, i64 0, i64 0
   %cb1_p = getelementptr inbounds [2 x ptr], ptr %cbs, i64 0, i64 1
@@ -1687,12 +1742,14 @@ cb0_end:
   br label %cb0_bfs_loop
 cb0_bfs_loop:
   %c0k = phi i32 [ 0, %cb0_end ], [ %c0k_n, %cb0_bfs_loop ]
+  call void @vkCmdBindDescriptorSets(ptr %cb0_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
   call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe1)
   call void @vkCmdDispatchIndirect(ptr %cb0_h, ptr %h_ind, i64 0)
   call void @cmd_compute_barrier(ptr %cb0_h)
   call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe2)
   call void @vkCmdDispatch(ptr %cb0_h, i32 1, i32 1, i32 1)
   call void @cmd_compute_barrier(ptr %cb0_h)
+  call void @vkCmdBindDescriptorSets(ptr %cb0_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_odd_p, i32 0, ptr null)
   call void @vkCmdBindPipeline(ptr %cb0_h, i32 1, ptr %pipe3)
   call void @vkCmdDispatchIndirect(ptr %cb0_h, ptr %h_ind, i64 0)
   call void @cmd_compute_barrier(ptr %cb0_h)
@@ -1747,12 +1804,14 @@ rec_batch:
   br label %rec_inner
 rec_inner:
   %rk = phi i32 [ 0, %rec_batch ], [ %rk_n, %rec_inner ]
+  call void @vkCmdBindDescriptorSets(ptr %cb1_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
   call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe1)
   call void @vkCmdDispatchIndirect(ptr %cb1_h, ptr %h_ind, i64 0)
   call void @cmd_compute_barrier(ptr %cb1_h)
   call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe2)
   call void @vkCmdDispatch(ptr %cb1_h, i32 1, i32 1, i32 1)
   call void @cmd_compute_barrier(ptr %cb1_h)
+  call void @vkCmdBindDescriptorSets(ptr %cb1_h, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_odd_p, i32 0, ptr null)
   call void @vkCmdBindPipeline(ptr %cb1_h, i32 1, ptr %pipe3)
   call void @vkCmdDispatchIndirect(ptr %cb1_h, ptr %h_ind, i64 0)
   call void @cmd_compute_barrier(ptr %cb1_h)
@@ -2029,8 +2088,12 @@ out_perf:
   call void @vkDestroyPipeline(ptr %dev, ptr %pipe0, ptr null)
   call void @vkDestroyPipeline(ptr %dev, ptr %pipe1, ptr null)
   call void @vkDestroyPipeline(ptr %dev, ptr %pipe2, ptr null)
-  call void @vkDestroyPipeline(ptr %dev, ptr %pipe3, ptr null)
-  call void @vkDestroyPipeline(ptr %dev, ptr %pipe4, ptr null)
+  br i1 %is_ss, label %skip_dest_34, label %dest_34
+dest_34:
+  call void @vkDestroyPipeline(ptr %dev, ptr %pipe3_raw, ptr null)
+  call void @vkDestroyPipeline(ptr %dev, ptr %pipe4_raw, ptr null)
+  br label %skip_dest_34
+skip_dest_34:
   call void @vkDestroyPipelineCache(ptr %dev, ptr %pcache, ptr null)
   call void @vkDestroyPipelineLayout(ptr %dev, ptr %playout, ptr null)
   call void @vkDestroyDescriptorSetLayout(ptr %dev, ptr %dsl, ptr null)
@@ -2689,6 +2752,665 @@ cleanup:
 }
 
 ; -----------------------------------------------------------------------------
+; Out-of-Core Streaming GPU-Expand Co-Processor Daemon (--expand-daemon)
+; Maps 256 MiB MAP_SHARED IPC file and serves GPU batch-expand requests for
+; 13B-100B+ specs using 256 MiB exact-64-bit GPU hot-cache + 1 bfs_step_ab pipe!
+; -----------------------------------------------------------------------------
+define internal i32 @run_vulkan_expand_daemon(ptr %spv_path, i64 %hash, ptr %meta, ptr %ipc_path) {
+entry:
+  %fd_ipc = call i32 (ptr, i32, ...) @open(ptr %ipc_path, i32 2)
+  %fd_bad = icmp slt i32 %fd_ipc, 0
+  br i1 %fd_bad, label %ret_err, label %do_mmap
+
+do_mmap:
+  %ipc = call ptr @mmap(ptr null, i64 268435456, i32 3, i32 1, i32 %fd_ipc, i64 0)
+  %ipc_i = ptrtoint ptr %ipc to i64
+  %ipc_bad = icmp eq i64 %ipc_i, -1
+  br i1 %ipc_bad, label %close_err, label %vk_init
+
+close_err:
+  call i32 @close(i32 %fd_ipc)
+  br label %ret_err
+ret_err:
+  ret i32 1
+
+vk_init:
+  %p_pw = getelementptr inbounds %GpuMeta, ptr %meta, i32 0, i32 1
+  %pw = load i64, ptr %p_pw, align 8
+  %sb = shl i64 %pw, 2
+  %rec_sz = add i64 %sb, 8
+  %max_in = add i64 0, 131072
+  %max_out = udiv i64 201326592, %rec_sz
+  %in_sz = mul i64 %max_in, %sb
+  %out_sz = mul i64 %max_out, %rec_sz
+  %vis_sz = add i64 0, 268435456
+
+  %ecnt_p = alloca i32, align 4
+  store i32 0, ptr %ecnt_p, align 4
+  call i32 @vkEnumerateInstanceExtensionProperties(ptr null, ptr %ecnt_p, ptr null)
+  %ecnt = load i32, ptr %ecnt_p, align 4
+  %has_pe_p = alloca i32, align 4
+  store i32 0, ptr %has_pe_p, align 4
+  %ecnt_pos = icmp ugt i32 %ecnt, 0
+  br i1 %ecnt_pos, label %chk_iext, label %mk_inst
+chk_iext:
+  %ecnt64 = zext i32 %ecnt to i64
+  %ebs = mul i64 %ecnt64, 260
+  %ebuf = call ptr @malloc(i64 %ebs)
+  call i32 @vkEnumerateInstanceExtensionProperties(ptr null, ptr %ecnt_p, ptr %ebuf)
+  br label %ie_l
+ie_l:
+  %iei = phi i32 [ 0, %chk_iext ], [ %iei1, %ie_n ]
+  %ied = icmp uge i32 %iei, %ecnt
+  br i1 %ied, label %ie_f, label %ie_b
+ie_b:
+  %iei64 = zext i32 %iei to i64
+  %ep = getelementptr inbounds %VkExtensionProperties, ptr %ebuf, i64 %iei64, i32 0, i64 0
+  %ecmp = call i32 @strcmp(ptr %ep, ptr @.s_ext_port_enum)
+  %eok = icmp eq i32 %ecmp, 0
+  br i1 %eok, label %ie_h, label %ie_n
+ie_h:
+  store i32 1, ptr %has_pe_p, align 4
+  br label %ie_f
+ie_n:
+  %iei1 = add i32 %iei, 1
+  br label %ie_l
+ie_f:
+  call void @free(ptr %ebuf)
+  br label %mk_inst
+
+mk_inst:
+  %has_pe = load i32, ptr %has_pe_p, align 4
+  %app = alloca %VkApplicationInfo, align 8
+  call ptr @memset(ptr %app, i32 0, i64 48)
+  %a0 = getelementptr inbounds %VkApplicationInfo, ptr %app, i32 0, i32 0
+  %a2 = getelementptr inbounds %VkApplicationInfo, ptr %app, i32 0, i32 2
+  %a6 = getelementptr inbounds %VkApplicationInfo, ptr %app, i32 0, i32 6
+  store i32 0, ptr %a0, align 4
+  store ptr @.s_app_name, ptr %a2, align 8
+  store i32 4202496, ptr %a6, align 4
+  %iexts = alloca [1 x ptr], align 8
+  store ptr @.s_ext_port_enum, ptr %iexts, align 8
+  %ici = alloca %VkInstanceCreateInfo, align 8
+  call ptr @memset(ptr %ici, i32 0, i64 64)
+  %i0 = getelementptr inbounds %VkInstanceCreateInfo, ptr %ici, i32 0, i32 0
+  %i2 = getelementptr inbounds %VkInstanceCreateInfo, ptr %ici, i32 0, i32 2
+  %i3 = getelementptr inbounds %VkInstanceCreateInfo, ptr %ici, i32 0, i32 3
+  %i6 = getelementptr inbounds %VkInstanceCreateInfo, ptr %ici, i32 0, i32 6
+  %i7 = getelementptr inbounds %VkInstanceCreateInfo, ptr %ici, i32 0, i32 7
+  store i32 1, ptr %i0, align 4
+  store i32 %has_pe, ptr %i2, align 4
+  store ptr %app, ptr %i3, align 8
+  store i32 %has_pe, ptr %i6, align 4
+  %pe_b = icmp ne i32 %has_pe, 0
+  %iexts_u = select i1 %pe_b, ptr %iexts, ptr null
+  store ptr %iexts_u, ptr %i7, align 8
+  %inst_p = alloca ptr, align 8
+  %ri = call i32 @vkCreateInstance(ptr %ici, ptr null, ptr %inst_p)
+  %iok = icmp eq i32 %ri, 0
+  br i1 %iok, label %pick_dev, label %err_inst
+err_inst:
+  call i32 (ptr, ...) @printf(ptr @.s_s_fmt, ptr @.s_err_vk)
+  br label %unmap_err
+
+pick_dev:
+  %inst = load ptr, ptr %inst_p, align 8
+  %dcnt_p = alloca i32, align 4
+  store i32 0, ptr %dcnt_p, align 4
+  call i32 @vkEnumeratePhysicalDevices(ptr %inst, ptr %dcnt_p, ptr null)
+  %dcnt = load i32, ptr %dcnt_p, align 4
+  %dok = icmp ugt i32 %dcnt, 0
+  br i1 %dok, label %get_pdevs, label %dest_inst_err
+get_pdevs:
+  %dcnt64 = zext i32 %dcnt to i64
+  %pdsz = shl i64 %dcnt64, 3
+  %pdevs = call ptr @malloc(i64 %pdsz)
+  call i32 @vkEnumeratePhysicalDevices(ptr %inst, ptr %dcnt_p, ptr %pdevs)
+  %pdev = call ptr @select_vk_pdev(ptr %pdevs, i32 %dcnt)
+  call void @free(ptr %pdevs)
+
+  %mem_props = alloca %VkPhysicalDeviceMemoryProperties, align 8
+  call void @vkGetPhysicalDeviceMemoryProperties(ptr %pdev, ptr %mem_props)
+  %qcnt_p = alloca i32, align 4
+  store i32 0, ptr %qcnt_p, align 4
+  call void @vkGetPhysicalDeviceQueueFamilyProperties(ptr %pdev, ptr %qcnt_p, ptr null)
+  %qcnt = load i32, ptr %qcnt_p, align 4
+  %qcnt64 = zext i32 %qcnt to i64
+  %qsz = mul i64 %qcnt64, 24
+  %qps = call ptr @malloc(i64 %qsz)
+  call void @vkGetPhysicalDeviceQueueFamilyProperties(ptr %pdev, ptr %qcnt_p, ptr %qps)
+  br label %ql
+ql:
+  %qi = phi i32 [ 0, %get_pdevs ], [ %qi1, %qn ]
+  %qd = icmp uge i32 %qi, %qcnt
+  br i1 %qd, label %qf_f, label %qb
+qb:
+  %qi64 = zext i32 %qi to i64
+  %qf_p = getelementptr inbounds %VkQueueFamilyProperties, ptr %qps, i64 %qi64, i32 0
+  %qfl = load i32, ptr %qf_p, align 4
+  %qis = and i32 %qfl, 2
+  %qok = icmp ne i32 %qis, 0
+  br i1 %qok, label %qf_f, label %qn
+qn:
+  %qi1 = add i32 %qi, 1
+  br label %ql
+qf_f:
+  %cqf = phi i32 [ 0, %ql ], [ %qi, %qb ]
+  call void @free(ptr %qps)
+
+  ; Check VK_KHR_portability_subset
+  %decnt_p = alloca i32, align 4
+  store i32 0, ptr %decnt_p, align 4
+  call i32 @vkEnumerateDeviceExtensionProperties(ptr %pdev, ptr null, ptr %decnt_p, ptr null)
+  %decnt = load i32, ptr %decnt_p, align 4
+  %has_ps_p = alloca i32, align 4
+  store i32 0, ptr %has_ps_p, align 4
+  %de_pos = icmp ugt i32 %decnt, 0
+  br i1 %de_pos, label %chk_de, label %mk_dev
+chk_de:
+  %de64 = zext i32 %decnt to i64
+  %debs = mul i64 %de64, 260
+  %debuf = call ptr @malloc(i64 %debs)
+  call i32 @vkEnumerateDeviceExtensionProperties(ptr %pdev, ptr null, ptr %decnt_p, ptr %debuf)
+  br label %de_l
+de_l:
+  %dei = phi i32 [ 0, %chk_de ], [ %dei1, %de_n ]
+  %ded = icmp uge i32 %dei, %decnt
+  br i1 %ded, label %de_f, label %de_b
+de_b:
+  %dei64 = zext i32 %dei to i64
+  %dep = getelementptr inbounds %VkExtensionProperties, ptr %debuf, i64 %dei64, i32 0, i64 0
+  %decmp = call i32 @strcmp(ptr %dep, ptr @.s_ext_port_sub)
+  %deok = icmp eq i32 %decmp, 0
+  br i1 %deok, label %de_h, label %de_n
+de_h:
+  store i32 1, ptr %has_ps_p, align 4
+  br label %de_f
+de_n:
+  %dei1 = add i32 %dei, 1
+  br label %de_l
+de_f:
+  call void @free(ptr %debuf)
+  br label %mk_dev
+
+mk_dev:
+  %has_ps = load i32, ptr %has_ps_p, align 4
+  %prio = alloca float, align 4
+  store float 1.000000e+00, ptr %prio, align 4
+  %dqci = alloca %VkDeviceQueueCreateInfo, align 8
+  call ptr @memset(ptr %dqci, i32 0, i64 40)
+  %dq0 = getelementptr inbounds %VkDeviceQueueCreateInfo, ptr %dqci, i32 0, i32 0
+  %dq3 = getelementptr inbounds %VkDeviceQueueCreateInfo, ptr %dqci, i32 0, i32 3
+  %dq4 = getelementptr inbounds %VkDeviceQueueCreateInfo, ptr %dqci, i32 0, i32 4
+  %dq5 = getelementptr inbounds %VkDeviceQueueCreateInfo, ptr %dqci, i32 0, i32 5
+  store i32 2, ptr %dq0, align 4
+  store i32 %cqf, ptr %dq3, align 4
+  store i32 1, ptr %dq4, align 4
+  store ptr %prio, ptr %dq5, align 8
+  %dexts = alloca [1 x ptr], align 8
+  store ptr @.s_ext_port_sub, ptr %dexts, align 8
+  %avail_feats = alloca [55 x i32], align 4
+  %feats = alloca [55 x i32], align 4
+  call ptr @memset(ptr %avail_feats, i32 0, i64 220)
+  call ptr @memset(ptr %feats, i32 0, i64 220)
+  call void @vkGetPhysicalDeviceFeatures(ptr %pdev, ptr %avail_feats)
+  %av_i64_p = getelementptr inbounds [55 x i32], ptr %avail_feats, i64 0, i64 49
+  %fi64_p = getelementptr inbounds [55 x i32], ptr %feats, i64 0, i64 49
+  %has_i64 = load i32, ptr %av_i64_p, align 4
+  store i32 %has_i64, ptr %fi64_p, align 4 ; shaderInt64 if supported
+  %dci = alloca %VkDeviceCreateInfo, align 8
+  call ptr @memset(ptr %dci, i32 0, i64 72)
+  %dc0 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 0
+  %dc3 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 3
+  %dc4 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 4
+  %dc7 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 7
+  %dc8 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 8
+  %dc9 = getelementptr inbounds %VkDeviceCreateInfo, ptr %dci, i32 0, i32 9
+  store i32 3, ptr %dc0, align 4
+  store i32 1, ptr %dc3, align 4
+  store ptr %dqci, ptr %dc4, align 8
+  store i32 %has_ps, ptr %dc7, align 4
+  %ps_b = icmp ne i32 %has_ps, 0
+  %dexts_u = select i1 %ps_b, ptr %dexts, ptr null
+  store ptr %dexts_u, ptr %dc8, align 8
+  store ptr %feats, ptr %dc9, align 8
+  %dev_p = alloca ptr, align 8
+  %rd = call i32 @vkCreateDevice(ptr %pdev, ptr %dci, ptr null, ptr %dev_p)
+  %dev_ok = icmp eq i32 %rd, 0
+  br i1 %dev_ok, label %mk_bufs, label %dest_inst_err
+
+mk_bufs:
+  %dev = load ptr, ptr %dev_p, align 8
+  %q_p = alloca ptr, align 8
+  call void @vkGetDeviceQueue(ptr %dev, i32 %cqf, i32 0, ptr %q_p)
+  %queue = load ptr, ptr %q_p, align 8
+
+  %b_in   = alloca %GpuBuf, align 8
+  %b_out  = alloca %GpuBuf, align 8
+  %b_vis  = alloca %GpuBuf, align 8
+  %b_ctrl = alloca %GpuBuf, align 8
+  %b_ind  = alloca %GpuBuf, align 8
+  %r0 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %in_sz,  i32 34,  i32 1, ptr %b_in)
+  %r1 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %out_sz, i32 34,  i32 1, ptr %b_out)
+  %r2 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 %vis_sz, i32 34,  i32 0, ptr %b_vis)
+  %r3 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 640,     i32 34,  i32 1, ptr %b_ctrl)
+  %r4 = call i32 @create_buf(ptr %dev, ptr %mem_props, i64 16,      i32 290, i32 1, ptr %b_ind)
+  %r01 = or i32 %r0, %r1
+  %r23 = or i32 %r2, %r3
+  %r03 = or i32 %r01, %r23
+  %rall = or i32 %r03, %r4
+  %bok = icmp eq i32 %rall, 0
+  br i1 %bok, label %load_spv, label %dest_dev_err
+
+load_spv:
+  %in_mp = getelementptr inbounds %GpuBuf, ptr %b_in, i32 0, i32 3
+  %out_mp = getelementptr inbounds %GpuBuf, ptr %b_out, i32 0, i32 3
+  %ctrl_mp = getelementptr inbounds %GpuBuf, ptr %b_ctrl, i32 0, i32 3
+  %in_ptr = load ptr, ptr %in_mp, align 8
+  %out_ptr = load ptr, ptr %out_mp, align 8
+  %ctrl_ptr = load ptr, ptr %ctrl_mp, align 8
+
+  %spv_len_p = alloca i64, align 8
+  %spv_buf = call ptr @read_entire_file(ptr %spv_path, ptr %spv_len_p)
+  %spv_len = load i64, ptr %spv_len_p, align 8
+  %spv_ok = icmp ne ptr %spv_buf, null
+  br i1 %spv_ok, label %mk_smod, label %dest_bufs_err
+
+mk_smod:
+  %smci = alloca %VkShaderModuleCreateInfo, align 8
+  call ptr @memset(ptr %smci, i32 0, i64 40)
+  %sm0 = getelementptr inbounds %VkShaderModuleCreateInfo, ptr %smci, i32 0, i32 0
+  %sm3 = getelementptr inbounds %VkShaderModuleCreateInfo, ptr %smci, i32 0, i32 4
+  %sm4 = getelementptr inbounds %VkShaderModuleCreateInfo, ptr %smci, i32 0, i32 5
+  store i32 16, ptr %sm0, align 4
+  store i64 %spv_len, ptr %sm3, align 8
+  store ptr %spv_buf, ptr %sm4, align 8
+  %smod_p = alloca ptr, align 8
+  %rsmod = call i32 @vkCreateShaderModule(ptr %dev, ptr %smci, ptr null, ptr %smod_p)
+  call void @free(ptr %spv_buf)
+  %smok = icmp eq i32 %rsmod, 0
+  br i1 %smok, label %mk_pipe, label %dest_bufs_err
+
+mk_pipe:
+  %smod = load ptr, ptr %smod_p, align 8
+  %binds = alloca [5 x %VkDescriptorSetLayoutBinding], align 8
+  call ptr @memset(ptr %binds, i32 0, i64 120)
+  br label %bl_l
+bl_l:
+  %bi = phi i32 [ 0, %mk_pipe ], [ %bi1, %bl_l ]
+  %bi64 = zext i32 %bi to i64
+  %b_0 = getelementptr inbounds [5 x %VkDescriptorSetLayoutBinding], ptr %binds, i64 0, i64 %bi64, i32 0
+  %b_1 = getelementptr inbounds [5 x %VkDescriptorSetLayoutBinding], ptr %binds, i64 0, i64 %bi64, i32 1
+  %b_2 = getelementptr inbounds [5 x %VkDescriptorSetLayoutBinding], ptr %binds, i64 0, i64 %bi64, i32 2
+  %b_3 = getelementptr inbounds [5 x %VkDescriptorSetLayoutBinding], ptr %binds, i64 0, i64 %bi64, i32 3
+  store i32 %bi, ptr %b_0, align 4
+  store i32 7, ptr %b_1, align 4
+  store i32 1, ptr %b_2, align 4
+  store i32 32, ptr %b_3, align 4
+  %bi1 = add i32 %bi, 1
+  %bmore = icmp ult i32 %bi1, 5
+  br i1 %bmore, label %bl_l, label %mk_dsl
+
+mk_dsl:
+  %dslci = alloca %VkDescriptorSetLayoutCreateInfo, align 8
+  call ptr @memset(ptr %dslci, i32 0, i64 32)
+  %dl0 = getelementptr inbounds %VkDescriptorSetLayoutCreateInfo, ptr %dslci, i32 0, i32 0
+  %dl3 = getelementptr inbounds %VkDescriptorSetLayoutCreateInfo, ptr %dslci, i32 0, i32 3
+  %dl4 = getelementptr inbounds %VkDescriptorSetLayoutCreateInfo, ptr %dslci, i32 0, i32 4
+  store i32 32, ptr %dl0, align 4
+  store i32 5, ptr %dl3, align 4
+  store ptr %binds, ptr %dl4, align 8
+  %dsl_p = alloca ptr, align 8
+  call i32 @vkCreateDescriptorSetLayout(ptr %dev, ptr %dslci, ptr null, ptr %dsl_p)
+  %dsl = load ptr, ptr %dsl_p, align 8
+
+  %plci = alloca %VkPipelineLayoutCreateInfo, align 8
+  call ptr @memset(ptr %plci, i32 0, i64 48)
+  %pl0 = getelementptr inbounds %VkPipelineLayoutCreateInfo, ptr %plci, i32 0, i32 0
+  %pl3 = getelementptr inbounds %VkPipelineLayoutCreateInfo, ptr %plci, i32 0, i32 3
+  %pl4 = getelementptr inbounds %VkPipelineLayoutCreateInfo, ptr %plci, i32 0, i32 4
+  store i32 30, ptr %pl0, align 4
+  store i32 1, ptr %pl3, align 4
+  store ptr %dsl_p, ptr %pl4, align 8
+  %pl_p = alloca ptr, align 8
+  call i32 @vkCreatePipelineLayout(ptr %dev, ptr %plci, ptr null, ptr %pl_p)
+  %playout = load ptr, ptr %pl_p, align 8
+
+  ; Load persistent VkPipelineCache (instant warm startup!)
+  %vkc_path = alloca [512 x i8], align 1
+  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %vkc_path, i64 512, ptr @.s_vkc_path, ptr @.s_cache_dir, i64 %hash)
+  %vkc_len_p = alloca i64, align 8
+  %vkc_data = call ptr @read_entire_file(ptr %vkc_path, ptr %vkc_len_p)
+  %vkc_len = load i64, ptr %vkc_len_p, align 8
+  %vkc_had = icmp ne ptr %vkc_data, null
+  %pcci = alloca %VkPipelineCacheCreateInfo, align 8
+  call ptr @memset(ptr %pcci, i32 0, i64 40)
+  %pc0 = getelementptr inbounds %VkPipelineCacheCreateInfo, ptr %pcci, i32 0, i32 0
+  %pc3 = getelementptr inbounds %VkPipelineCacheCreateInfo, ptr %pcci, i32 0, i32 4
+  %pc4 = getelementptr inbounds %VkPipelineCacheCreateInfo, ptr %pcci, i32 0, i32 5
+  store i32 17, ptr %pc0, align 4
+  %pc_sz = select i1 %vkc_had, i64 %vkc_len, i64 0
+  store i64 %pc_sz, ptr %pc3, align 8
+  store ptr %vkc_data, ptr %pc4, align 8
+  %pcache_p = alloca ptr, align 8
+  call i32 @vkCreatePipelineCache(ptr %dev, ptr %pcci, ptr null, ptr %pcache_p)
+  br i1 %vkc_had, label %fr_vkc, label %mk_cp
+fr_vkc:
+  call void @free(ptr %vkc_data)
+  br label %mk_cp
+
+mk_cp:
+  %pcache = load ptr, ptr %pcache_p, align 8
+  %cpci = alloca %VkComputePipelineCreateInfo, align 8
+  call ptr @memset(ptr %cpci, i32 0, i64 96)
+  %cp0 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 0
+  %cs0 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 3, i32 0
+  %cs3 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 3, i32 3
+  %cs4 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 3, i32 4
+  %cs5 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 3, i32 5
+  %cp4 = getelementptr inbounds %VkComputePipelineCreateInfo, ptr %cpci, i32 0, i32 4
+  store i32 29, ptr %cp0, align 4
+  store i32 18, ptr %cs0, align 4
+  store i32 32, ptr %cs3, align 4
+  store ptr %smod, ptr %cs4, align 8
+  store ptr @.s_ep1, ptr %cs5, align 8
+  store ptr %playout, ptr %cp4, align 8
+  %pipe_p = alloca ptr, align 8
+  %rcp = call i32 @vkCreateComputePipelines(ptr %dev, ptr %pcache, i32 1, ptr %cpci, ptr null, ptr %pipe_p)
+  %cpok = icmp eq i32 %rcp, 0
+  br i1 %cpok, label %mk_ds, label %dest_bufs_err
+
+mk_ds:
+  %pipe = load ptr, ptr %pipe_p, align 8
+  %dps = alloca %VkDescriptorPoolSize, align 4
+  %dps0 = getelementptr inbounds %VkDescriptorPoolSize, ptr %dps, i32 0, i32 0
+  %dps1 = getelementptr inbounds %VkDescriptorPoolSize, ptr %dps, i32 0, i32 1
+  store i32 7, ptr %dps0, align 4
+  store i32 5, ptr %dps1, align 4
+  %dpci = alloca %VkDescriptorPoolCreateInfo, align 8
+  call ptr @memset(ptr %dpci, i32 0, i64 40)
+  %dp0 = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 0
+  %dp3 = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 3
+  %dp4 = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 4
+  %dp5 = getelementptr inbounds %VkDescriptorPoolCreateInfo, ptr %dpci, i32 0, i32 5
+  store i32 33, ptr %dp0, align 4
+  store i32 1, ptr %dp3, align 4
+  store i32 1, ptr %dp4, align 4
+  store ptr %dps, ptr %dp5, align 8
+  %dpool_p = alloca ptr, align 8
+  call i32 @vkCreateDescriptorPool(ptr %dev, ptr %dpci, ptr null, ptr %dpool_p)
+  %dpool = load ptr, ptr %dpool_p, align 8
+
+  %dsai = alloca %VkDescriptorSetAllocateInfo, align 8
+  call ptr @memset(ptr %dsai, i32 0, i64 40)
+  %da0 = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 0
+  %da2 = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 2
+  %da3 = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 3
+  %da4 = getelementptr inbounds %VkDescriptorSetAllocateInfo, ptr %dsai, i32 0, i32 4
+  store i32 34, ptr %da0, align 4
+  store ptr %dpool, ptr %da2, align 8
+  store i32 1, ptr %da3, align 4
+  store ptr %dsl_p, ptr %da4, align 8
+  %dset_p = alloca ptr, align 8
+  call i32 @vkAllocateDescriptorSets(ptr %dev, ptr %dsai, ptr %dset_p)
+  %dset = load ptr, ptr %dset_p, align 8
+
+  %h_in   = load ptr, ptr %b_in,   align 8
+  %h_out  = load ptr, ptr %b_out,  align 8
+  %h_vis  = load ptr, ptr %b_vis,  align 8
+  %h_ctrl = load ptr, ptr %b_ctrl, align 8
+  %h_ind  = load ptr, ptr %b_ind,  align 8
+
+  %dbis = alloca [5 x %VkDescriptorBufferInfo], align 8
+  %d0_0 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 0, i32 0
+  %d0_1 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 0, i32 1
+  %d0_2 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 0, i32 2
+  store ptr %h_in, ptr %d0_0, align 8
+  store i64 0, ptr %d0_1, align 8
+  store i64 %in_sz, ptr %d0_2, align 8
+  %d1_0 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 0
+  %d1_1 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 1
+  %d1_2 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 1, i32 2
+  store ptr %h_out, ptr %d1_0, align 8
+  store i64 0, ptr %d1_1, align 8
+  store i64 %out_sz, ptr %d1_2, align 8
+  %d2_0 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 0
+  %d2_1 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 1
+  %d2_2 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 2, i32 2
+  store ptr %h_vis, ptr %d2_0, align 8
+  store i64 0, ptr %d2_1, align 8
+  store i64 %vis_sz, ptr %d2_2, align 8
+  %d3_0 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 3, i32 0
+  %d3_1 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 3, i32 1
+  %d3_2 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 3, i32 2
+  store ptr %h_ctrl, ptr %d3_0, align 8
+  store i64 0, ptr %d3_1, align 8
+  store i64 640, ptr %d3_2, align 8
+  %d4_0 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 0
+  %d4_1 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 1
+  %d4_2 = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 4, i32 2
+  store ptr %h_ind, ptr %d4_0, align 8
+  store i64 0, ptr %d4_1, align 8
+  store i64 16, ptr %d4_2, align 8
+
+  %wds = alloca [5 x %VkWriteDescriptorSet], align 8
+  call ptr @memset(ptr %wds, i32 0, i64 320)
+  br label %wdl
+wdl:
+  %wi = phi i32 [ 0, %mk_ds ], [ %wi1, %wdl ]
+  %wi64 = zext i32 %wi to i64
+  %w0 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 0
+  %w2 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 2
+  %w3 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 3
+  %w5 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 5
+  %w6 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 6
+  %w8 = getelementptr inbounds [5 x %VkWriteDescriptorSet], ptr %wds, i64 0, i64 %wi64, i32 8
+  %dbip = getelementptr inbounds [5 x %VkDescriptorBufferInfo], ptr %dbis, i64 0, i64 %wi64
+  store i32 35, ptr %w0, align 4
+  store ptr %dset, ptr %w2, align 8
+  store i32 %wi, ptr %w3, align 4
+  store i32 1, ptr %w5, align 4
+  store i32 7, ptr %w6, align 4
+  store ptr %dbip, ptr %w8, align 8
+  %wi1 = add i32 %wi, 1
+  %wmore = icmp ult i32 %wi1, 5
+  br i1 %wmore, label %wdl, label %mk_cb
+
+mk_cb:
+  call void @vkUpdateDescriptorSets(ptr %dev, i32 5, ptr %wds, i32 0, ptr null)
+  %cp_ci = alloca %VkCommandPoolCreateInfo, align 8
+  call ptr @memset(ptr %cp_ci, i32 0, i64 24)
+  %cpc0 = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 0
+  %cpc2 = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 2
+  %cpc3 = getelementptr inbounds %VkCommandPoolCreateInfo, ptr %cp_ci, i32 0, i32 3
+  store i32 39, ptr %cpc0, align 4
+  store i32 2, ptr %cpc2, align 4
+  store i32 %cqf, ptr %cpc3, align 4
+  %cpool_p = alloca ptr, align 8
+  call i32 @vkCreateCommandPool(ptr %dev, ptr %cp_ci, ptr null, ptr %cpool_p)
+  %cpool = load ptr, ptr %cpool_p, align 8
+
+  %cb_p = alloca ptr, align 8
+  %cbai = alloca %VkCommandBufferAllocateInfo, align 8
+  call ptr @memset(ptr %cbai, i32 0, i64 32)
+  %cba0 = getelementptr inbounds %VkCommandBufferAllocateInfo, ptr %cbai, i32 0, i32 0
+  %cba2 = getelementptr inbounds %VkCommandBufferAllocateInfo, ptr %cbai, i32 0, i32 2
+  %cba4 = getelementptr inbounds %VkCommandBufferAllocateInfo, ptr %cbai, i32 0, i32 4
+  store i32 40, ptr %cba0, align 4
+  store ptr %cpool, ptr %cba2, align 8
+  store i32 1, ptr %cba4, align 4
+  call i32 @vkAllocateCommandBuffers(ptr %dev, ptr %cbai, ptr %cb_p)
+  %cb = load ptr, ptr %cb_p, align 8
+
+  %cbbi = alloca %VkCommandBufferBeginInfo, align 8
+  call ptr @memset(ptr %cbbi, i32 0, i64 32)
+  %cbb0 = getelementptr inbounds %VkCommandBufferBeginInfo, ptr %cbbi, i32 0, i32 0
+  store i32 42, ptr %cbb0, align 4
+
+  %si = alloca %VkSubmitInfo, align 8
+  call ptr @memset(ptr %si, i32 0, i64 72)
+  %si0 = getelementptr inbounds %VkSubmitInfo, ptr %si, i32 0, i32 0
+  %si5 = getelementptr inbounds %VkSubmitInfo, ptr %si, i32 0, i32 5
+  %si6 = getelementptr inbounds %VkSubmitInfo, ptr %si, i32 0, i32 6
+  store i32 4, ptr %si0, align 4
+  store i32 1, ptr %si5, align 4
+  store ptr %cb_p, ptr %si6, align 8
+
+  ; Zero 256 MiB GPU hot-cache ONCE on GPU
+  call i32 @vkBeginCommandBuffer(ptr %cb, ptr %cbbi)
+  call void @vkCmdFillBuffer(ptr %cb, ptr %h_vis, i64 0, i64 %vis_sz, i32 0)
+  call void @cmd_compute_barrier(ptr %cb)
+  call i32 @vkEndCommandBuffer(ptr %cb)
+  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si, ptr null)
+  call i32 @vkQueueWaitIdle(ptr %queue)
+
+  ; Publish capacities & signal READY (ack_seq = 1) in IPC header
+  %h_nin  = getelementptr inbounds i64, ptr %ipc, i64 0
+  %h_outn = getelementptr inbounds i64, ptr %ipc, i64 1
+  %h_ogen = getelementptr inbounds i64, ptr %ipc, i64 2
+  %h_oerr = getelementptr inbounds i64, ptr %ipc, i64 3
+  %h_oinv = getelementptr inbounds i64, ptr %ipc, i64 4
+  %h_maxi = getelementptr inbounds i64, ptr %ipc, i64 5
+  %h_maxo = getelementptr inbounds i64, ptr %ipc, i64 6
+  %h_sb   = getelementptr inbounds i64, ptr %ipc, i64 7
+  %h_req  = getelementptr inbounds i64, ptr %ipc, i64 8
+  %h_ack  = getelementptr inbounds i64, ptr %ipc, i64 9
+  store i64 %max_in, ptr %h_maxi, align 8
+  store i64 %max_out, ptr %h_maxo, align 8
+  store i64 %sb, ptr %h_sb, align 8
+  store atomic i64 1, ptr %h_ack release, align 8
+
+  %ipc_in  = getelementptr inbounds i8, ptr %ipc, i64 4096
+  %ipc_out = getelementptr inbounds i8, ptr %ipc, i64 67108864
+  %c0p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 0
+  %c1p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 1
+  %c7p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 7
+  %c9p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 9
+  %c10p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 10
+  %c11p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 11
+  %c12p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 12
+  %c13p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 13
+  %c14p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 14
+  %c15p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 15
+  %c16p = getelementptr inbounds i32, ptr %ctrl_ptr, i64 16
+  %max_out32 = trunc i64 %max_out to i32
+  br label %dloop
+
+dloop:
+  %last_seq = phi i64 [ 1, %mk_cb ], [ %req_v, %d_ack ]
+  br label %dwait
+dwait:
+  %req_v = load atomic i64, ptr %h_req acquire, align 8
+  %is_quit = icmp slt i64 %req_v, 0
+  br i1 %is_quit, label %d_done, label %d_chk_new
+d_chk_new:
+  %has_work = icmp sgt i64 %req_v, %last_seq
+  br i1 %has_work, label %d_exec, label %d_sleep
+d_sleep:
+  call i32 @usleep(i32 50)
+  br label %dwait
+
+d_exec:
+  %n_in = load i64, ptr %h_nin, align 8
+  %in_bytes = mul i64 %n_in, %sb
+  call ptr @memcpy(ptr %in_ptr, ptr %ipc_in, i64 %in_bytes)
+  %n_in32 = trunc i64 %n_in to i32
+  store volatile i32 %n_in32, ptr %c0p, align 4
+  store volatile i32 0, ptr %c1p, align 4
+  store volatile i32 0, ptr %c7p, align 4
+  store volatile i32 0, ptr %c9p, align 4
+  store volatile i32 0, ptr %c10p, align 4
+  store volatile i32 0, ptr %c11p, align 4
+  store volatile i32 0, ptr %c12p, align 4
+  store volatile i32 0, ptr %c13p, align 4
+  store volatile i32 0, ptr %c14p, align 4
+  store volatile i32 1, ptr %c15p, align 4         ; OOC GPU-Expand Mode!
+  store volatile i32 %max_out32, ptr %c16p, align 4
+
+  %np127 = add i32 %n_in32, 127
+  %wgs = udiv i32 %np127, 128
+  call i32 @vkBeginCommandBuffer(ptr %cb, ptr %cbbi)
+  call void @vkCmdBindPipeline(ptr %cb, i32 1, ptr %pipe)
+  call void @vkCmdBindDescriptorSets(ptr %cb, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
+  call void @vkCmdDispatch(ptr %cb, i32 %wgs, i32 1, i32 1)
+  call i32 @vkEndCommandBuffer(ptr %cb)
+  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si, ptr null)
+  call i32 @vkQueueWaitIdle(ptr %queue)
+
+  %on32  = load volatile i32, ptr %c1p, align 4
+  %err32 = load volatile i32, ptr %c7p, align 4
+  %ovf32 = load volatile i32, ptr %c9p, align 4
+  %g0    = load volatile i32, ptr %c10p, align 4
+  %g1    = load volatile i32, ptr %c11p, align 4
+  %g2    = load volatile i32, ptr %c12p, align 4
+  %g3    = load volatile i32, ptr %c13p, align 4
+  %inv32 = load volatile i32, ptr %c14p, align 4
+  %g01 = add i32 %g0, %g1
+  %g23 = add i32 %g2, %g3
+  %gtot32 = add i32 %g01, %g23
+  %gtot = zext i32 %gtot32 to i64
+  %on64 = zext i32 %on32 to i64
+  %ovf_b = icmp ne i32 %ovf32, 0
+  %err_f32 = select i1 %ovf_b, i32 152, i32 %err32
+  %err64 = zext i32 %err_f32 to i64
+  %inv64 = zext i32 %inv32 to i64
+  %need_cp = icmp eq i32 %err_f32, 0
+  %has_on = icmp ugt i64 %on64, 0
+  %do_cp = and i1 %need_cp, %has_on
+  br i1 %do_cp, label %d_copy_out, label %d_ack
+d_copy_out:
+  %out_bytes = mul i64 %on64, %rec_sz
+  call ptr @memcpy(ptr %ipc_out, ptr %out_ptr, i64 %out_bytes)
+  br label %d_ack
+d_ack:
+  store i64 %on64, ptr %h_outn, align 8
+  store i64 %gtot, ptr %h_ogen, align 8
+  store i64 %err64, ptr %h_oerr, align 8
+  store i64 %inv64, ptr %h_oinv, align 8
+  store atomic i64 %req_v, ptr %h_ack release, align 8
+  br label %dloop
+
+d_done:
+  call void @vkDestroyCommandPool(ptr %dev, ptr %cpool, ptr null)
+  call void @vkDestroyDescriptorPool(ptr %dev, ptr %dpool, ptr null)
+  call void @vkDestroyPipeline(ptr %dev, ptr %pipe, ptr null)
+  call void @vkDestroyPipelineCache(ptr %dev, ptr %pcache, ptr null)
+  call void @vkDestroyPipelineLayout(ptr %dev, ptr %playout, ptr null)
+  call void @vkDestroyDescriptorSetLayout(ptr %dev, ptr %dsl, ptr null)
+  call void @vkDestroyShaderModule(ptr %dev, ptr %smod, ptr null)
+  call void @destroy_buf(ptr %dev, ptr %b_ind)
+  call void @destroy_buf(ptr %dev, ptr %b_ctrl)
+  call void @destroy_buf(ptr %dev, ptr %b_vis)
+  call void @destroy_buf(ptr %dev, ptr %b_out)
+  call void @destroy_buf(ptr %dev, ptr %b_in)
+  call void @vkDestroyDevice(ptr %dev, ptr null)
+  call void @vkDestroyInstance(ptr %inst, ptr null)
+  call i32 @munmap(ptr %ipc, i64 268435456)
+  call i32 @close(i32 %fd_ipc)
+  ret i32 0
+
+dest_bufs_err:
+  call void @destroy_buf(ptr %dev, ptr %b_ind)
+  call void @destroy_buf(ptr %dev, ptr %b_ctrl)
+  call void @destroy_buf(ptr %dev, ptr %b_vis)
+  call void @destroy_buf(ptr %dev, ptr %b_out)
+  call void @destroy_buf(ptr %dev, ptr %b_in)
+  br label %dest_dev_err
+dest_dev_err:
+  call void @vkDestroyDevice(ptr %dev, ptr null)
+  br label %dest_inst_err
+dest_inst_err:
+  call void @vkDestroyInstance(ptr %inst, ptr null)
+  br label %unmap_err
+unmap_err:
+  %h_ack_f = getelementptr inbounds i64, ptr %ipc, i64 9
+  store atomic i64 -1, ptr %h_ack_f release, align 8
+  call i32 @munmap(ptr %ipc, i64 268435456)
+  call i32 @close(i32 %fd_ipc)
+  ret i32 1
+}
+
+; -----------------------------------------------------------------------------
 ; Entry Point: main(i32 %argc, ptr %argv) -> i32
 ; -----------------------------------------------------------------------------
 define i32 @main(i32 %argc, ptr %argv) {
@@ -2702,6 +3424,36 @@ usage:
 chk_smt_mode:
   %a1_p0 = getelementptr inbounds ptr, ptr %argv, i64 1
   %a1_0 = load ptr, ptr %a1_p0, align 8
+  %is_expd_c = call i32 @strcmp(ptr %a1_0, ptr @.s_flag_expd)
+  %is_expd = icmp eq i32 %is_expd_c, 0
+  %has_4 = icmp sge i32 %argc, 4
+  %do_expd = and i1 %is_expd, %has_4
+  br i1 %do_expd, label %expd_dispatch, label %chk_smt_real
+
+expd_dispatch:
+  %em_p = getelementptr inbounds ptr, ptr %argv, i64 2
+  %ei_p = getelementptr inbounds ptr, ptr %argv, i64 3
+  %e_mlir = load ptr, ptr %em_p, align 8
+  %e_ipc  = load ptr, ptr %ei_p, align 8
+  %emlen_p = alloca i64, align 8
+  %emsrc = call ptr @read_entire_file(ptr %e_mlir, ptr %emlen_p)
+  %emlen = load i64, ptr %emlen_p, align 8
+  %emok = icmp ne ptr %emsrc, null
+  br i1 %emok, label %expd_comp, label %err_rd
+expd_comp:
+  %emeta = alloca %GpuMeta, align 8
+  call i32 @parse_meta(ptr %emsrc, ptr %emeta)
+  %ehash = call i64 @fnv1a_64(ptr %emsrc, i64 %emlen)
+  call void @free(ptr %emsrc)
+  %espv = alloca [512 x i8], align 1
+  %esr = call i32 @compile_mlir_to_spv(ptr %e_mlir, i64 %ehash, ptr %espv, i64 512)
+  %esok = icmp eq i32 %esr, 0
+  br i1 %esok, label %expd_run, label %ret_1
+expd_run:
+  %rexpd = call i32 @run_vulkan_expand_daemon(ptr %espv, i64 %ehash, ptr %emeta, ptr %e_ipc)
+  ret i32 %rexpd
+
+chk_smt_real:
   %is_smt_c = call i32 @strcmp(ptr %a1_0, ptr @.s_flag_smt)
   %is_smt = icmp eq i32 %is_smt_c, 0
   %has_5 = icmp sge i32 %argc, 5

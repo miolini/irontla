@@ -1,6 +1,26 @@
 # IronTLA Progress
 
-Current version: `v0.11.0` (updated December 9, 2026).
+Current version: `v0.12.0` (updated December 9, 2026).
+
+## `v0.12.0` — Hybrid Async CPU+GPU-Expand + 64-Partition Exact-64b SSD Disk-Dedup & Native `AtomicLog_13B` Metal GPU Support (December 9, 2026)
+
+Unlocked native Apple Metal / Vulkan / CUDA / ROCm GPU execution for `AtomicLog_13B` (`QuorumOverStrippedDriveTree`, 120-byte packed states) and built a **true heterogeneous Async CPU+GPU-Expand + 64-partition exact-64b SSD disk-dedup** engine in 100% pure LLVM IR + MLIR (`src/aot_cpu.ll`, `gpu/irontla_gpu_runner.ll`, `runtime/aot_bfs_runtime.ll`, `src/main.ll`):
+
+1. **Unlocked `AtomicLog_13B` on MLIR GPU + Single-Kernel Descriptor-Set Ping-Pong (`src/aot_cpu.ll`, `gpu/irontla_gpu_runner.ll`):**
+   - Fixed `@aot_check_invs_gpu` scratch offset (`%state_bytes` instead of `2560`, 6× more invariant scratch room) and upgraded thread-local `%scratch` to `1024 xi32` (`4 KB`, fitting `AtomicLog_13B`'s `3,176 B` peak scratch with high GPU SIMD occupancy).
+   - Added `single_step=1` descriptor-set ping-pong (`dset_ab` / `dset_ba` reusing a single `@bfs_step_ab` + `@prepare_next_ab` pipeline), cutting SPIR-V binary size in half (`16 MB` → `8 MB`) and cutting cold Metal shader compile time by **2.0×** (`3m 23s` → `1m 44s`).
+2. **Bit-for-Bit Unified 4-Way ILP 64-Bit GPU/CPU Hashing & OOC GPU-Expand Kernel Mode (`src/aot_cpu.ll`):**
+   - Upgraded `@aot_hash_raw_gpu` to the exact same 4-way ILP parallel mixer as CPU `@aot_hash_raw` (guaranteeing 100.000% bit-for-bit identical 64-bit hashes between CPU and GPU).
+   - Added `ctrl[15] == 1` OOC Streaming GPU-Expand mode inside `@aot_emit_gpu`: probes a 256 MiB exact-64-bit GPU hot-cache (`2^25` slots) and emits only misses as `(fp64, state[sb])` records into `%front_out`, bounding VRAM to `~256–512 MiB` at any scale (13B–100B+ states).
+3. **Heterogeneous Async CPU+GPU Co-Execution Daemon (`gpu/irontla_gpu_runner.ll`, `runtime/aot_bfs_runtime.ll`, `src/main.ll`):**
+   - Added `--expand-daemon <mlir> <ipc_shm>` to `irontla-gpu-runner` (256 MiB `MAP_SHARED` IPC + lock-free atomic mailbox, zero new OS syscalls across all 5 `runtime/sys_*.ll` backends).
+   - Wired `@aot_gpu_expand_microbatch` + 12-core parallel `@aot_worker_gpu_ingest` (`epoch = 7`) in `runtime/aot_bfs_runtime.ll`: dispatches up to `131,072` states to the Metal/Vulkan GPU asynchronously while all 12 CPU cores concurrently expand the rest of the micro-batch, then ingests GPU candidates into the 8-way RAM hot-cache + 64-partition SSD merge.
+   - Auto-enabled on `gpu_ooc_handoff` (VRAM overflow `EC=152`) and via explicit `--gpu-expand`. Bumped AOT cache prefix to `/tmp/irontla_aotJ_`.
+4. **Verification:**
+   - `AtomicLog_13B` (`-depth 14`, `--gpu`): **100% exact GPU==CPU parity** (`26,730,329` gen / `5,402,478` distinct / depth `14`, `1,033.8 ms` GPU kernel).
+   - `AtomicLog_13B` (`-depth 14`, `--gpu-expand --max-ram 256M`): **100% exact bit-for-bit parity** under live Hybrid GPU-Expand + 64-partition SSD disk-dedup (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left on queue).
+   - `AtomicLog_65M` (`--gpu-expand --max-ram 512M`): **100% exact bit-for-bit parity** (`295,764,044` gen / `65,606,927` distinct / depth `29` in `13.6 s` warm).
+   - Full suite: `make check-version` (`v0.12.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.11.0` — 8-Way Full-Cache-Line Hot-Cache, 2-Pass 256×256-Bucket Radix Sort & Zero-Decode Tail-Copy Merge (`8.48 s` for `65.6M` States in 512 MB RAM, 12.14× Faster than `v0.4.2`) (December 9, 2026)
 

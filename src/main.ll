@@ -124,6 +124,7 @@ declare void @aot_cpu_set_spill_dir(ptr)
 declare void @aot_cpu_set_disk_dedup(ptr)
 declare void @aot_cpu_set_ckpt_dir(ptr)
 declare void @aot_cpu_set_recover_dir(ptr)
+declare void @aot_cpu_set_gpu_expand(ptr)
 declare i32  @gpu_get_device_idx()
 declare i32  @gpu_get_ooc_mode()
 declare void @gpu_set_device_idx(i32)
@@ -132,7 +133,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.11.0 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.12.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -163,6 +164,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.fl_disk_dedup    = private unnamed_addr constant [13 x i8] c"--disk-dedup\00"
 @.fl_gpu_device    = private unnamed_addr constant [13 x i8] c"--gpu-device\00"
 @.fl_gpu_ooc       = private unnamed_addr constant [10 x i8] c"--gpu-ooc\00"
+@.fl_gpu_expand    = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.fl_gpu           = private unnamed_addr constant [6 x i8] c"--gpu\00"
 @.fl_no_gpu        = private unnamed_addr constant [9 x i8] c"--no-gpu\00"
 @.fl_gpu_report    = private unnamed_addr constant [13 x i8] c"--gpu-report\00"
@@ -1815,12 +1817,22 @@ parse_gpu_dev_ok:
 
 chk_gpu_ooc:
   %is_gooc = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_ooc)
-  br i1 %is_gooc, label %do_gpu_ooc, label %chk_gpu
+  br i1 %is_gooc, label %do_gpu_ooc, label %chk_gpu_exp
 
 do_gpu_ooc:
   call void @gpu_set_ooc_mode(i32 1)
   %idx_go1 = add i32 %idx, 1
   store i32 %idx_go1, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_gpu_exp:
+  %is_gexp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_gpu_expand)
+  br i1 %is_gexp, label %do_gpu_exp, label %chk_gpu
+
+do_gpu_exp:
+  store i32 3, ptr %gpu_mode_p, align 4
+  %idx_ge1 = add i32 %idx, 1
+  store i32 %idx_ge1, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_gpu:
@@ -3217,6 +3229,18 @@ do_gpu_report:
 
 chk_gpu_mode:
   %gm_v = load i32, ptr %gpu_mode_p, align 4
+  %is_gm_exp = icmp eq i32 %gm_v, 3
+  br i1 %is_gm_exp, label %do_gpu_expand_direct, label %chk_gm_normal
+
+do_gpu_expand_direct:
+  %ged_rc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %ged_ok = icmp eq i32 %ged_rc, 0
+  br i1 %ged_ok, label %do_gpu_expand_set, label %do_run_checker
+do_gpu_expand_set:
+  call void @aot_cpu_set_gpu_expand(ptr @.str_gpu_tmp_mlir)
+  br label %do_run_checker
+
+chk_gm_normal:
   %is_gm_on = icmp sgt i32 %gm_v, 0
   br i1 %is_gm_on, label %do_gpu_run, label %chk_auto_gpu
 
@@ -3468,6 +3492,7 @@ gpu_chk_auto_fb:
 gpu_ooc_handoff:
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_ooc_fb)
   call void @io_flush_all()
+  call void @aot_cpu_set_gpu_expand(ptr @.str_gpu_tmp_mlir)
   br label %do_run_checker
 
 gpu_fallback_norun:

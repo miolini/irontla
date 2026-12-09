@@ -1622,7 +1622,7 @@ ret_ok:
 @.m_cf_br     = private unnamed_addr constant [9 x i8]  c"  cf.br \00"
 @.m_cf_cbr = private unnamed_addr constant [14 x i8] c"  cf.cond_br \00"
 @.m_ld_scr1 = private unnamed_addr constant [22 x i8] c"memref.load %scratch[\00"
-@.m_ld_scr2 = private unnamed_addr constant [24 x i8] c"] : memref<768xi32, 6>\0A\00"
+@.m_ld_scr2 = private unnamed_addr constant [25 x i8] c"] : memref<1024xi32, 6>\0A\00"
 @.m_st_scr1 = private unnamed_addr constant [16 x i8] c"  memref.store \00"
 @.m_st_scr2 = private unnamed_addr constant [12 x i8] c", %scratch[\00"
 @.m_for1 = private unnamed_addr constant [11 x i8] c"  scf.for \00"
@@ -1633,7 +1633,7 @@ ret_ok:
 @.m_for_end   = private unnamed_addr constant [5 x i8]  c"  }\0A\00"
 @.m_op_ashr   = private unnamed_addr constant [5 x i8]  c"ashr\00"
 @.m_emit_call = private unnamed_addr constant [37 x i8] c"  func.call @aot_emit_gpu(%scratch, \00"
-@.m_emit_tail = private unnamed_addr constant [111 x i8] c", %front_out, %visited, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
+@.m_emit_tail = private unnamed_addr constant [112 x i8] c", %front_out, %visited, %ctrl) : (memref<1024xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
 
 define internal ptr @ac_mlir_binop_name(ptr %op_cstr) {
 entry:
@@ -2407,7 +2407,7 @@ mlir:
   %pc = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
   %cur = load i64, ptr %pc, align 8
   %nxt = add i64 %cur, %nb8
-  %ovf = icmp sgt i64 %nxt, 3064
+  %ovf = icmp sgt i64 %nxt, 4088
   br i1 %ovf, label %m_ovf, label %m_ok
 m_ovf:
   call void @ac_fail(ptr %cg)
@@ -7941,6 +7941,7 @@ entry:
 }
 @g_gpu_device_idx      = global i32 -1, align 4   ; -1=auto, >=0=explicit Vulkan device index
 @g_gpu_ooc_mode        = global i32 1, align 4    ; 1=auto out-of-core GPU -> AOT handoff on VRAM EC=152 (default ON)
+@g_aot_gpu_expand      = global ptr null, align 8 ; MLIR path for hybrid GPU-Expand + SSD disk-dedup co-processor
 
 declare void @io_flush_all()
 declare i32  @sys_fork()
@@ -7991,6 +7992,12 @@ entry:
 define void @aot_cpu_set_cache_mb(i32 %v) {
 entry:
   store i32 %v, ptr @g_aot_cache_mb, align 4
+  ret void
+}
+
+define void @aot_cpu_set_gpu_expand(ptr %p) {
+entry:
+  store ptr %p, ptr @g_aot_gpu_expand, align 8
   ret void
 }
 define void @aot_cpu_set_max_ram_mb(i64 %v) {
@@ -8061,7 +8068,8 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aotH_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aotJ_\00"
+@.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -8500,7 +8508,7 @@ add_ckp:
 chk_rcv_arg:
   %use_rcv = load ptr, ptr @g_aot_recover_dir, align 8
   %has_rcv = icmp ne ptr %use_rcv, null
-  br i1 %has_rcv, label %add_rcv, label %term_argv
+  br i1 %has_rcv, label %add_rcv, label %chk_gexp_arg
 add_rcv:
   %irc0 = load i64, ptr %idx_p, align 8
   %prc1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %irc0
@@ -8510,6 +8518,21 @@ add_rcv:
   store ptr %use_rcv, ptr %prc2, align 8
   %irc2 = add i64 %irc1, 1
   store i64 %irc2, ptr %idx_p, align 8
+  br label %chk_gexp_arg
+
+chk_gexp_arg:
+  %use_gexp = load ptr, ptr @g_aot_gpu_expand, align 8
+  %has_gexp = icmp ne ptr %use_gexp, null
+  br i1 %has_gexp, label %add_gexp, label %term_argv
+add_gexp:
+  %ige0 = load i64, ptr %idx_p, align 8
+  %pge1 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ige0
+  store ptr @.s_fl_gexp, ptr %pge1, align 8
+  %ige1 = add i64 %ige0, 1
+  %pge2 = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ige1
+  store ptr %use_gexp, ptr %pge2, align 8
+  %ige2 = add i64 %ige1, 1
+  store i64 %ige2, ptr %idx_p, align 8
   br label %term_argv
 
 term_argv:
@@ -8552,7 +8575,7 @@ declare i64 @sys_read(i32, ptr, i64)
 
 @.mg_meta1 = private unnamed_addr constant [27 x i8] c"// IRONTLA_GPU_META nvars=\00"
 @.mg_meta2 = private unnamed_addr constant [15 x i8] c" packed_words=\00"
-@.mg_meta3 = private unnamed_addr constant [37 x i8] c" init_wg=1 dedup=hash visited_words=\00"
+@.mg_meta3 = private unnamed_addr constant [51 x i8] c" init_wg=1 dedup=hash single_step=1 visited_words=\00"
 @.mg_meta4 = private unnamed_addr constant [15 x i8] c" max_frontier=\00"
 @.mg_meta5 = private unnamed_addr constant [10 x i8] c" has_inv=\00"
 @.mg_meta6 = private unnamed_addr constant [17 x i8] c" check_deadlock=\00"
@@ -8562,38 +8585,39 @@ declare i64 @sys_read(i32, ptr, i64)
 @.mg_mod_hdr = private unnamed_addr constant [292 x i8] c"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.3, [Shader, Int64], [SPV_KHR_storage_buffer_storage_class]>, #spirv.resource_limits<max_compute_workgroup_invocations = 256, max_compute_workgroup_size = [256, 1, 1]>>} {\0A  gpu.module @tla_kernels {\0A\00"
 @.mg_mod_end = private unnamed_addr constant [7 x i8] c"  }\0A}\0A\00"
 
-@.mg_fn_hraw = private unnamed_addr constant [91 x i8] c"    func.func private @aot_hash_raw_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
-@.mg_fn_hash = private unnamed_addr constant [87 x i8] c"    func.func private @aot_hash_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
-@.mg_fn_invs = private unnamed_addr constant [93 x i8] c"    func.func private @aot_check_invs_gpu(%scratch: memref<768xi32, 6>, %cur: i64) -> i64 {\0A\00"
-@.mg_fn_next = private unnamed_addr constant [165 x i8] c"    func.func private @aot_next_gpu(%scratch: memref<768xi32, 6>, %cur: i64, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A\00"
+@.mg_fn_hraw = private unnamed_addr constant [92 x i8] c"    func.func private @aot_hash_raw_gpu(%scratch: memref<1024xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_hash = private unnamed_addr constant [88 x i8] c"    func.func private @aot_hash_gpu(%scratch: memref<1024xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_invs = private unnamed_addr constant [94 x i8] c"    func.func private @aot_check_invs_gpu(%scratch: memref<1024xi32, 6>, %cur: i64) -> i64 {\0A\00"
+@.mg_fn_next = private unnamed_addr constant [166 x i8] c"    func.func private @aot_next_gpu(%scratch: memref<1024xi32, 6>, %cur: i64, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A\00"
 @.mg_ret_v = private unnamed_addr constant [14 x i8] c"      return\0A\00"
 @.mg_ret_i64 = private unnamed_addr constant [14 x i8] c"      return \00"
 @.mg_fn_end = private unnamed_addr constant [7 x i8] c"    }\0A\00"
 @.mg_call_hr1 = private unnamed_addr constant [42 x i8] c" = func.call @aot_hash_raw_gpu(%scratch, \00"
-@.mg_call_hr2 = private unnamed_addr constant [38 x i8] c") : (memref<768xi32, 6>, i64) -> i64\0A\00"
+@.mg_call_hr2 = private unnamed_addr constant [39 x i8] c") : (memref<1024xi32, 6>, i64) -> i64\0A\00"
 @.mg_ult_cmp = private unnamed_addr constant [17 x i8] c"arith.cmpi ult, \00"
 
-; @aot_emit_gpu template (invariants checked ONCE at pop in @bfs_step!)
-@.mg_emit_a = private unnamed_addr constant [836 x i8] c"    func.func private @aot_emit_gpu(%scratch: memref<768xi32, 6>, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A      %lg_idx = arith.constant 767 : index\0A      %lg_0 = memref.load %scratch[%lg_idx] : memref<768xi32, 6>\0A      %lg_c1 = arith.constant 1 : i32\0A      %lg_1 = arith.addi %lg_0, %lg_c1 : i32\0A      memref.store %lg_1, %scratch[%lg_idx] : memref<768xi32, 6>\0A      %fp = func.call @aot_hash_gpu(%scratch, %nxt) : (memref<768xi32, 6>, i64) -> i64\0A      %c28_64 = arith.constant 28 : i64\0A      %tag64 = arith.shrui %fp, %c28_64 : i64\0A      %tag0 = arith.trunci %tag64 : i64 to i32\0A      %c0_32 = arith.constant 0 : i32\0A      %c1_32 = arith.constant 1 : i32\0A      %tz = arith.cmpi eq, %tag0, %c0_32 : i32\0A      %tag = arith.select %tz, %c1_32, %tag0 : i32\0A      %hmask64 = arith.constant \00"
+; @aot_emit_gpu template (invariants checked ONCE at pop in @bfs_step!; supports ctrl[15]=1 OOC GPU-expand mode!)
+@.mg_emit_a = private unnamed_addr constant [2284 x i8] c"    func.func private @aot_emit_gpu(%scratch: memref<1024xi32, 6>, %nxt: i64, %front_out: memref<?xi32>, %visited: memref<?xi32>, %ctrl: memref<?xi32>) {\0A      %lg_idx = arith.constant 1023 : index\0A      %lg_0 = memref.load %scratch[%lg_idx] : memref<1024xi32, 6>\0A      %lg_c1 = arith.constant 1 : i32\0A      %lg_1 = arith.addi %lg_0, %lg_c1 : i32\0A      memref.store %lg_1, %scratch[%lg_idx] : memref<1024xi32, 6>\0A      %fp0 = func.call @aot_hash_gpu(%scratch, %nxt) : (memref<1024xi32, 6>, i64) -> i64\0A      %c0_64 = arith.constant 0 : i64\0A      %c1_64 = arith.constant 1 : i64\0A      %fp_z = arith.cmpi eq, %fp0, %c0_64 : i64\0A      %fp = arith.select %fp_z, %c1_64, %fp0 : i64\0A      %c0_32 = arith.constant 0 : i32\0A      %c1_32 = arith.constant 1 : i32\0A      %ci15 = arith.constant 15 : index\0A      %ooc_v = memref.load %ctrl[%ci15] : memref<?xi32>\0A      %is_ooc = arith.cmpi ne, %ooc_v, %c0_32 : i32\0A      scf.if %is_ooc {\0A        %fp_lo = arith.trunci %fp : i64 to i32\0A        %c32_64 = arith.constant 32 : i64\0A        %fp_hi64 = arith.shrui %fp, %c32_64 : i64\0A        %fp_hi = arith.trunci %fp_hi64 : i64 to i32\0A        %hcm64 = arith.constant 33554431 : i64\0A        %hslot64 = arith.andi %fp, %hcm64 : i64\0A        %hslot_i = arith.index_cast %hslot64 : i64 to index\0A        %c2_i = arith.constant 2 : index\0A        %c1_i = arith.constant 1 : index\0A        %s0 = arith.muli %hslot_i, %c2_i : index\0A        %s1 = arith.addi %s0, %c1_i : index\0A        %v_lo = memref.load %visited[%s0] : memref<?xi32>\0A        %v_hi = memref.load %visited[%s1] : memref<?xi32>\0A        %eq_lo = arith.cmpi eq, %v_lo, %fp_lo : i32\0A        %eq_hi = arith.cmpi eq, %v_hi, %fp_hi : i32\0A        %hc_hit = arith.andi %eq_lo, %eq_hi : i1\0A        scf.if %hc_hit {\0A        } else {\0A          memref.store %fp_lo, %visited[%s0] : memref<?xi32>\0A          memref.store %fp_hi, %visited[%s1] : memref<?xi32>\0A          %ci1_o = arith.constant 1 : index\0A          %ci9_o = arith.constant 9 : index\0A          %ci16_o = arith.constant 16 : index\0A          %pos_o = memref.atomic_rmw addi %c1_32, %ctrl[%ci1_o] : (i32, memref<?xi32>) -> i32\0A          %maxo = memref.load %ctrl[%ci16_o] : memref<?xi32>\0A          %pok_o = arith.cmpi slt, %pos_o, %maxo : i32\0A          scf.if %pok_o {\0A            %pw_o = arith.constant \00"
+@.mg_emit_ooc2 = private unnamed_addr constant [1353 x i8] c" : index\0A            %rw_o = arith.addi %pw_o, %c2_i : index\0A            %pos_oi = arith.index_cast %pos_o : i32 to index\0A            %fbase_o = arith.muli %pos_oi, %rw_o : index\0A            memref.store %fp_lo, %front_out[%fbase_o] : memref<?xi32>\0A            %fbase_o1 = arith.addi %fbase_o, %c1_i : index\0A            memref.store %fp_hi, %front_out[%fbase_o1] : memref<?xi32>\0A            %fbase_o2 = arith.addi %fbase_o, %c2_i : index\0A            %c2_64o = arith.constant 2 : i64\0A            %nwb64_o = arith.shrui %nxt, %c2_64o : i64\0A            %nwb_o = arith.index_cast %nwb64_o : i64 to index\0A            %c0_io = arith.constant 0 : index\0A            scf.for %wi_o = %c0_io to %pw_o step %c1_i {\0A              %si_o = arith.addi %nwb_o, %wi_o : index\0A              %di_o = arith.addi %fbase_o2, %wi_o : index\0A              %wv_o = memref.load %scratch[%si_o] : memref<1024xi32, 6>\0A              memref.store %wv_o, %front_out[%di_o] : memref<?xi32>\0A            }\0A          } else {\0A            memref.store %c1_32, %ctrl[%ci9_o] : memref<?xi32>\0A          }\0A        }\0A      } else {\0A      %c28_64 = arith.constant 28 : i64\0A      %tag64 = arith.shrui %fp, %c28_64 : i64\0A      %tag0 = arith.trunci %tag64 : i64 to i32\0A      %tz = arith.cmpi eq, %tag0, %c0_32 : i32\0A      %tag = arith.select %tz, %c1_32, %tag0 : i32\0A      %hmask64 = arith.constant \00"
 @.mg_emit_b = private unnamed_addr constant [1870 x i8] c" : i64\0A      %hmask32 = arith.trunci %hmask64 : i64 to i32\0A      %slot64 = arith.andi %fp, %hmask64 : i64\0A      %slot0 = arith.trunci %slot64 : i64 to i32\0A      %c128_32 = arith.constant 128 : i32\0A      %c2_32 = arith.constant 2 : i32\0A      %pr_res:3 = scf.while (%st = %c0_32, %pr = %c0_32, %sl = %slot0) : (i32, i32, i32) -> (i32, i32, i32) {\0A        %s0 = arith.cmpi eq, %st, %c0_32 : i32\0A        %pl = arith.cmpi slt, %pr, %c128_32 : i32\0A        %go = arith.andi %s0, %pl : i1\0A        scf.condition(%go) %st, %pr, %sl : i32, i32, i32\0A      } do {\0A      ^bb0(%st_b: i32, %pr_b: i32, %sl_b: i32):\0A        %sl_i = arith.index_cast %sl_b : i32 to index\0A        %cur_t = memref.load %visited[%sl_i] : memref<?xi32>\0A        %is_dup = arith.cmpi eq, %cur_t, %tag : i32\0A        %nst = scf.if %is_dup -> (i32) {\0A          scf.yield %c1_32 : i32\0A        } else {\0A          %is_emp = arith.cmpi eq, %cur_t, %c0_32 : i32\0A          %nst2 = scf.if %is_emp -> (i32) {\0A            %old = memref.atomic_rmw minu %tag, %visited[%sl_i] : (i32, memref<?xi32>) -> i32\0A            %won = arith.cmpi eq, %old, %c0_32 : i32\0A            %eq2 = arith.cmpi eq, %old, %tag : i32\0A            %r_w = arith.select %won, %c2_32, %c0_32 : i32\0A            %r_f = arith.select %eq2, %c1_32, %r_w : i32\0A            scf.yield %r_f : i32\0A          } else {\0A            scf.yield %c0_32 : i32\0A          }\0A          scf.yield %nst2 : i32\0A        }\0A        %npr = arith.addi %pr_b, %c1_32 : i32\0A        %sl1 = arith.addi %sl_b, %c1_32 : i32\0A        %nsl = arith.andi %sl1, %hmask32 : i32\0A        scf.yield %nst, %npr, %nsl : i32, i32, i32\0A      }\0A      %ci9 = arith.constant 9 : index\0A      %is_ovf = arith.cmpi eq, %pr_res#0, %c0_32 : i32\0A      scf.if %is_ovf {\0A        memref.store %c1_32, %ctrl[%ci9] : memref<?xi32>\0A      }\0A      %is_new = arith.cmpi eq, %pr_res#0, %c2_32 : i32\0A      scf.if %is_new {\0A\00"
-@.mg_emit_inv = private unnamed_addr constant [680 x i8] c"    func.func private @aot_mark_inv_gpu(%scratch: memref<768xi32, 6>, %cur: i64, %ctrl: memref<?xi32>) {\0A      %vi = func.call @aot_check_invs_gpu(%scratch, %cur) : (memref<768xi32, 6>, i64) -> i64\0A      %c0_64 = arith.constant 0 : i64\0A      %vfail = arith.cmpi ne, %vi, %c0_64 : i64\0A      scf.if %vfail {\0A        %c12_32 = arith.constant 12 : i32\0A        %ci7 = arith.constant 7 : index\0A        %ci14 = arith.constant 14 : index\0A        %vi32 = arith.trunci %vi : i64 to i32\0A        %o7 = memref.atomic_rmw maxs %c12_32, %ctrl[%ci7] : (i32, memref<?xi32>) -> i32\0A        %o14 = memref.atomic_rmw maxs %vi32, %ctrl[%ci14] : (i32, memref<?xi32>) -> i32\0A      }\0A      return\0A    }\0A\00"
-@.mg_call_inv = private unnamed_addr constant [111 x i8] c"        func.call @aot_mark_inv_gpu(%scratch, %c0_64, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>) -> ()\0A\00"
+@.mg_emit_inv = private unnamed_addr constant [682 x i8] c"    func.func private @aot_mark_inv_gpu(%scratch: memref<1024xi32, 6>, %cur: i64, %ctrl: memref<?xi32>) {\0A      %vi = func.call @aot_check_invs_gpu(%scratch, %cur) : (memref<1024xi32, 6>, i64) -> i64\0A      %c0_64 = arith.constant 0 : i64\0A      %vfail = arith.cmpi ne, %vi, %c0_64 : i64\0A      scf.if %vfail {\0A        %c12_32 = arith.constant 12 : i32\0A        %ci7 = arith.constant 7 : index\0A        %ci14 = arith.constant 14 : index\0A        %vi32 = arith.trunci %vi : i64 to i32\0A        %o7 = memref.atomic_rmw maxs %c12_32, %ctrl[%ci7] : (i32, memref<?xi32>) -> i32\0A        %o14 = memref.atomic_rmw maxs %vi32, %ctrl[%ci14] : (i32, memref<?xi32>) -> i32\0A      }\0A      return\0A    }\0A\00"
+@.mg_call_inv = private unnamed_addr constant [112 x i8] c"        func.call @aot_mark_inv_gpu(%scratch, %c0_64, %ctrl) : (memref<1024xi32, 6>, i64, memref<?xi32>) -> ()\0A\00"
 @.mg_emit_c1 = private unnamed_addr constant [160 x i8] c"        %ci1 = arith.constant 1 : index\0A        %pos = memref.atomic_rmw addi %c1_32, %ctrl[%ci1] : (i32, memref<?xi32>) -> i32\0A        %maxf = arith.constant \00"
 @.mg_emit_c2 = private unnamed_addr constant [110 x i8] c" : i32\0A        %pok = arith.cmpi slt, %pos, %maxf : i32\0A        scf.if %pok {\0A          %pw = arith.constant \00"
-@.mg_emit_c3 = private unnamed_addr constant [748 x i8] c" : index\0A          %pos_i = arith.index_cast %pos : i32 to index\0A          %fbase = arith.muli %pos_i, %pw : index\0A          %c2_64 = arith.constant 2 : i64\0A          %nwb64 = arith.shrui %nxt, %c2_64 : i64\0A          %nwb = arith.index_cast %nwb64 : i64 to index\0A          %c0_i = arith.constant 0 : index\0A          %c1_i = arith.constant 1 : index\0A          scf.for %wi = %c0_i to %pw step %c1_i {\0A            %si = arith.addi %nwb, %wi : index\0A            %di = arith.addi %fbase, %wi : index\0A            %wv = memref.load %scratch[%si] : memref<768xi32, 6>\0A            memref.store %wv, %front_out[%di] : memref<?xi32>\0A          }\0A        } else {\0A          memref.store %c1_32, %ctrl[%ci9] : memref<?xi32>\0A        }\0A      }\0A      return\0A    }\0A\00"
+@.mg_emit_c3 = private unnamed_addr constant [757 x i8] c" : index\0A          %pos_i = arith.index_cast %pos : i32 to index\0A          %fbase = arith.muli %pos_i, %pw : index\0A          %c2_64 = arith.constant 2 : i64\0A          %nwb64 = arith.shrui %nxt, %c2_64 : i64\0A          %nwb = arith.index_cast %nwb64 : i64 to index\0A          %c0_i = arith.constant 0 : index\0A          %c1_i = arith.constant 1 : index\0A          scf.for %wi = %c0_i to %pw step %c1_i {\0A            %si = arith.addi %nwb, %wi : index\0A            %di = arith.addi %fbase, %wi : index\0A            %wv = memref.load %scratch[%si] : memref<1024xi32, 6>\0A            memref.store %wv, %front_out[%di] : memref<?xi32>\0A          }\0A        } else {\0A          memref.store %c1_32, %ctrl[%ci9] : memref<?xi32>\0A        }\0A      }\0A      }\0A      return\0A    }\0A\00"
 
 ; @init_kernel template
-@.mg_init_hdr = private unnamed_addr constant [821 x i8] c"    func.func @init_kernel(\0A      %front_a: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_b: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [1, 1, 1]>} {\0A      %scratch = memref.alloca() : memref<768xi32, 6>\0A      %c0_64 = arith.constant 0 : i64\0A      %c0_32 = arith.constant 0 : i32\0A      %lg_idx = arith.constant 767 : index\0A      memref.store %c0_32, %scratch[%lg_idx] : memref<768xi32, 6>\0A\00"
-@.mg_init_emit = private unnamed_addr constant [155 x i8] c"      func.call @aot_emit_gpu(%scratch, %c0_64, %front_a, %visited, %ctrl) : (memref<768xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
+@.mg_init_hdr = private unnamed_addr constant [824 x i8] c"    func.func @init_kernel(\0A      %front_a: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_b: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [1, 1, 1]>} {\0A      %scratch = memref.alloca() : memref<1024xi32, 6>\0A      %c0_64 = arith.constant 0 : i64\0A      %c0_32 = arith.constant 0 : i32\0A      %lg_idx = arith.constant 1023 : index\0A      memref.store %c0_32, %scratch[%lg_idx] : memref<1024xi32, 6>\0A\00"
+@.mg_init_emit = private unnamed_addr constant [156 x i8] c"      func.call @aot_emit_gpu(%scratch, %c0_64, %front_a, %visited, %ctrl) : (memref<1024xi32, 6>, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A\00"
 @.mg_init_tail1 = private unnamed_addr constant [900 x i8] c"      %ci0 = arith.constant 0 : index\0A      %ci1 = arith.constant 1 : index\0A      %ci2 = arith.constant 2 : index\0A      %ci4 = arith.constant 4 : index\0A      %ci6 = arith.constant 6 : index\0A      %ci7 = arith.constant 7 : index\0A      %c1_32 = arith.constant 1 : i32\0A      %c63 = arith.constant 127 : i32\0A      %c64 = arith.constant 128 : i32\0A      %icnt = memref.load %ctrl[%ci1] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci0] : memref<?xi32>\0A      memref.store %c0_32, %ctrl[%ci1] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci2] : memref<?xi32>\0A      memref.store %icnt, %ctrl[%ci4] : memref<?xi32>\0A      memref.store %c1_32, %ctrl[%ci6] : memref<?xi32>\0A      %ierr = memref.load %ctrl[%ci7] : memref<?xi32>\0A      %inoerr = arith.cmpi eq, %ierr, %c0_32 : i32\0A      %ipos = arith.cmpi sgt, %icnt, %c0_32 : i32\0A      %igo0 = arith.andi %inoerr, %ipos : i1\0A      %md_lim = arith.constant \00"
 @.mg_init_tail2 = private unnamed_addr constant [532 x i8] c" : i32\0A      %md_z = arith.cmpi eq, %md_lim, %c0_32 : i32\0A      %md_gt = arith.cmpi sgt, %md_lim, %c1_32 : i32\0A      %md_ok = arith.ori %md_z, %md_gt : i1\0A      %igo = arith.andi %igo0, %md_ok : i1\0A      %ip63 = arith.addi %icnt, %c63 : i32\0A      %iwgs = arith.divsi %ip63, %c64 : i32\0A      %igx = arith.select %igo, %iwgs, %c0_32 : i32\0A      memref.store %igx, %indirect[%ci0] : memref<?xi32>\0A      memref.store %c1_32, %indirect[%ci1] : memref<?xi32>\0A      memref.store %c1_32, %indirect[%ci2] : memref<?xi32>\0A      return\0A    }\0A\00"
 
-; @bfs_step_ab / @bfs_step_ba templates
+; @bfs_step_ab template (reused for BOTH directions via descriptor-set ping-pong!)
 @.mg_bfs_ab_h = private unnamed_addr constant [587 x i8] c"    func.func @bfs_step_ab(\0A      %front_in: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_out: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [128, 1, 1]>} {\0A\00"
 @.mg_bfs_ba_h = private unnamed_addr constant [587 x i8] c"    func.func @bfs_step_ba(\0A      %front_out: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>},\0A      %front_in: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>},\0A      %visited: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 2)>},\0A      %ctrl: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 3)>},\0A      %indirect: memref<?xi32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 4)>}\0A    ) attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [128, 1, 1]>} {\0A\00"
-@.mg_bfs_b1 = private unnamed_addr constant [508 x i8] c"      %bx = gpu.block_id x\0A      %tx = gpu.thread_id x\0A      %bd = gpu.block_dim x\0A      %gm = arith.muli %bx, %bd : index\0A      %gid = arith.addi %gm, %tx : index\0A      %c0_i = arith.constant 0 : index\0A      %c1_i = arith.constant 1 : index\0A      %flen32 = memref.load %ctrl[%c0_i] : memref<?xi32>\0A      %flen = arith.index_cast %flen32 : i32 to index\0A      %inb = arith.cmpi ult, %gid, %flen : index\0A      scf.if %inb {\0A        %scratch = memref.alloca() : memref<768xi32, 6>\0A        %pw = arith.constant \00"
-@.mg_bfs_b2 = private unnamed_addr constant [509 x i8] c" : index\0A        %fbase = arith.muli %gid, %pw : index\0A        scf.for %wi = %c0_i to %pw step %c1_i {\0A          %fi = arith.addi %fbase, %wi : index\0A          %wv = memref.load %front_in[%fi] : memref<?xi32>\0A          memref.store %wv, %scratch[%wi] : memref<768xi32, 6>\0A        }\0A        %c0_32 = arith.constant 0 : i32\0A        %lg_idx = arith.constant 767 : index\0A        memref.store %c0_32, %scratch[%lg_idx] : memref<768xi32, 6>\0A        %c0_64 = arith.constant 0 : i64\0A        %csb_64 = arith.constant \00"
-@.mg_bfs_b3 = private unnamed_addr constant [247 x i8] c" : i64\0A        func.call @aot_next_gpu(%scratch, %c0_64, %csb_64, %front_out, %visited, %ctrl) : (memref<768xi32, 6>, i64, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A        %lgen = memref.load %scratch[%lg_idx] : memref<768xi32, 6>\0A\00"
+@.mg_bfs_b1 = private unnamed_addr constant [509 x i8] c"      %bx = gpu.block_id x\0A      %tx = gpu.thread_id x\0A      %bd = gpu.block_dim x\0A      %gm = arith.muli %bx, %bd : index\0A      %gid = arith.addi %gm, %tx : index\0A      %c0_i = arith.constant 0 : index\0A      %c1_i = arith.constant 1 : index\0A      %flen32 = memref.load %ctrl[%c0_i] : memref<?xi32>\0A      %flen = arith.index_cast %flen32 : i32 to index\0A      %inb = arith.cmpi ult, %gid, %flen : index\0A      scf.if %inb {\0A        %scratch = memref.alloca() : memref<1024xi32, 6>\0A        %pw = arith.constant \00"
+@.mg_bfs_b2 = private unnamed_addr constant [512 x i8] c" : index\0A        %fbase = arith.muli %gid, %pw : index\0A        scf.for %wi = %c0_i to %pw step %c1_i {\0A          %fi = arith.addi %fbase, %wi : index\0A          %wv = memref.load %front_in[%fi] : memref<?xi32>\0A          memref.store %wv, %scratch[%wi] : memref<1024xi32, 6>\0A        }\0A        %c0_32 = arith.constant 0 : i32\0A        %lg_idx = arith.constant 1023 : index\0A        memref.store %c0_32, %scratch[%lg_idx] : memref<1024xi32, 6>\0A        %c0_64 = arith.constant 0 : i64\0A        %csb_64 = arith.constant \00"
+@.mg_bfs_b3 = private unnamed_addr constant [249 x i8] c" : i64\0A        func.call @aot_next_gpu(%scratch, %c0_64, %csb_64, %front_out, %visited, %ctrl) : (memref<1024xi32, 6>, i64, i64, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> ()\0A        %lgen = memref.load %scratch[%lg_idx] : memref<1024xi32, 6>\0A\00"
 @.mg_bfs_dl = private unnamed_addr constant [258 x i8] c"        %is_dl = arith.cmpi eq, %lgen, %c0_32 : i32\0A        scf.if %is_dl {\0A          %c11 = arith.constant 11 : i32\0A          %ci7 = arith.constant 7 : index\0A          %odl = memref.atomic_rmw maxs %c11, %ctrl[%ci7] : (i32, memref<?xi32>) -> i32\0A        }\0A\00"
 @.mg_bfs_b4 = private unnamed_addr constant [479 x i8] c"        %gpos = arith.cmpi sgt, %lgen, %c0_32 : i32\0A        scf.if %gpos {\0A          %bx32 = arith.index_cast %bx : index to i32\0A          %c3 = arith.constant 3 : i32\0A          %c10 = arith.constant 10 : i32\0A          %bm = arith.andi %bx32, %c3 : i32\0A          %gs32 = arith.addi %bm, %c10 : i32\0A          %gsl = arith.index_cast %gs32 : i32 to index\0A          %go = memref.atomic_rmw addi %lgen, %ctrl[%gsl] : (i32, memref<?xi32>) -> i32\0A        }\0A      }\0A      return\0A    }\0A\00"
 
@@ -8818,31 +8842,59 @@ meta_nl:
 
   ; Partition %scratch (384 words = 1536 B): [0..2*sb) cur/nxt, [2*sb..1024) next, [1024..1280) hash, [1280..1528) invs, word 383 = local_gen
   %p_sc = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 21
-  store i64 2304, ptr %p_sc, align 8
+  store i64 3584, ptr %p_sc, align 8
 
-  ; 1. Emit @aot_hash_raw_gpu(%scratch, %cur: i64) -> i64
+  ; 1. Emit @aot_hash_raw_gpu(%scratch, %cur: i64) -> i64 (4-way ILP mixer, BIT-FOR-BIT identical to CPU @aot_hash_raw!)
   call void @ac_cstr(ptr %cg, ptr @.mg_fn_hraw)
-  %r_h0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  %r_h0_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  %r_h1_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -4658895280553007687)
+  %r_h2_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7723592293110705685)
+  %r_h3_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -8796714831421723037)
   br label %hw_loop
 
 hw_loop:
   %hwi = phi i64 [ 0, %meta_nl ], [ %hwi1, %hw_body ]
-  %r_h = phi i64 [ %r_h0, %meta_nl ], [ %r_h3, %hw_body ]
+  %r_h0 = phi i64 [ %r_h0_0, %meta_nl ], [ %r_h0_n, %hw_body ]
+  %r_h1 = phi i64 [ %r_h1_0, %meta_nl ], [ %r_h1_n, %hw_body ]
+  %r_h2 = phi i64 [ %r_h2_0, %meta_nl ], [ %r_h2_n, %hw_body ]
+  %r_h3 = phi i64 [ %r_h3_0, %meta_nl ], [ %r_h3_n, %hw_body ]
   %hwd = icmp sge i64 %hwi, %nwords64
   br i1 %hwd, label %hw_done, label %hw_body
 hw_body:
   %hwoff = shl i64 %hwi, 3
   %hwp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %hwoff)
   %r_w = call i64 @ac_emit_load_i64(ptr %cg, i64 %hwp)
-  %r_h1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h, i64 %r_w)
-  %r_h2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -4658895280553007687)
-  %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_h2, i64 31)
-  %r_h3 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_sh)
+  %lane = and i64 %hwi, 3
+  %is_l0 = icmp eq i64 %lane, 0
+  %is_l1 = icmp eq i64 %lane, 1
+  %is_l2 = icmp eq i64 %lane, 2
+  %is_l3 = icmp eq i64 %lane, 3
+  %cur_01 = select i1 %is_l1, i64 %r_h1, i64 %r_h0
+  %cur_23 = select i1 %is_l3, i64 %r_h3, i64 %r_h2
+  %is_hi2 = icmp sge i64 %lane, 2
+  %r_cur_h = select i1 %is_hi2, i64 %cur_23, i64 %cur_01
+  %r_hx = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_cur_h, i64 %r_w)
+  %r_hm = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hx, i64 -4658895280553007687)
+  %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_hm, i64 31)
+  %r_hn = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hm, i64 %r_sh)
+  %r_h0_n = select i1 %is_l0, i64 %r_hn, i64 %r_h0
+  %r_h1_n = select i1 %is_l1, i64 %r_hn, i64 %r_h1
+  %r_h2_n = select i1 %is_l2, i64 %r_hn, i64 %r_h2
+  %r_h3_n = select i1 %is_l3, i64 %r_hn, i64 %r_h3
   %hwi1 = add i64 %hwi, 1
   br label %hw_loop
 hw_done:
+  %r_f01_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -7723592293110705685)
+  %r_f01 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h0, i64 %r_f01_m)
+  %r_f23_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h3, i64 -8796714831421723037)
+  %r_f23 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_f23_m)
+  %r_f23_s = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_f23, i64 -7046029254386353131)
+  %r_hf0 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_f01, i64 %r_f23_s)
+  %r_hf1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hf0, i64 -4658895280553007687)
+  %r_hf2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_hf1, i64 31)
+  %r_hf = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hf1, i64 %r_hf2)
   call void @ac_cstr(ptr %cg, ptr @.mg_ret_i64)
-  call void @ac_reg(ptr %cg, i64 %r_h)
+  call void @ac_reg(ptr %cg, i64 %r_hf)
   call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
   call void @ac_cstr(ptr %cg, ptr @.mg_fn_end)
 
@@ -8936,7 +8988,7 @@ sym_ret:
 emit_invs:
   %p_cr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14
   store i64 -1, ptr %p_cr, align 8
-  store i64 2560, ptr %p_sc, align 8
+  store i64 %state_bytes, ptr %p_sc, align 8
   %sc_inv_base = load i64, ptr %p_sc, align 8
   call void @ac_cstr(ptr %cg, ptr @.mg_fn_invs)
   br label %iv_loop
@@ -8988,6 +9040,8 @@ iv_pass:
 emit_emit_fn:
   ; 4. Emit @aot_emit_gpu(%scratch, %nxt, %front_out, %visited, %ctrl) — invariants checked ONCE at pop!
   call void @ac_cstr(ptr %cg, ptr @.mg_emit_a)
+  call void @ac_i64(ptr %cg, i64 %packed_words)
+  call void @ac_cstr(ptr %cg, ptr @.mg_emit_ooc2)
   call void @ac_i64(ptr %cg, i64 %hmask)
   call void @ac_cstr(ptr %cg, ptr @.mg_emit_b)
   call void @ac_cstr(ptr %cg, ptr @.mg_emit_c1)
@@ -9107,31 +9161,8 @@ ab_dl:
 ab_end:
   call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b4)
 
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_ba_h)
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b1)
-  call void @ac_i64(ptr %cg, i64 %packed_words)
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b2)
-  call void @ac_i64(ptr %cg, i64 %state_bytes)
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b3)
-  br i1 %has_inv_b, label %ba_inv, label %ba_inv_d
-ba_inv:
-  call void @ac_cstr(ptr %cg, ptr @.mg_call_inv)
-  br label %ba_inv_d
-ba_inv_d:
-  br i1 %cdl_b, label %ba_dl, label %ba_end
-ba_dl:
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_dl)
-  br label %ba_end
-ba_end:
-  call void @ac_cstr(ptr %cg, ptr @.mg_bfs_b4)
-
-  ; 8. Emit @prepare_next_ab and @prepare_next_ba
+  ; 8. Emit @prepare_next_ab (single_step=1: runner ping-pongs descriptor sets ds_ab/ds_ba -> 2x smaller SPIR-V!)
   call void @ac_cstr(ptr %cg, ptr @.mg_prep_ab_h)
-  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b1)
-  call void @ac_i64(ptr %cg, i64 %max_depth)
-  call void @ac_cstr(ptr %cg, ptr @.mg_prep_b2)
-
-  call void @ac_cstr(ptr %cg, ptr @.mg_prep_ba_h)
   call void @ac_cstr(ptr %cg, ptr @.mg_prep_b1)
   call void @ac_i64(ptr %cg, i64 %max_depth)
   call void @ac_cstr(ptr %cg, ptr @.mg_prep_b2)
