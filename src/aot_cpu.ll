@@ -6932,6 +6932,120 @@ ret_all:
   ret i64 -1
 }
 
+; Static check: does %AotType contain any model value / model-indexed key?
+; Symmetry-invariant variables (returns false) are skipped on every permutation!
+define internal i1 @ac_type_has_model(ptr %ty) {
+entry:
+  %is_null = icmp eq ptr %ty, null
+  br i1 %is_null, label %ret_f, label %chk
+chk:
+  %k = load i32, ptr %ty, align 4
+  %is_m = icmp eq i32 %k, 3
+  br i1 %is_m, label %ret_t, label %chk_bs
+chk_bs:
+  ; TY_BITSET (4): keys (field 6) != null means model domain
+  %is_bs = icmp eq i32 %k, 4
+  br i1 %is_bs, label %do_bs, label %chk_rec
+do_bs:
+  %kp = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 6
+  %kv = load ptr, ptr %kp, align 8
+  %k_nn = icmp ne ptr %kv, null
+  ret i1 %k_nn
+chk_rec:
+  ; TY_RECORD (5): sub (field 5) is %AotField[] of length count (field 7)
+  %is_rec = icmp eq i32 %k, 5
+  br i1 %is_rec, label %do_rec, label %chk_fn
+do_rec:
+  %fnp = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 7
+  %fn = load i64, ptr %fnp, align 8
+  %fap = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 5
+  %farr = load ptr, ptr %fap, align 8
+  br label %rloop
+rloop:
+  %ri = phi i64 [ 0, %do_rec ], [ %ri1, %rnext ]
+  %rd = icmp sge i64 %ri, %fn
+  br i1 %rd, label %ret_f, label %rbody
+rbody:
+  %rfp = getelementptr inbounds %AotField, ptr %farr, i64 %ri, i32 2
+  %rft = load ptr, ptr %rfp, align 8
+  %rh = call i1 @ac_type_has_model(ptr %rft)
+  br i1 %rh, label %ret_t, label %rnext
+rnext:
+  %ri1 = add i64 %ri, 1
+  br label %rloop
+chk_fn:
+  ; TY_FUNC (6) / TY_DYN_FUNC (8): keys != null OR sub has model
+  %is_fn = icmp eq i32 %k, 6
+  %is_df = icmp eq i32 %k, 8
+  %is_f = or i1 %is_fn, %is_df
+  br i1 %is_f, label %do_fn, label %chk_sq
+do_fn:
+  %fkp = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 6
+  %fkv = load ptr, ptr %fkp, align 8
+  %fk_nn = icmp ne ptr %fkv, null
+  br i1 %fk_nn, label %ret_t, label %do_sub
+chk_sq:
+  %is_sq = icmp eq i32 %k, 7
+  br i1 %is_sq, label %do_sub, label %ret_f
+do_sub:
+  %sp = getelementptr inbounds %AotType, ptr %ty, i32 0, i32 5
+  %st = load ptr, ptr %sp, align 8
+  %sh = call i1 @ac_type_has_model(ptr %st)
+  ret i1 %sh
+ret_t:
+  ret i1 true
+ret_f:
+  ret i1 false
+}
+
+; Recursively emit top-level Next disjuncts (AST_DISJ_LIST=14 or AST_BINOP BOP_OR=2)
+; with per-disjunct static write-set dirty_mask for incremental invariant checking!
+define internal void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %node) {
+entry:
+  %nk = load i32, ptr %node, align 4
+  %is_dl = icmp eq i32 %nk, 14
+  br i1 %is_dl, label %do_dl, label %chk_or
+do_dl:
+  %itp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %its = load ptr, ptr %itp, align 8
+  %cntp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %cnt = load i64, ptr %cntp, align 8
+  br label %dl_loop
+dl_loop:
+  %di = phi i64 [ 0, %do_dl ], [ %di1, %dl_body ]
+  %dd = icmp sge i64 %di, %cnt
+  br i1 %dd, label %ret_end, label %dl_body
+dl_body:
+  %dp = getelementptr inbounds ptr, ptr %its, i64 %di
+  %dn = load ptr, ptr %dp, align 8
+  call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %dn)
+  %di1 = add i64 %di, 1
+  br label %dl_loop
+chk_or:
+  %is_bin = icmp eq i32 %nk, 10
+  br i1 %is_bin, label %chk_or_op, label %emit_leaf
+chk_or_op:
+  %opp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %op = load i32, ptr %opp, align 4
+  %is_or = icmp eq i32 %op, 2
+  br i1 %is_or, label %do_or, label %emit_leaf
+do_or:
+  %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %c0p, align 8
+  %c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %c1p, align 8
+  call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %c0)
+  call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %c1)
+  ret void
+emit_leaf:
+  %wmask = call i64 @ac_ast_var_writes(ptr %mod, ptr %node, i32 0)
+  call void @ac_emit_set_dmask(ptr %cg, i64 %wmask)
+  call void @ac_compile_action(ptr %cg, ptr null, ptr %node)
+  ret void
+ret_end:
+  ret void
+}
+
 ; Emit @aot_set_dirty_mask(ptr %ctx, i64 <mask>)
 define internal void @ac_emit_set_dmask(ptr %cg, i64 %mask) {
 entry:
@@ -7383,11 +7497,13 @@ eif_body:
 eif_done:
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
 
-  ; 5. Emit @aot_hash_raw(ptr %st) + @aot_hash_state(ptr %cur) (2-way ILP parallel mixer + symmetry!)
+  ; 5. Emit @aot_hash_raw(ptr %st) + @aot_hash_state(ptr %cur) (4-way ILP parallel mixer + symmetry!)
   call void @ac_cstr(ptr %cg, ptr @.s_hraw1)
   %nwords = lshr i64 %state_bytes, 3
-  %r_hA0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
-  %r_hB0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -4658895280553007687)
+  %r_h0_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7046029254386353131)
+  %r_h1_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -4658895280553007687)
+  %r_h2_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -7723592293110705685)
+  %r_h3_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 -8796714831421723037)
   %st_reg = call i64 @ac_new_reg(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_sp2)
   call void @ac_reg(ptr %cg, i64 %st_reg)
@@ -7401,8 +7517,10 @@ eif_done:
 
 hw_loop:
   %hwi = phi i64 [ 0, %eif_done ], [ %hwi1, %hw_body ]
-  %r_hA = phi i64 [ %r_hA0, %eif_done ], [ %r_hA_n, %hw_body ]
-  %r_hB = phi i64 [ %r_hB0, %eif_done ], [ %r_hB_n, %hw_body ]
+  %r_h0 = phi i64 [ %r_h0_0, %eif_done ], [ %r_h0_n, %hw_body ]
+  %r_h1 = phi i64 [ %r_h1_0, %eif_done ], [ %r_h1_n, %hw_body ]
+  %r_h2 = phi i64 [ %r_h2_0, %eif_done ], [ %r_h2_n, %hw_body ]
+  %r_h3 = phi i64 [ %r_h3_0, %eif_done ], [ %r_h3_n, %hw_body ]
   %hwd = icmp sge i64 %hwi, %nwords
   br i1 %hwd, label %hw_done, label %hw_body
 
@@ -7410,21 +7528,33 @@ hw_body:
   %hwoff = shl i64 %hwi, 3
   %hwp = call i64 @ac_emit_gep_off(ptr %cg, i64 %st_reg, i64 %hwoff)
   %r_w = call i64 @ac_emit_load_i64(ptr %cg, i64 %hwp)
-  %hw_odd = and i64 %hwi, 1
-  %is_odd = icmp ne i64 %hw_odd, 0
-  %r_cur_h = select i1 %is_odd, i64 %r_hB, i64 %r_hA
-  %r_h1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_cur_h, i64 %r_w)
-  %r_h2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -4658895280553007687)
-  %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_h2, i64 31)
-  %r_h3 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_sh)
-  %r_hA_n = select i1 %is_odd, i64 %r_hA, i64 %r_h3
-  %r_hB_n = select i1 %is_odd, i64 %r_h3, i64 %r_hB
+  %lane = and i64 %hwi, 3
+  %is_l0 = icmp eq i64 %lane, 0
+  %is_l1 = icmp eq i64 %lane, 1
+  %is_l2 = icmp eq i64 %lane, 2
+  %is_l3 = icmp eq i64 %lane, 3
+  %cur_01 = select i1 %is_l1, i64 %r_h1, i64 %r_h0
+  %cur_23 = select i1 %is_l3, i64 %r_h3, i64 %r_h2
+  %is_hi2 = icmp sge i64 %lane, 2
+  %r_cur_h = select i1 %is_hi2, i64 %cur_23, i64 %cur_01
+  %r_hx = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_cur_h, i64 %r_w)
+  %r_hm = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hx, i64 -4658895280553007687)
+  %r_sh = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_hm, i64 31)
+  %r_hn = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hm, i64 %r_sh)
+  %r_h0_n = select i1 %is_l0, i64 %r_hn, i64 %r_h0
+  %r_h1_n = select i1 %is_l1, i64 %r_hn, i64 %r_h1
+  %r_h2_n = select i1 %is_l2, i64 %r_hn, i64 %r_h2
+  %r_h3_n = select i1 %is_l3, i64 %r_hn, i64 %r_h3
   %hwi1 = add i64 %hwi, 1
   br label %hw_loop
 
 hw_done:
-  %r_hb_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hB, i64 -7723592293110705685)
-  %r_hf0 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hA, i64 %r_hb_m)
+  %r_f01_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h1, i64 -7723592293110705685)
+  %r_f01 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h0, i64 %r_f01_m)
+  %r_f23_m = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_h3, i64 -8796714831421723037)
+  %r_f23 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_h2, i64 %r_f23_m)
+  %r_f23_s = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_f23, i64 -7046029254386353131)
+  %r_hf0 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_f01, i64 %r_f23_s)
   %r_hf1 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_hf0, i64 -4658895280553007687)
   %r_hf2 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_lshr, i64 %r_hf1, i64 31)
   %r_hf = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %r_hf1, i64 %r_hf2)
@@ -7470,18 +7600,26 @@ sp_pbody:
   br label %pv_loop
 
 pv_loop:
-  %pvi = phi i64 [ 0, %sp_pbody ], [ %pvi1, %pv_body ]
+  %pvi = phi i64 [ 0, %sp_pbody ], [ %pvi1, %pv_next ]
   %pvd = icmp sge i64 %pvi, %nv64
   br i1 %pvd, label %pv_hash, label %pv_body
 
 pv_body:
   %pvtp = getelementptr inbounds ptr, ptr %vt, i64 %pvi
   %pvty = load ptr, ptr %pvtp, align 8
+  ; Symmetry-invariant split (Item #7): skip permuting variables with no model values!
+  %pv_has_m = call i1 @ac_type_has_model(ptr %pvty)
+  br i1 %pv_has_m, label %pv_do_perm, label %pv_next
+
+pv_do_perm:
   %pvop = getelementptr inbounds i64, ptr %vo, i64 %pvi
   %pvoff = load i64, ptr %pvop, align 8
   %ps = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %pvoff)
   %pd2 = call i64 @ac_emit_gep_off(ptr %cg, i64 %r_ptmp, i64 %pvoff)
   call void @ac_emit_permute_type(ptr %cg, ptr %pvty, i64 %ps, i64 %pd2, ptr %plut)
+  br label %pv_next
+
+pv_next:
   %pvi1 = add i64 %pvi, 1
   br label %pv_loop
 
@@ -7658,33 +7796,7 @@ ci_done:
   call void @ac_i64(ptr %cg, i64 %state_bytes)
   call void @ac_cstr(ptr %cg, ptr @.s_exp_nxt2)
   call void @ac_emit_memcpy(ptr %cg, i64 -2, i64 -1, i64 %state_bytes)
-  ; If top-level Next is AST_DISJ_LIST (14), emit per-disjunct static write-set dirty_mask!
-  %nk = load i32, ptr %next_node, align 4
-  %nk_dl = icmp eq i32 %nk, 14
-  br i1 %nk_dl, label %exp_disj_top, label %exp_single_top
-exp_disj_top:
-  %nd_itp = getelementptr inbounds %AstNode, ptr %next_node, i32 0, i32 8
-  %nd_its = load ptr, ptr %nd_itp, align 8
-  %nd_cntp = getelementptr inbounds %AstNode, ptr %next_node, i32 0, i32 9
-  %nd_cnt = load i64, ptr %nd_cntp, align 8
-  br label %exp_dl_loop
-exp_dl_loop:
-  %edi = phi i64 [ 0, %exp_disj_top ], [ %edi1, %exp_dl_body ]
-  %edd = icmp sge i64 %edi, %nd_cnt
-  br i1 %edd, label %exp_done_body, label %exp_dl_body
-exp_dl_body:
-  %edp = getelementptr inbounds ptr, ptr %nd_its, i64 %edi
-  %edn = load ptr, ptr %edp, align 8
-  %wmask = call i64 @ac_ast_var_writes(ptr %mod, ptr %edn, i32 0)
-  call void @ac_emit_set_dmask(ptr %cg, i64 %wmask)
-  call void @ac_compile_action(ptr %cg, ptr null, ptr %edn)
-  %edi1 = add i64 %edi, 1
-  br label %exp_dl_loop
-exp_single_top:
-  call void @ac_emit_set_dmask(ptr %cg, i64 -1)
-  call void @ac_compile_action(ptr %cg, ptr null, ptr %next_node)
-  br label %exp_done_body
-exp_done_body:
+  call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %next_node)
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
 
   %f_fin = call i1 @ac_failed(ptr %cg)
@@ -7845,7 +7957,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot3_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot4_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"

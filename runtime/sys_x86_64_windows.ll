@@ -296,6 +296,11 @@ entry:
   ret i32 0
 }
 
+define i32 @sys_madvise_hugepage(ptr %addr, i64 %len) {
+entry:
+  ret i32 0
+}
+
 ; Win32 has no POSIX fork; return -1 so checker stays in single-worker fast path.
 define i32 @sys_fork() {
 entry:

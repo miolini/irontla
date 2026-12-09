@@ -5,7 +5,7 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.3.0-0ea5e9?style=for-the-badge" alt="Version v0.3.0" />
+  <img src="https://img.shields.io/badge/version-v0.4.0-0ea5e9?style=for-the-badge" alt="Version v0.4.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-559_KB_LTO-22c55e?style=for-the-badge" alt="559 KB binary" />
@@ -19,7 +19,7 @@
 
 <p>
   <strong>An end-to-end, drop-in replacement for TLA+ / TLC written purely in <code>no_std</code> LLVM IR (<code>.ll</code>) — with portable MLIR GPU acceleration</strong><br />
-  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 108,031 lines of hand-written modern LLVM IR across 24 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native 100B+ CPU AOT + Portable MLIR GPU)
+  Zero C &bull; Zero Rust &bull; Zero libc/CRT calls in <code>irontla</code> &bull; 108,455 lines of hand-written modern LLVM IR across 24 <code>.ll</code> modules (TLC + SANY + PlusCal + TLATeX + REPL + Native 100B+ CPU AOT + Portable MLIR GPU)
 </p>
 
 <p>
@@ -97,13 +97,15 @@ On Jack Vanlightly's real-world [`AtomicLog.tla`](https://github.com/Vanlightly/
 | `SingletonDrive` (`-deadlock`, depth 20) | `1,554,534` | 12T Warm | `0.11s` | **`0.09s`** (`81ms` search) | **1.22× faster** |
 | `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Cold | `4.37s` | **`3.41s`** (`2.73s` search, `108.5M st/s`) | **1.28× faster** |
 | `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm | `4.82s` | **`2.73s`** (`2.70s` search, `109.5M st/s`) | **1.77× faster** |
-| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (`--compact --fp-bits 28 --shards 8`) | `4.82s` | **`1.75s`** (**`1.72s`** search, **`172.0M st/s`**, `1.58 GB` RSS) | **2.75× faster** |
-| `QuorumDriveTree` (`-deadlock`, zero-flag default) | `65,606,927` | Auto-adaptive (no flags!) | `4.82s` | **`2.50s`** search (**`118.4M st/s`**, auto 12T + AOT) | **1.93× faster** |
+| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (`--compact --fp-bits 27`, auto 8 shards) | `4.82s` | **`1.68s`** (**`1.617s`** search, **`182.9M st/s`**, 0 collisions) | **2.87× faster** |
+| `QuorumDriveTree` (`-deadlock`, depth 29) | `65,606,927` | 12T Warm (`--compact --compact-bits 16 --fp-bits 27`) | `4.82s` | **`1.60s`** (**`1.538s`** search, **`192.3M st/s`**, `256 MB` table) | **3.01× faster** |
+| `QuorumDriveTree` (`-deadlock`, zero-flag default) | `65,606,927` | Auto-adaptive (no flags!) | `4.82s` | **`2.81s`** search (**`105.3M st/s`**, auto 12T + AOT) | **1.72× faster** |
+| `SingletonDrive` (`--disk-dedup`, 64-part parallel) | `1,554,534` | 12T External Disk Dedup (buffered + parallel merge) | — | **`1.135s`** search (**9.36× faster** than `v0.3.0`'s `10.62s`) | **100B+ ready** |
 | `SingletonDrive` (`--gpu`, Metal/MoltenVK) | `1,554,534` | GPU Warm (19-core M2 Pro) | `0.11s` (12T CPU) | **`0.125s`** (**`68.1 ms`** kernel, `60.0M st/s`) | **1.6× faster kernel** |
-| `QuorumDriveTree` (`--gpu`, Metal/MoltenVK) | `65,606,927` | GPU Warm (19-core M2 Pro) | `4.82s` (12T CPU) | **`2.96s`** (**`2.87s`** kernel, **`103.1M st/s`**) | **1.63× faster** |
-| **`Grid1B` (1.00 Billion distinct, `3.00B` gen)** | **`1,000,000,000`** | **12T (`--compact --fp-bits 31 --shards 8`)** | — | **`17.44s`** (**`16.90s`** search, **`177.4M st/s`**, `8.63 GB` RSS) | **8.63 B/state, 0 swaps** |
+| `QuorumDriveTree` (`--gpu`, Metal/MoltenVK) | `65,606,927` | GPU Warm (19-core M2 Pro) | `4.82s` (12T CPU) | **`3.29s`** kernel (**`89.9M st/s`**, exact `65,606,927` parity) | **1.47× faster** |
+| **`Grid1B` (1.00 Billion distinct, `3.00B` gen)** | **`1,000,000,000`** | **12T (`--compact --fp-bits 31`, auto 8 shards)** | — | **`20.81s`** (**`20.25s`** search, **`148.0M st/s`**, `8.04 GiB` RSS) | **8.63 B/state, 0 swaps** |
 
-*Also verified with 100% exact invariant/state parity on `AtomicLog_B1.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `54ms`, `677,747` distinct), `AtomicLog_B3.cfg` (`AL_CheckTailPrefixIsWritten` violated in `11ms`, `20,394` distinct), `AtomicLog_B4.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `9ms`, `50,179` distinct), `AtomicLog_2.5B.cfg` (`287.6M` gen / `68.4M` distinct at `-depth 15` in `5.63s`), and `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `60.0M` gen / `12.0M` distinct at `-depth 15` in `1.61s`).*
+*Also verified with 100% exact invariant/state parity on `AtomicLog_B1.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `54ms`, `677,747` distinct), `AtomicLog_B3.cfg` (`AL_CheckTailPrefixIsWritten` violated in `11ms`, `20,394` distinct), `AtomicLog_B4.cfg` (`AL_CheckTailIncludesCompletedAppends` violated in `9ms`, `50,179` distinct), `AtomicLog_2.5B.cfg` (`SYMMETRY Symmetry`, `195.2M` gen / `44.23M` distinct at `-depth 15` in **`1.86s` / `104.9M st/s`**; exact `--no-aot` parity verified at depth 8 and 10), and `AtomicLog_13B.cfg` (`QuorumOverStrippedDriveTree`, `4.70M` gen / `1.005M` distinct at `-depth 12` in **`139ms`**).*
 
 > **Takeaways & Footprint:**
 > - **12 Golden Specs:** **146.0 ms** total vs `warpspec 0.2.1` **2,816.7 ms** cold (**19.3×** faster) and **999.9 ms** warm (**6.8×** total, **3.3×** median; `simplified_paxos`: **11.9×** faster, **38.5×** lower RSS), and vs Java TLC **9,524.2 ms** (**65.2×** overall, **97.4×** median, **63.3×** lower RSS).
@@ -161,7 +163,7 @@ Specs outside this subset automatically fall back to the `no_std` CPU checker un
 | Subsystem | Design |
 | :--- | :--- |
 | **Whole-Program LLVM LTO** | `llvm-link` → `opt -passes='internalize,default<O3>'` → `llc -O3` (NEON / AVX2+BMI2+POPCNT / RV64GC+Zba+Zbb+V) → `no_std` link (**0 undefined libc/CRT symbols** across all 6 targets, incl. Win64 COFF `kernel32`-only). |
-| **Native Packed-State CPU AOT & 100B+ Scale Engine** | Auto-adaptive defaults (automatic AOT promotion at `4,096` states + auto-detected host CPUs up to 128 threads + `@sys_total_ram()` memory sizing) with 2-pass `@llvm.prefetch` 32-entry batched probing, 2-way ILP parallel hashing, static incremental invariant checking (`@aot_check_invariants_mask`), `--compact-bits 16|24|32|64` (incl. 64B cache-line-bucketed 24-bit tags), NUMA/multi-CCD `--shards <K>`, **100B+ level-synchronous 64-partition external-memory disk dedup (`--disk-dedup <dir>`) + RAM hot-cache front-end (`--cache-mb <M>`)**, AOT `-checkpoint`/`-recover`, immediate `madvise(MADV_DONTNEED)` reclamation, and live 2s progress — reaching **`172.0M st/s`** on `AtomicLog` `65.6M` (`1.72s`) and **`177.4M st/s`** to full completion on **`1,000,000,000` distinct states** (`16.90s`, `8.63 GB` RSS, `0` swaps). |
+| **Native Packed-State CPU AOT & 100B+ Scale Engine** | Auto-adaptive defaults (automatic AOT promotion at `4,096` states + auto-detected host CPUs up to 128 threads + `@sys_total_ram()` memory sizing + automatic 8B→4B in-place compact rehash above 50% RAM + auto-sharding `min(16, pow2(nw))`) with SIMD `@llvm.memcpy`, 2-pass `@llvm.prefetch` 64-entry batched probing, 4-way ILP parallel hashing, dynamic work-stealing chunking (`256..2048`), OS Transparent Huge Pages (`MADV_HUGEPAGE` on Linux), symmetry-invariant variable skipping (`@ac_type_has_model`), recursive `AST_DISJ_LIST`/`BOP_OR` static incremental invariant checking (`@aot_check_invariants_mask`), `--compact-bits 16|24|32|64` (incl. 64B cache-line-bucketed 24-bit tags), **parallel buffered 64-partition external-memory disk dedup (`--disk-dedup <dir>`) + RAM hot-cache (`--cache-mb <M>`)**, AOT `-checkpoint`/`-recover`, immediate `madvise(MADV_DONTNEED)` reclamation, and live 2s progress — reaching **`182.9M st/s`** (`1.617s`, exact) / **`192.3M st/s`** (`1.538s`, 16-bit) on `AtomicLog` `65.6M` and **`148.0M st/s`** to full completion on **`1,000,000,000` distinct states** (`20.25s`, `8.04 GiB` RSS, `0` swaps). |
 | **16-Way SIMD SwissTable** | 1-byte control metadata probed 16 slots at a time via `<16 x i8>` SIMD (`87.5%` load factor: NEON on arm64, AVX2 `vpmovmskb` on x86_64, RVV `vmseq.vx` on riscv64) with `@llvm.prefetch.p0` 8 entries ahead. |
 | **Load-Time Bytecode VM** | Compiles hot predicates, guards, and `\A`/`\E` quantifiers (`BC_FORALL`/`BC_EXISTS`, `BC_LOAD_LOCAL_FIELD`) into compact linear bytecode over a flat `sym_id`-indexed local register file. |
 | **Zero-Copy Streaming BFS & DFID** | `@eval_next_cb` mutates a stack-allocated working `%State` with undo-save and streams candidates straight into `%FpSet`, plus `-dfid <N>`, true mid-BFS binary `-checkpoint`/`-recover` (full `%FpSet` + frontier `%Val` codec), and `-disktrace <path>` `mmap` trace store. |

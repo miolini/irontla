@@ -192,6 +192,17 @@ entry:
   ret i32 %ret
 }
 
+; SYS_madvise = 233, MADV_HUGEPAGE = 14 (2MB transparent hugepages)
+define i32 @sys_madvise_hugepage(ptr %addr, i64 %len) {
+entry:
+  %ret64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},~{memory}"
+    (i64 233, ptr %addr, i64 %len, i64 14)
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; SYS_ftruncate = 46
 define i32 @sys_ftruncate(i32 %fd, i64 %len) {
 entry:

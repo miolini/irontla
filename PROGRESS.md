@@ -1,6 +1,44 @@
 # IronTLA Progress
 
-Current version: `v0.3.0` (updated December 8, 2026).
+Current version: `v0.4.0` (updated December 8, 2026).
+
+## `v0.4.0` — Next-Wave AOT Performance: 4-Way ILP Hashing, SIMD State Copies, 64-Entry Prefetch Batching, Dynamic Chunking, Parallel Buffered `--disk-dedup` (9.36× Faster), Symmetry-Invariant Variable Skip, Auto-Sharding, Auto-Compact Rehash & Linux Huge Pages (December 8, 2026)
+
+Implemented the next 10 performance & ultra-scale upgrades in 100% pure `no_std` LLVM IR (`runtime/sys_*.ll`, `runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **OS Transparent Huge Pages (`@sys_madvise_hugepage` across all 5 `runtime/sys_*.ll` backends):**
+   - Calls `madvise(MADV_HUGEPAGE=14)` on Linux (`x86_64`, `riscv64`) for all large fingerprint slabs, shards, and frontiers; safe no-op on Darwin & Windows (avoiding macOS `MADV_WILLNEED` eager faulting on 256 GiB virtual slabs).
+2. **Parallel Buffered 64-Partition `--disk-dedup` (`runtime/aot_bfs_runtime.ll`):**
+   - Added lazy per-worker 64 KB partition write buffers (`@g_dd_wbuf_p`, `1 KB/partition`, `@aot_dd_flush_part`, `@aot_dd_flush_all_wbufs`) to coalesce sequential `sys_write` calls.
+   - Added parallel level-end merge (`cmd = 4`, `@aot_worker_dd_merge`) stealing partition IDs `0..63` across all workers with `@g_dd_fcnt` in `MAP_SHARED`.
+   - **Result:** `AtomicLog` `SingletonDrive` (`1,554,534` distinct, `4,085,141` gen, 12 workers) dropped from `10.62s` (`v0.3.0`) to **`1.135s`** — a **9.36× speedup** with exact 0-collision parity.
+3. **SIMD `@llvm.memcpy`, 64-Entry Prefetch Batching, Dynamic Chunking, Auto-Sharding & Auto-Compact Rehash (`runtime/aot_bfs_runtime.ll`):**
+   - Replaced scalar `@rt_memcpy` on state copies with `@llvm.memcpy.p0.p0.i64` (vectorized NEON/AVX2 copies).
+   - Upgraded L1 candidate prefetch batch from `32` to `64` entries.
+   - Added dynamic work-stealing chunk sizing `clamp(clen / (nw * 64), 256, 2048)` in `%AotCtrl` field 22.
+   - Enabled automatic sharding (`min(16, pow2(nw))`) for fixed/compact tables on `nw >= 8` hosts when `--shards` is omitted.
+   - Added automatic in-place 8B → 4B parallel compact rehash (`cmd = 5`, `@aot_worker_compact_rehash`) when dynamic 64-bit tables exceed 50% of `@sys_total_ram()`.
+4. **4-Way ILP Hashing, Recursive Disjunct Dirty-Mask Analysis & Symmetry-Invariant Variable Skip (`src/aot_cpu.ll`):**
+   - Upgraded `@aot_hash_raw` to 4-way ILP parallel word mixing.
+   - Added recursive `@ac_emit_next_disj` supporting both `AST_DISJ_LIST (14)` and `AST_BINOP(BOP_OR=2)` for per-disjunct static write-set `dirty_mask`.
+   - Added `@ac_type_has_model` in `emit_sym_perms` to skip permuting variables containing no model values (verified exact `--no-aot` parity on `AtomicLog_2.5B.cfg` with `SYMMETRY Symmetry`: `18,389` at depth 8, `243,103` at depth 10).
+   - Bumped AOT cache prefix to `/tmp/irontla_aot4_`.
+5. **Measured `v0.4.0` Benchmarks & Parity (Apple M2 Pro, 12-Core, 32 GB RAM):**
+   - **`AtomicLog` `QuorumDriveTree` (`65,606,927` distinct, `295,764,044` gen):**
+     - `--compact --fp-bits 27` (auto 8 shards, 0 collisions): **`1,617 ms`** BFS (`1.68s` E2E, **`182.9M states/s`**) — **2.87× faster** than `warpspec v0.2.1` (`4.82s`), **81× faster** than `v0.1.0` (`131s`).
+     - `--compact --compact-bits 16 --fp-bits 27` (`256 MB` table): **`1,538 ms`** BFS (`1.60s` E2E, **`192.3M states/s`**).
+     - `--compact --compact-bits 24 --fp-bits 27`: **`2,212 ms`** BFS (`133.7M states/s`).
+     - `--gpu` (Metal/MoltenVK): **`3,289.7 ms`** kernel (**`89.91M states/s`**), exact `65,606,927` distinct / `295,764,044` generated parity.
+   - **`AtomicLog_2.5B.cfg` (`-depth 15`, `SYMMETRY Symmetry`, `--compact --fp-bits 27`):** `195,195,470` gen / `44,228,321` distinct in **`1,860 ms`** (**`104.9M states/s`**).
+   - **`AtomicLog_13B.cfg` (`-depth 12`, `QuorumOverStrippedDriveTree`, `--compact --fp-bits 27`):** `4,697,287` gen / `1,005,292` distinct in **`139 ms`** (`33.8M states/s`).
+   - **`Grid1B` (`1,000,000,000` distinct, `2,997,000,001` gen, `--compact --fp-bits 31`, auto 8 shards):** **`20,253 ms`** BFS (`20.81s` E2E, **`148.0M states/s`**), `8.04 GiB` peak RSS, exact `1,000,000,000` distinct count (0 collisions).
+   - **`SingletonDrive` (`--disk-dedup`, 12 workers):** **`1,135 ms`** BFS (`2.51s` E2E), exact `1,554,534` distinct / `4,085,141` gen (**9.36× faster** than `v0.3.0`).
+6. **Full Verification Suite:**
+   - `make check-version`: `v0.4.0` synced across `VERSION`, `src/main.ll`, and `README.md`.
+   - `make verify-ir`: **24/24** `.ll` modules verified.
+   - `make test-runtime`: **ALL RUNTIME TESTS PASSED** (`cnt=150001`, 0 undefined symbols).
+   - `make all-targets`: **6/6** targets built cleanly (`0` undefined libc/CRT symbols).
+   - `make test-gpu-corpus`: **24 passed, 0 failed** (live GPU==CPU parity).
 
 ## `v0.3.0` — 100B+ Ultra-Scale Engine, Auto-Adaptive Defaults, Batched Prefetch, Sharding, 24-Bit Buckets, Partitioned Disk Dedup, AOT Checkpoint/Resume & Multi-GPU Selection (December 8, 2026)
 

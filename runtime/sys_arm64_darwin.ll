@@ -142,6 +142,12 @@ entry:
   ret i32 %ret
 }
 
+; Darwin automatically promotes aligned anonymous mappings; do NOT call MADV_WILLNEED (which eagerly faults pages)
+define i32 @sys_madvise_hugepage(ptr %addr, i64 %len) {
+entry:
+  ret i32 0
+}
+
 ; SYS_ftruncate = 201
 define i32 @sys_ftruncate(i32 %fd, i64 %len) {
 entry:

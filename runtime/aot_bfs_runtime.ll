@@ -26,11 +26,14 @@ declare ptr  @aot_inv_name(i32 %idx)
 
 ; LLVM intrinsics
 declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 
 ; Runtime syscalls & helpers
 declare ptr  @sys_mmap_shared(i64)
 declare i32  @sys_munmap(ptr, i64)
 declare i32  @sys_madvise_dontneed(ptr, i64)
+declare i32  @sys_madvise_hugepage(ptr, i64)
 declare i32  @sys_open(ptr, i32, i32)
 declare i32  @sys_close(i32)
 declare i64  @sys_read(i32, ptr, i64)
@@ -76,12 +79,13 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 ; 19: i32 shard_mask     (num_shards - 1; 0 for single slab)
 ; 20: i64 max_dyn_cap    (auto-adapted dynamic growth ceiling)
 ; 21: i64 dd_cache_mask  (RAM hot-cache mask in fp_mode=4)
+; 22: i64 chunk_size     (dynamic work-stealing chunk size: 256..8192)
 %AotCtrl = type {
   i64, i64, i32, i32,
   i64, i64, i64, i64, i64,
   i32, i32, i32, i32, i32, i32,
   i64, i64, i32, i32,
-  i32, i64, i64
+  i32, i64, i64, i64
 }
 
 ; Per-worker stack-allocated context passed to @aot_expand_state / @aot_bfs_emit
@@ -96,14 +100,16 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 ;  8: i64 state_bytes    (@AOT_STATE_BYTES)
 ;  9: i32 cur_has_succ   (1 if current expanded state emitted >= 1 successor)
 ; 10: i32 fp_mode        (0=64b, 1=32b, 2=16b, 3=24b, 4=disk-dedup)
-; 11: ptr cand_fps       ([32 x i64] L1 prefetch batch fingerprints)
-; 12: ptr cand_dmasks    ([32 x i64] L1 prefetch batch dirty masks)
-; 13: ptr cand_sts       (32 * state_bytes L1 prefetch batch states)
-; 14: i64 cand_cnt       (0..32)
+; 11: ptr cand_fps       ([64 x i64] L1 prefetch batch fingerprints)
+; 12: ptr cand_dmasks    ([64 x i64] L1 prefetch batch dirty masks)
+; 13: ptr cand_sts       (64 * state_bytes L1 prefetch batch states)
+; 14: i64 cand_cnt       (0..64)
 ; 15: i64 cur_dmask      (current action disjunct static write-set bitmask)
 ; 16: i32 shard_mask     (num_shards - 1)
 ; 17: i32 _pad
-%AotCtx = type { ptr, ptr, i64, ptr, ptr, i64, i64, i64, i64, i32, i32, ptr, ptr, ptr, i64, i64, i32, i32 }
+; 18: ptr dd_wbuf        (64 * 1024 B worker-local partition write buffers)
+; 19: ptr dd_wlen        ([64 x i32] bytes buffered per partition)
+%AotCtx = type { ptr, ptr, i64, ptr, ptr, i64, i64, i64, i64, i32, i32, ptr, ptr, ptr, i64, i64, i32, i32, ptr, ptr }
 
 ; Global pointers set before fork() so all children inherit identical addresses
 @g_ctrl       = internal global ptr null, align 8
@@ -114,9 +120,11 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_front_b    = internal global ptr null, align 8
 @g_dd_locks   = internal global ptr null, align 8 ; [64 x i32] in MAP_SHARED
 @g_dd_ccnt    = internal global ptr null, align 8 ; [64 x i64] in MAP_SHARED
+@g_dd_fcnt    = internal global ptr null, align 8 ; [64 x i64] in MAP_SHARED (shared across parallel merge workers!)
 @g_dd_cfds    = internal global [64 x i32] zeroinitializer, align 4
 @g_dd_ffds    = internal global [64 x i32] zeroinitializer, align 4
-@g_dd_fcnt    = internal global [64 x i64] zeroinitializer, align 8
+@g_dd_wbuf_p  = internal global ptr null, align 8 ; lazy per-process 64 KB write buffer (fp_mode=4 only)
+@g_dd_wlen_p  = internal global [64 x i32] zeroinitializer, align 16
 
 ; CLI flag strings
 @.fl_workers  = private unnamed_addr constant [9 x i8]  c"-workers\00"
@@ -169,6 +177,12 @@ entry:
 
 do_anon:
   %pa = call ptr @sys_mmap_shared(i64 %bytes)
+  %pa_ok = icmp ne ptr %pa, null
+  br i1 %pa_ok, label %hint_hp, label %ret_pa
+hint_hp:
+  call i32 @sys_madvise_hugepage(ptr %pa, i64 %bytes)
+  br label %ret_pa
+ret_pa:
   ret ptr %pa
 
 do_file:
@@ -379,11 +393,79 @@ ret_ovf:
 }
 
 ; -----------------------------------------------------------------------------
+; @aot_dd_flush_part(ptr %ctx, i64 %part): flush one partition's worker-local
+; 1 KB write buffer to cand_pXX.bin in a single sys_write() under partition lock.
+; -----------------------------------------------------------------------------
+define internal void @aot_dd_flush_part(ptr %ctx, i64 %part) noinline {
+entry:
+  %p_wl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 19
+  %wlen_arr = load ptr, ptr %p_wl, align 8
+  %lp = getelementptr inbounds i32, ptr %wlen_arr, i64 %part
+  %blen32 = load i32, ptr %lp, align 4
+  %empty = icmp sle i32 %blen32, 0
+  br i1 %empty, label %ret_end, label %do_fl
+
+do_fl:
+  %p_wb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
+  %wbuf = load ptr, ptr %p_wb, align 8
+  %boff = shl i64 %part, 10
+  %bptr = getelementptr inbounds i8, ptr %wbuf, i64 %boff
+  %blen = sext i32 %blen32 to i64
+  %p_sb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 8
+  %sb = load i64, ptr %p_sb, align 8
+  %rec_sz = add i64 %sb, 8
+  %nrecs = sdiv i64 %blen, %rec_sz
+
+  %locks = load ptr, ptr @g_dd_locks, align 8
+  %lptr = getelementptr inbounds i32, ptr %locks, i64 %part
+  br label %spin_l
+
+spin_l:
+  %lcas = cmpxchg ptr %lptr, i32 0, i32 1 acquire monotonic, align 4
+  %lok = extractvalue { i32, i1 } %lcas, 1
+  br i1 %lok, label %do_write, label %spin_l
+
+do_write:
+  %fdp = getelementptr inbounds [64 x i32], ptr @g_dd_cfds, i64 0, i64 %part
+  %fd = load i32, ptr %fdp, align 4
+  call i64 @sys_write(i32 %fd, ptr %bptr, i64 %blen)
+  %ccnts = load ptr, ptr @g_dd_ccnt, align 8
+  %cp = getelementptr inbounds i64, ptr %ccnts, i64 %part
+  %c0 = load i64, ptr %cp, align 8
+  %c1 = add i64 %c0, %nrecs
+  store i64 %c1, ptr %cp, align 8
+  store atomic i32 0, ptr %lptr release, align 4
+  store i32 0, ptr %lp, align 4
+  br label %ret_end
+
+ret_end:
+  ret void
+}
+
+define internal void @aot_dd_flush_all_wbufs(ptr %ctx) noinline {
+entry:
+  %p_wb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
+  %wbuf = load ptr, ptr %p_wb, align 8
+  %has = icmp ne ptr %wbuf, null
+  br i1 %has, label %loop, label %ret_end
+loop:
+  %p = phi i64 [ 0, %entry ], [ %p1, %body ]
+  %done = icmp sge i64 %p, 64
+  br i1 %done, label %ret_end, label %body
+body:
+  call void @aot_dd_flush_part(ptr %ctx, i64 %p)
+  %p1 = add i64 %p, 1
+  br label %loop
+ret_end:
+  ret void
+}
+
+; -----------------------------------------------------------------------------
 ; @aot_dd_emit_cand(ptr %ctx, i64 %fp, ptr %st):
 ; 100B+ external-memory disk dedup front-end:
 ;   1) Check lock-free RAM hot-cache (drops ~80% of duplicates in ~15ns!)
-;   2) On miss: update hot-cache + append (fp64, state) to partition file
-;      p = (fp >> 58) & 63 under per-partition spinlock.
+;   2) On miss: update hot-cache + buffer (fp64, state) into worker-local
+;      1 KB partition buffer (0 locks, 0 syscalls until full!).
 ; -----------------------------------------------------------------------------
 define internal void @aot_dd_emit_cand(ptr %ctx, i64 %fp, ptr %st) {
 entry:
@@ -398,37 +480,39 @@ entry:
   br i1 %hhit, label %ret_done, label %hc_miss
 
 hc_miss:
-  ; Direct-mapped recent-states cache update (relaxed; exact dedup happens at level merge)
   store i64 %fp, ptr %hptr, align 8
   %p_sb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 8
   %sb = load i64, ptr %p_sb, align 8
   %rec_sz = add i64 %sb, 8
-  %rec = alloca i8, i64 %rec_sz, align 8
-  store i64 %fp, ptr %rec, align 8
-  %rec_st = getelementptr inbounds i8, ptr %rec, i64 8
-  call ptr @rt_memcpy(ptr %rec_st, ptr %st, i64 %sb)
-
   %p_raw = lshr i64 %fp, 58
   %part = and i64 %p_raw, 63
-  %locks = load ptr, ptr @g_dd_locks, align 8
-  %lptr = getelementptr inbounds i32, ptr %locks, i64 %part
-  br label %spin_l
 
-spin_l:
-  %lcas = cmpxchg ptr %lptr, i32 0, i32 1 acquire monotonic, align 4
-  %lok = extractvalue { i32, i1 } %lcas, 1
-  br i1 %lok, label %do_write, label %spin_l
+  %p_wb = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
+  %wbuf = load ptr, ptr %p_wb, align 8
+  %p_wl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 19
+  %wlen_arr = load ptr, ptr %p_wl, align 8
+  %lp = getelementptr inbounds i32, ptr %wlen_arr, i64 %part
+  %cur32 = load i32, ptr %lp, align 4
+  %cur64 = sext i32 %cur32 to i64
+  %next64 = add i64 %cur64, %rec_sz
+  %need_fl = icmp sgt i64 %next64, 1024
+  br i1 %need_fl, label %fl_first, label %append_rec
 
-do_write:
-  %fdp = getelementptr inbounds [64 x i32], ptr @g_dd_cfds, i64 0, i64 %part
-  %fd = load i32, ptr %fdp, align 4
-  call i64 @sys_write(i32 %fd, ptr %rec, i64 %rec_sz)
-  %ccnts = load ptr, ptr @g_dd_ccnt, align 8
-  %cp = getelementptr inbounds i64, ptr %ccnts, i64 %part
-  %c0 = load i64, ptr %cp, align 8
-  %c1 = add i64 %c0, 1
-  store i64 %c1, ptr %cp, align 8
-  store atomic i32 0, ptr %lptr release, align 4
+fl_first:
+  call void @aot_dd_flush_part(ptr %ctx, i64 %part)
+  br label %append_rec
+
+append_rec:
+  %off_in = phi i64 [ %cur64, %hc_miss ], [ 0, %fl_first ]
+  %pbase = shl i64 %part, 10
+  %tot_off = add i64 %pbase, %off_in
+  %dst = getelementptr inbounds i8, ptr %wbuf, i64 %tot_off
+  store i64 %fp, ptr %dst, align 1
+  %dst_st = getelementptr inbounds i8, ptr %dst, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_st, ptr %st, i64 %sb, i1 false)
+  %new64 = add i64 %off_in, %rec_sz
+  %new32 = trunc i64 %new64 to i32
+  store i32 %new32, ptr %lp, align 4
   br label %ret_done
 
 ret_done:
@@ -472,7 +556,7 @@ flush_copy:
   %dst = getelementptr inbounds i8, ptr %nf, i64 %dst_off
   %p_lbuf = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 4
   %lbuf = load ptr, ptr %p_lbuf, align 8
-  call ptr @rt_memcpy(ptr %dst, ptr %lbuf, i64 %nbytes)
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %lbuf, i64 %nbytes, i1 false)
   store i64 0, ptr %p_cnt, align 8
   br label %done
 
@@ -749,7 +833,7 @@ push_buf:
   %lbuf = load ptr, ptr %p_lbuf, align 8
   %off = mul i64 %cnt, %sb
   %dst = getelementptr inbounds i8, ptr %lbuf, i64 %off
-  call ptr @rt_memcpy(ptr %dst, ptr %nxt_st, i64 %sb)
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %nxt_st, i64 %sb, i1 false)
   %cnt1 = add i64 %cnt, 1
   store i64 %cnt1, ptr %p_cnt, align 8
   %full = icmp sge i64 %cnt1, 256
@@ -777,14 +861,15 @@ ret_done:
 define void @aot_bfs_flush(ptr %ctx) noinline {
 entry:
   call void @aot_bfs_drain_cands(ptr %ctx)
+  call void @aot_dd_flush_all_wbufs(ptr %ctx)
   call void @aot_bfs_flush_front(ptr %ctx)
   ret void
 }
 
 ; -----------------------------------------------------------------------------
 ; @aot_bfs_emit(ptr %ctx, ptr %nxt_st):
-; Hot-path successor emission: hash -> append to 32-entry L1 prefetch batch ->
-; drain with @llvm.prefetch MLP when batch reaches 32.
+; Hot-path successor emission: hash -> append to 64-entry L1 prefetch batch ->
+; drain with @llvm.prefetch MLP when batch reaches 64.
 ; -----------------------------------------------------------------------------
 define void @aot_bfs_emit(ptr %ctx, ptr %nxt_st) alwaysinline {
 entry:
@@ -819,11 +904,11 @@ entry:
   %csts = load ptr, ptr %p_sts, align 8
   %soff = mul i64 %cc, %sb
   %sdst = getelementptr inbounds i8, ptr %csts, i64 %soff
-  call ptr @rt_memcpy(ptr %sdst, ptr %nxt_st, i64 %sb)
+  call void @llvm.memcpy.p0.p0.i64(ptr %sdst, ptr %nxt_st, i64 %sb, i1 false)
 
   %cc1 = add i64 %cc, 1
   store i64 %cc1, ptr %p_cc, align 8
-  %full = icmp sge i64 %cc1, 32
+  %full = icmp sge i64 %cc1, 64
   br i1 %full, label %do_drain, label %ret_end
 
 do_drain:
@@ -886,8 +971,6 @@ store_fds:
   store i32 %cfd, ptr %cp, align 4
   %fp = getelementptr inbounds [64 x i32], ptr @g_dd_ffds, i64 0, i64 %p
   store i32 %ffd, ptr %fp, align 4
-  %fcp = getelementptr inbounds [64 x i64], ptr @g_dd_fcnt, i64 0, i64 %p
-  store i64 0, ptr %fcp, align 8
   br label %next
 next:
   %p1 = add i64 %p, 1
@@ -981,11 +1064,21 @@ ret_end:
   ret void
 }
 
-; Level-end sequential O(N + M) external-memory merge across all 64 partitions
-define internal void @aot_dd_merge_level(ptr %ctrl, ptr %next_front, i64 %sb) {
+; Parallel worker-stealing level-end O(N + M) external-memory merge across 64 partitions
+define internal void @aot_worker_dd_merge(ptr %ctrl) {
 entry:
+  %sb = load i64, ptr @AOT_STATE_BYTES, align 8
   %rec_sz = add i64 %sb, 8
+  %p_afr = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 3
+  %afr = load i32, ptr %p_afr, align 4
+  %fra = load ptr, ptr @g_front_a, align 8
+  %frb = load ptr, ptr @g_front_b, align 8
+  %is_fra = icmp eq i32 %afr, 0
+  %next_front = select i1 %is_fra, ptr %frb, ptr %fra
+
   %ccnts = load ptr, ptr @g_dd_ccnt, align 8
+  %fcnts = load ptr, ptr @g_dd_fcnt, align 8
+  %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   %p_nlen = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 5
   %p_tdist = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 8
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
@@ -993,12 +1086,12 @@ entry:
   br label %ploop
 
 ploop:
-  %p = phi i64 [ 0, %entry ], [ %p1, %pnext ]
+  %p = atomicrmw add ptr %p_rcur, i64 1 monotonic, align 8
   %pdone = icmp sge i64 %p, 64
   br i1 %pdone, label %ret_end, label %pbody
 
 pbody:
-  %ec_now = load i32, ptr %p_ec, align 4
+  %ec_now = load atomic i32, ptr %p_ec monotonic, align 4
   %has_err = icmp ne i32 %ec_now, 0
   br i1 %has_err, label %ret_end, label %chk_ccnt
 
@@ -1006,14 +1099,14 @@ chk_ccnt:
   %cp = getelementptr inbounds i64, ptr %ccnts, i64 %p
   %m = load i64, ptr %cp, align 8
   %no_c = icmp sle i64 %m, 0
-  br i1 %no_c, label %pnext, label %do_part
+  br i1 %no_c, label %ploop, label %do_part
 
 do_part:
   %cfdp = getelementptr inbounds [64 x i32], ptr @g_dd_cfds, i64 0, i64 %p
   %cfd = load i32, ptr %cfdp, align 4
   %ffdp = getelementptr inbounds [64 x i32], ptr @g_dd_ffds, i64 0, i64 %p
   %ffd = load i32, ptr %ffdp, align 4
-  %fcp = getelementptr inbounds [64 x i64], ptr @g_dd_fcnt, i64 0, i64 %p
+  %fcp = getelementptr inbounds i64, ptr %fcnts, i64 %p
   %n_old = load i64, ptr %fcp, align 8
 
   %cbytes = mul i64 %m, %rec_sz
@@ -1089,29 +1182,27 @@ m_take_old:
   br label %m_cont
 
 m_take_new:
-  ; Truly new state! Write fp to obuf, check invariants, append state to next_front
   %nwp = getelementptr inbounds i64, ptr %obuf, i64 %wi
   store i64 %cfp, ptr %nwp, align 8
   %cst = getelementptr inbounds i8, ptr %crec, i64 8
-  %td0 = load i64, ptr %p_tdist, align 8
-  %td1 = add i64 %td0, 1
-  store i64 %td1, ptr %p_tdist, align 8
+  atomicrmw add ptr %p_tdist, i64 1 monotonic, align 8
   %inv_rc = call i32 @aot_check_invariants(ptr %cst)
   %inv_ok = icmp eq i32 %inv_rc, 0
   br i1 %inv_ok, label %m_push_fr, label %m_inv_fail
 
 m_inv_fail:
-  store i32 12, ptr %p_ec, align 4
-  store i32 %inv_rc, ptr %p_ei, align 4
+  %ecas = cmpxchg ptr %p_ec, i32 0, i32 12 acq_rel monotonic, align 4
+  %ewon = extractvalue { i32, i1 } %ecas, 1
+  br i1 %ewon, label %m_st_inv, label %m_done
+m_st_inv:
+  store atomic i32 %inv_rc, ptr %p_ei release, align 4
   br label %m_done
 
 m_push_fr:
-  %nl0 = load i64, ptr %p_nlen, align 8
+  %nl0 = atomicrmw add ptr %p_nlen, i64 1 monotonic, align 8
   %foff = mul i64 %nl0, %sb
   %fdst = getelementptr inbounds i8, ptr %next_front, i64 %foff
-  call ptr @rt_memcpy(ptr %fdst, ptr %cst, i64 %sb)
-  %nl1 = add i64 %nl0, 1
-  store i64 %nl1, ptr %p_nlen, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %fdst, ptr %cst, i64 %sb, i1 false)
   %ci_t = add i64 %ci, 1
   %wi_n2 = add i64 %wi, 1
   br label %m_cont
@@ -1124,30 +1215,36 @@ m_cont:
   br label %mloop
 
 m_done:
-  %final_wi = phi i64 [ %wi, %mloop ], [ %wi, %m_inv_fail ]
-  ; Persist merged sorted fp_pXX.bin sequentially
+  %final_wi = phi i64 [ %wi, %mloop ], [ %wi, %m_inv_fail ], [ %wi, %m_st_inv ]
   %wbytes = mul i64 %final_wi, 8
   call i64 @sys_lseek(i32 %ffd, i64 0, i32 0)
   call i64 @sys_write(i32 %ffd, ptr %obuf, i64 %wbytes)
   store i64 %final_wi, ptr %fcp, align 8
 
-  ; Reset cand_pXX.bin and release temporary buffers
   call i32 @sys_ftruncate(i32 %cfd, i64 0)
   call i64 @sys_lseek(i32 %cfd, i64 0, i32 0)
   store i64 0, ptr %cp, align 8
   call i32 @sys_munmap(ptr %cbuf, i64 %cbytes)
   call i32 @sys_munmap(ptr %obuf, i64 %out_bytes)
-  br i1 %has_old, label %unmap_old, label %pnext
+  br i1 %has_old, label %unmap_old, label %ploop
 
 unmap_old:
   call i32 @sys_munmap(ptr %fbuf, i64 %obytes_old)
-  br label %pnext
-
-pnext:
-  %p1 = add i64 %p, 1
   br label %ploop
 
 ret_end:
+  ret void
+}
+
+; Wrapper for single-threaded init merge (active_front=0 -> merge into front_a)
+define internal void @aot_dd_merge_init_only(ptr %ctrl) {
+entry:
+  %p_afr = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 3
+  store i32 1, ptr %p_afr, align 4
+  %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  store i64 0, ptr %p_rcur, align 8
+  call void @aot_worker_dd_merge(ptr %ctrl)
+  store i32 0, ptr %p_afr, align 4
   ret void
 }
 
@@ -1282,9 +1379,9 @@ define internal void @aot_worker_expand(ptr %ctrl, ptr %lbuf) {
 entry:
   %ctx = alloca %AotCtx, align 8
   %sb = load i64, ptr @AOT_STATE_BYTES, align 8
-  %cfps = alloca [32 x i64], align 16
-  %cdms = alloca [32 x i64], align 16
-  %csts_bytes = mul i64 32, %sb
+  %cfps = alloca [64 x i64], align 16
+  %cdms = alloca [64 x i64], align 16
+  %csts_bytes = mul i64 64, %sb
   %csts = alloca i8, i64 %csts_bytes, align 16
 
   %p_afp = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 2
@@ -1350,6 +1447,33 @@ entry:
   %shm = load i32, ptr %p_shm, align 4
   %c16 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 16
   store i32 %shm, ptr %c16, align 4
+  %is_dd_w = icmp eq i32 %cfp, 4
+  %c18 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
+  %c19 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 19
+  br i1 %is_dd_w, label %init_dd_wb, label %no_dd_wb
+init_dd_wb:
+  %wb0 = load ptr, ptr @g_dd_wbuf_p, align 8
+  %has_wb = icmp ne ptr %wb0, null
+  br i1 %has_wb, label %use_dd_wb, label %alloc_dd_wb
+alloc_dd_wb:
+  %wb_new = call ptr @sys_mmap_shared(i64 65536)
+  store ptr %wb_new, ptr @g_dd_wbuf_p, align 8
+  br label %use_dd_wb
+use_dd_wb:
+  %wb_use = phi ptr [ %wb0, %init_dd_wb ], [ %wb_new, %alloc_dd_wb ]
+  call void @llvm.memset.p0.i64(ptr @g_dd_wlen_p, i8 0, i64 256, i1 false)
+  store ptr %wb_use, ptr %c18, align 8
+  store ptr @g_dd_wlen_p, ptr %c19, align 8
+  br label %load_chunk
+no_dd_wb:
+  store ptr null, ptr %c18, align 8
+  store ptr null, ptr %c19, align 8
+  br label %load_chunk
+load_chunk:
+  %p_chk = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 22
+  %chk_sz0 = load i64, ptr %p_chk, align 8
+  %chk_ok = icmp sgt i64 %chk_sz0, 0
+  %chunk_sz = select i1 %chk_ok, i64 %chk_sz0, i64 256
   br label %steal_chunk
 
 steal_chunk:
@@ -1358,12 +1482,12 @@ steal_chunk:
   br i1 %has_err, label %finish, label %do_steal
 
 do_steal:
-  %start = atomicrmw add ptr %p_wcur, i64 256 monotonic, align 8
+  %start = atomicrmw add ptr %p_wcur, i64 %chunk_sz monotonic, align 8
   %done_all = icmp sge i64 %start, %cur_len
   br i1 %done_all, label %finish, label %calc_end
 
 calc_end:
-  %end_raw = add i64 %start, 256
+  %end_raw = add i64 %start, %chunk_sz
   %ovf = icmp sgt i64 %end_raw, %cur_len
   %end = select i1 %ovf, i64 %cur_len, i64 %end_raw
   br label %state_loop
@@ -1494,6 +1618,72 @@ ret_end:
 }
 
 ; -----------------------------------------------------------------------------
+; @aot_worker_compact_rehash(ptr %ctrl): parallel in-place 8B -> 4B compact
+; rehash (cmd=5) when dynamic 64-bit table approaches 50% of host physical RAM!
+; -----------------------------------------------------------------------------
+define internal void @aot_worker_compact_rehash(ptr %ctrl) {
+entry:
+  %p_afp = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 2
+  %afp = load i32, ptr %p_afp, align 4
+  %fpa = load ptr, ptr @g_fp_a, align 8
+  %fpb = load ptr, ptr @g_fp_b, align 8
+  %is_fpa = icmp eq i32 %afp, 0
+  %new_tbl = select i1 %is_fpa, ptr %fpa, ptr %fpb
+  %old_tbl = select i1 %is_fpa, ptr %fpb, ptr %fpa
+  %p_ocap = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 15
+  %old_cap = load i64, ptr %p_ocap, align 8
+  %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
+  %new_mask = load i64, ptr %p_mask, align 8
+  %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  br label %steal
+steal:
+  %start = atomicrmw add ptr %p_rcur, i64 4096 monotonic, align 8
+  %done = icmp sge i64 %start, %old_cap
+  br i1 %done, label %ret_end, label %calc_end
+calc_end:
+  %end_raw = add i64 %start, 4096
+  %ovf = icmp sgt i64 %end_raw, %old_cap
+  %end = select i1 %ovf, i64 %old_cap, i64 %end_raw
+  br label %loop
+loop:
+  %i = phi i64 [ %start, %calc_end ], [ %i1, %next_i ]
+  %ldone = icmp sge i64 %i, %end
+  br i1 %ldone, label %steal, label %body
+body:
+  %op = getelementptr inbounds i64, ptr %old_tbl, i64 %i
+  %fp = load i64, ptr %op, align 8
+  %is_z = icmp eq i64 %fp, 0
+  br i1 %is_z, label %next_i, label %ins_start
+ins_start:
+  store i64 0, ptr %op, align 8
+  %s0 = and i64 %fp, %new_mask
+  %hi = lshr i64 %fp, 32
+  %t0 = trunc i64 %hi to i32
+  %tz = icmp eq i32 %t0, 0
+  %tag = select i1 %tz, i32 1, i32 %t0
+  br label %ins_probe
+ins_probe:
+  %s = phi i64 [ %s0, %ins_start ], [ %sn, %ins_next ]
+  %np = getelementptr inbounds i32, ptr %new_tbl, i64 %s
+  %nv = load i32, ptr %np, align 4
+  %emp = icmp eq i32 %nv, 0
+  br i1 %emp, label %ins_cas, label %ins_next
+ins_cas:
+  %cas = cmpxchg ptr %np, i32 0, i32 %tag monotonic monotonic, align 4
+  %ok = extractvalue { i32, i1 } %cas, 1
+  br i1 %ok, label %next_i, label %ins_next
+ins_next:
+  %s1 = add i64 %s, 1
+  %sn = and i64 %s1, %new_mask
+  br label %ins_probe
+next_i:
+  %i1 = add i64 %i, 1
+  br label %loop
+ret_end:
+  ret void
+}
+
+; -----------------------------------------------------------------------------
 ; @aot_child_loop(ptr %ctrl, ptr %lbuf): persistent forked worker loop
 ; -----------------------------------------------------------------------------
 define internal void @aot_child_loop(ptr %ctrl, ptr %lbuf) noreturn {
@@ -1529,10 +1719,26 @@ run_exp:
 
 chk_reh:
   %is_reh = icmp eq i32 %cmd, 2
-  br i1 %is_reh, label %run_reh, label %do_exit
+  br i1 %is_reh, label %run_reh, label %chk_ddm
 
 run_reh:
   call void @aot_worker_rehash(ptr %ctrl)
+  br label %signal_done
+
+chk_ddm:
+  %is_ddm = icmp eq i32 %cmd, 4
+  br i1 %is_ddm, label %run_ddm, label %chk_creh
+
+run_ddm:
+  call void @aot_worker_dd_merge(ptr %ctrl)
+  br label %signal_done
+
+chk_creh:
+  %is_creh = icmp eq i32 %cmd, 5
+  br i1 %is_creh, label %run_creh, label %do_exit
+
+run_creh:
+  call void @aot_worker_compact_rehash(ptr %ctrl)
   br label %signal_done
 
 signal_done:
@@ -1564,13 +1770,22 @@ entry:
   br i1 %is_single, label %single_run, label %par_start
 
 single_run:
-  %is_exp = icmp eq i32 %cmd, 1
-  br i1 %is_exp, label %s_exp, label %s_reh
+  switch i32 %cmd, label %s_reh [
+    i32 1, label %s_exp
+    i32 4, label %s_ddm
+    i32 5, label %s_creh
+  ]
 s_exp:
   call void @aot_worker_expand(ptr %ctrl, ptr %lbuf)
   ret void
 s_reh:
   call void @aot_worker_rehash(ptr %ctrl)
+  ret void
+s_ddm:
+  call void @aot_worker_dd_merge(ptr %ctrl)
+  ret void
+s_creh:
+  call void @aot_worker_compact_rehash(ptr %ctrl)
   ret void
 
 par_start:
@@ -1585,13 +1800,22 @@ par_start:
   call i32 @sys_ulock_wake_all(ptr %p_ep)
 
   ; Parent participates as worker 0
-  %p_is_exp = icmp eq i32 %cmd, 1
-  br i1 %p_is_exp, label %p_exp, label %p_reh
+  switch i32 %cmd, label %p_reh [
+    i32 1, label %p_exp
+    i32 4, label %p_ddm
+    i32 5, label %p_creh
+  ]
 p_exp:
   call void @aot_worker_expand(ptr %ctrl, ptr %lbuf)
   br label %p_barrier
 p_reh:
   call void @aot_worker_rehash(ptr %ctrl)
+  br label %p_barrier
+p_ddm:
+  call void @aot_worker_dd_merge(ptr %ctrl)
+  br label %p_barrier
+p_creh:
+  call void @aot_worker_compact_rehash(ptr %ctrl)
   br label %p_barrier
 
 p_barrier:
@@ -1646,7 +1870,7 @@ entry:
   store i32 0, ptr %cmp_p, align 4
   store i32 0, ptr %cb_p, align 4
   store i32 0, ptr %fpb_p, align 4
-  store i32 1, ptr %shd_p, align 4
+  store i32 0, ptr %shd_p, align 4
   store i32 0, ptr %cmb_p, align 4
   store ptr null, ptr %spl_p, align 8
   store ptr null, ptr %dd_p, align 8
@@ -1969,17 +2193,23 @@ auto_fb_end:
   %is_fixed_mode = icmp ne i32 %fp_mode, 0
   %fixed_fp = or i1 %is_fixed_mode, %fpb_set
 
-  ; Normalize num_shards to power-of-2 in 1..64 (only in fixed non-disk-dedup modes)
-  %sh_en = and i1 %fixed_fp, %is_dd_mode
+  ; Auto-adaptive sharding (Item #10): when fixed/compact on multi-core (nw >= 8) and
+  ; --shards omitted (shd_raw == 0), automatically pick min(16, pow2(nw)) shards!
   %sh_can = xor i1 %is_dd_mode, true
   %sh_allow = and i1 %fixed_fp, %sh_can
-  %sh_g1 = icmp sgt i32 %shd_raw, 1
+  %sh_not_set = icmp sle i32 %shd_raw, 0
+  %nw_multi = icmp sge i32 %nw, 8
+  %auto_sh = and i1 %sh_not_set, %nw_multi
+  %sh_cap16 = icmp sgt i32 %nw, 16
+  %nw_c16 = select i1 %sh_cap16, i32 16, i32 %nw
+  %shd_target = select i1 %auto_sh, i32 %nw_c16, i32 %shd_raw
+  %sh_g1 = icmp sgt i32 %shd_target, 1
   %use_sh = and i1 %sh_allow, %sh_g1
   br label %sh_pow_loop
 sh_pow_loop:
   %sp_v = phi i32 [ 1, %auto_fb_end ], [ %sp_v2, %sh_pow_step ]
   %sp_n = shl i32 %sp_v, 1
-  %sp_ok1 = icmp sle i32 %sp_n, %shd_raw
+  %sp_ok1 = icmp sle i32 %sp_n, %shd_target
   %sp_ok2 = icmp sle i32 %sp_n, 64
   %sp_go = and i1 %sp_ok1, %sp_ok2
   br i1 %sp_go, label %sh_pow_step, label %sh_pow_done
@@ -2010,8 +2240,10 @@ alloc_dd_fp:
 alloc_dd_hc:
   %dd_lks = call ptr @sys_mmap_shared(i64 4096)
   %dd_ccs = call ptr @sys_mmap_shared(i64 4096)
+  %dd_fcs = call ptr @sys_mmap_shared(i64 4096)
   store ptr %dd_lks, ptr @g_dd_locks, align 8
   store ptr %dd_ccs, ptr @g_dd_ccnt, align 8
+  store ptr %dd_fcs, ptr @g_dd_fcnt, align 8
   ; Hot cache size: --cache-mb or auto 256 MB (33.5M i64 entries)
   %hc_mb_set = icmp sgt i32 %cmb_raw, 0
   %hc_mb = select i1 %hc_mb_set, i32 %cmb_raw, i32 256
@@ -2062,6 +2294,7 @@ ash_body:
   %sh_bad = icmp eq ptr %sh_ptr, null
   br i1 %sh_bad, label %oom_err, label %ash_ok
 ash_ok:
+  call i32 @sys_madvise_hugepage(ptr %sh_ptr, i64 %shard_bytes)
   %sh_slot = getelementptr inbounds [64 x ptr], ptr @g_fp_shards, i64 0, i64 %asi
   store ptr %sh_ptr, ptr %sh_slot, align 8
   %asi1 = add i64 %asi, 1
@@ -2148,10 +2381,13 @@ try_recover:
   br i1 %rcv_ok, label %spawn_workers, label %do_init_states
 
 do_init_states:
-  %icfps = alloca [32 x i64], align 16
-  %icdms = alloca [32 x i64], align 16
-  %icsts_b = mul i64 32, %sb
+  %icfps = alloca [64 x i64], align 16
+  %icdms = alloca [64 x i64], align 16
+  %icsts_b = mul i64 64, %sb
   %icsts = alloca i8, i64 %icsts_b, align 16
+  %idd_wb = alloca [65536 x i8], align 16
+  %idd_wl = alloca [64 x i32], align 16
+  call void @llvm.memset.p0.i64(ptr %idd_wl, i8 0, i64 256, i1 false)
   %init_ctx = alloca %AotCtx, align 8
   %ic0 = getelementptr inbounds %AotCtx, ptr %init_ctx, i32 0, i32 0
   store ptr %ctrl, ptr %ic0, align 8
@@ -2185,6 +2421,12 @@ do_init_states:
   store i64 -1, ptr %ic15, align 8
   %ic16 = getelementptr inbounds %AotCtx, ptr %init_ctx, i32 0, i32 16
   store i32 %shard_mask, ptr %ic16, align 4
+  %ic18_v = select i1 %is_dd_mode, ptr %idd_wb, ptr null
+  %ic19_v = select i1 %is_dd_mode, ptr %idd_wl, ptr null
+  %ic18 = getelementptr inbounds %AotCtx, ptr %init_ctx, i32 0, i32 18
+  store ptr %ic18_v, ptr %ic18, align 8
+  %ic19 = getelementptr inbounds %AotCtx, ptr %init_ctx, i32 0, i32 19
+  store ptr %ic19_v, ptr %ic19, align 8
 
   call void @aot_emit_init(ptr %init_ctx)
   call void @aot_bfs_flush(ptr %init_ctx)
@@ -2196,7 +2438,7 @@ do_init_states:
   br i1 %is_dd_mode, label %dd_merge_init, label %init_finish
 
 dd_merge_init:
-  call void @aot_dd_merge_level(ptr %ctrl, ptr %fra, i64 %sb)
+  call void @aot_dd_merge_init_only(ptr %ctrl)
   br label %init_finish
 
 init_finish:
@@ -2254,8 +2496,14 @@ chk_depth:
   br i1 %stop_md, label %bfs_done, label %chk_grow_fp
 
 chk_grow_fp:
-  ; Fixed pre-sized fp table (--compact or --fp-bits) never rehashes
-  br i1 %fixed_fp, label %run_level, label %chk_grow_dyn
+  ; Fixed pre-sized or already-compacted fp table never rehashes
+  %cur_fm = load i32, ptr %p_cfp_c, align 4
+  %is_dyn_fm = icmp eq i32 %cur_fm, 0
+  %can_dyn = and i1 %is_dyn_fm, %fixed_fp
+  %skip_dyn = or i1 %fixed_fp, %can_dyn
+  %dyn_only = xor i1 %is_dyn_fm, true
+  %no_rehash = or i1 %fixed_fp, %dyn_only
+  br i1 %no_rehash, label %run_level, label %chk_grow_dyn
 
 chk_grow_dyn:
   ; Grow fp table if distinct + clen*4 > fp_cap * 5 / 8 (up to 2^34 = 17.18B slots = 128 GiB)
@@ -2265,7 +2513,6 @@ chk_grow_dyn:
   br i1 %can_grow, label %chk_thresh, label %run_level
 
 chk_thresh:
-  ; threshold = fcap_now * 5 / 8; assume up to 4x branching per level
   %f5 = mul i64 %fcap_now, 5
   %thresh = lshr i64 %f5, 3
   %clen4 = shl i64 %clen, 2
@@ -2285,8 +2532,24 @@ do_grow:
   %afp_old = load i32, ptr %p_afp, align 4
   %afp_new = xor i32 %afp_old, 1
   store i32 %afp_new, ptr %p_afp, align 4
+  ; Auto-compact rehash (Item #10): if new 8B table exceeds 50% of host RAM (and no --spill),
+  ; automatically compact 8B -> 4B tags in-place (cmd=5) for 2x RAM capacity with zero flags!
+  %new_bytes8 = shl i64 %new_cap, 3
+  %over_ram = icmp ugt i64 %new_bytes8, %ram_half
+  %no_spill_g = icmp eq ptr %spill_dir, null
+  %do_auto_cmp = and i1 %over_ram, %no_spill_g
+  br i1 %do_auto_cmp, label %do_grow_compact, label %do_grow_64
+
+do_grow_compact:
+  store i32 1, ptr %p_cfp_c, align 4
+  call void @aot_dispatch_epoch(ptr %ctrl, i32 5, ptr %lbuf)
+  br label %do_grow_madv
+
+do_grow_64:
   call void @aot_dispatch_epoch(ptr %ctrl, i32 2, ptr %lbuf)
-  ; Immediately return old fp slab physical pages to OS
+  br label %do_grow_madv
+
+do_grow_madv:
   %old_is_fpa = icmp eq i32 %afp_old, 0
   %old_fp_ptr = select i1 %old_is_fpa, ptr %fpa, ptr %fpb
   %old_fp_bytes = shl i64 %fcap_now, 3
@@ -2294,6 +2557,17 @@ do_grow:
   br label %chk_grow_fp
 
 run_level:
+  ; Dynamic work-stealing chunk size (Item #8): clamp(clen / (nw * 64), 256, 2048)
+  %nw64_c = zext i32 %nw to i64
+  %nw64_s = shl i64 %nw64_c, 6
+  %raw_chk = udiv i64 %clen, %nw64_s
+  %chk_lo = icmp slt i64 %raw_chk, 256
+  %chk_1 = select i1 %chk_lo, i64 256, i64 %raw_chk
+  %chk_hi = icmp sgt i64 %chk_1, 2048
+  %chk_use = select i1 %chk_hi, i64 2048, i64 %chk_1
+  %p_chk_c = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 22
+  store i64 %chk_use, ptr %p_chk_c, align 8
+
   %p_wcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 6
   store i64 0, ptr %p_wcur, align 8
   store i64 0, ptr %p_nlen, align 8
@@ -2301,10 +2575,9 @@ run_level:
   br i1 %is_dd_mode, label %dd_merge_lvl, label %chk_lvl_err
 
 dd_merge_lvl:
-  %afr_dd = load i32, ptr %p_afr, align 4
-  %dd_is_fra = icmp eq i32 %afr_dd, 0
-  %dd_nf = select i1 %dd_is_fra, ptr %frb, ptr %fra
-  call void @aot_dd_merge_level(ptr %ctrl, ptr %dd_nf, i64 %sb)
+  %p_rcur_dd = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  store i64 0, ptr %p_rcur_dd, align 8
+  call void @aot_dispatch_epoch(ptr %ctrl, i32 4, ptr %lbuf)
   br label %chk_lvl_err
 
 chk_lvl_err:
