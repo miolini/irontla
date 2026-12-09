@@ -126,7 +126,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.2 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 0.4.3 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -1743,6 +1743,9 @@ parse_mr_suf:
   br i1 %mr_ok, label %parse_mr_ok, label %err_bad_int
 
 parse_mr_ok:
+  %mr_pos = icmp sgt i64 %mr_v64, 0
+  br i1 %mr_pos, label %parse_mr_store, label %err_bad_int
+parse_mr_store:
   %mr_mb_g = shl i64 %mr_v64, 10
   %mr_mb = select i1 %mr_g, i64 %mr_mb_g, i64 %mr_v64
   call void @aot_cpu_set_max_ram_mb(i64 %mr_mb)

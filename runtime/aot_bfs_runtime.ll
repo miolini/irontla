@@ -2252,7 +2252,28 @@ do_mig:
   %ba = icmp eq ptr %new_fra, null
   %bb = icmp eq ptr %new_frb, null
   %bad = or i1 %ba, %bb
-  br i1 %bad, label %ret_end, label %copy_live
+  br i1 %bad, label %fail_mig, label %copy_live
+
+fail_mig:
+  %fa_ok = icmp ne ptr %new_fra, null
+  br i1 %fa_ok, label %clean_fa, label %chk_clean_fb
+clean_fa:
+  call i32 @sys_munmap(ptr %new_fra, i64 274877906944)
+  %fda_c = load i32, ptr %fd_fra, align 4
+  call i32 @sys_ftruncate(i32 %fda_c, i64 0)
+  call i32 @sys_close(i32 %fda_c)
+  store i32 -1, ptr %fd_fra, align 4
+  br label %chk_clean_fb
+chk_clean_fb:
+  %fb_ok = icmp ne ptr %new_frb, null
+  br i1 %fb_ok, label %clean_fb, label %ret_end
+clean_fb:
+  call i32 @sys_munmap(ptr %new_frb, i64 274877906944)
+  %fdb_c = load i32, ptr %fd_frb, align 4
+  call i32 @sys_ftruncate(i32 %fdb_c, i64 0)
+  call i32 @sys_close(i32 %fdb_c)
+  store i32 -1, ptr %fd_frb, align 4
+  br label %ret_end
 
 copy_live:
   %p_afr = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 3
@@ -2796,9 +2817,12 @@ alloc_single_fix:
   br label %alloc_frontiers
 
 alloc_dyn_fp:
-  ; Dynamic 64-bit mode: double-buffered 128 GiB virtual slabs (up to 2^34 = 17.18B slots)
-  %fpa_dyn = call ptr @aot_alloc_slab(ptr %spill_dir, ptr @.sp_fpa, i64 137438953472, i32 %keep_ex, ptr %fd_fpa)
-  %fpb_dyn = call ptr @aot_alloc_slab(ptr %spill_dir, ptr @.sp_fpb, i64 137438953472, i32 %keep_ex, ptr %fd_fpb)
+  ; Dynamic 64-bit mode: keep fp_a/fp_b in anonymous RAM (unless checkpoint/recover) for 100% RAM probe speed!
+  ; (--spill backs the sequential frontiers fr_a/fr_b on NVMe!)
+  %dyn_ckp_rcv = or i1 %has_ckp, %has_rcv
+  %dyn_fp_dir = select i1 %dyn_ckp_rcv, ptr %spill_dir, ptr null
+  %fpa_dyn = call ptr @aot_alloc_slab(ptr %dyn_fp_dir, ptr @.sp_fpa, i64 137438953472, i32 %keep_ex, ptr %fd_fpa)
+  %fpb_dyn = call ptr @aot_alloc_slab(ptr %dyn_fp_dir, ptr @.sp_fpb, i64 137438953472, i32 %keep_ex, ptr %fd_fpb)
   br label %alloc_frontiers
 
 alloc_frontiers:
@@ -3061,6 +3085,9 @@ ahc_step:
 ahc_done:
   %ahc_bytes = shl i64 %ahc_c, 3
   %ahc_ptr = call ptr @sys_mmap_shared(i64 %ahc_bytes)
+  %ahc_null = icmp eq ptr %ahc_ptr, null
+  br i1 %ahc_null, label %oom_err, label %ahc_ok_store
+ahc_ok_store:
   store ptr %ahc_ptr, ptr @g_fp_a, align 8
   store ptr null, ptr @g_fp_b, align 8
   store i32 0, ptr %p_afp, align 4
@@ -3086,8 +3113,8 @@ chk_auto_cmp:
   %afp_old = load i32, ptr %p_afp, align 4
   %afp_new = xor i32 %afp_old, 1
   store i32 %afp_new, ptr %p_afp, align 4
-  %do_auto_cmp = and i1 %over_ram, %no_spill_g
-  br i1 %do_auto_cmp, label %do_grow_compact, label %do_grow_64
+  ; Compact 8B -> 4B whenever over_ram (even when --spill is active, since frontiers spill to NVMe while fp stays in RAM!)
+  br i1 %over_ram, label %do_grow_compact, label %do_grow_64
 
 do_grow_compact:
   ; Size compacted 4-byte table to full ram_half budget (2x slots vs 8B), capped at 2^34

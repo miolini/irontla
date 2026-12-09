@@ -8015,7 +8015,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot6_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot7_\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
@@ -8046,10 +8046,9 @@ entry:
 @.s_cmd6 = private unnamed_addr constant [98 x i8] c".opt.bc && PATH=/opt/homebrew/opt/llvm/bin:$PATH llc -O3 -mcpu=native -filetype=obj -relocation-m\00"
 @.s_cmd7 = private unnamed_addr constant [10 x i8] c"odel=pic \00"
 @.s_cmd8 = private unnamed_addr constant [12 x i8] c".opt.bc -o \00"
-@.s_cmd9 = private unnamed_addr constant [44 x i8] c".o && /usr/bin/clang -nostdlib -lSystem -e \00"
-@.s_cmd10= private unnamed_addr constant [8 x i8]  c"_start \00"
-@.s_cmd11= private unnamed_addr constant [7 x i8]  c".o -o \00"
-@.s_cmd12b= private unnamed_addr constant [13 x i8] c" 2>/dev/null\00"
+@.s_cmd9 = private unnamed_addr constant [11 x i8] c".o && { O=\00"
+@.s_cmd10= private unnamed_addr constant [7 x i8]  c".o; B=\00"
+@.s_cmd11= private unnamed_addr constant [219 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 -o \22$B\22; else ld.lld -e start \22$O\22 -o \22$B\22 || clang -nostdlib -static -e start \22$O\22 -o \22$B\22 || ld -e start \22$O\22 -o \22$B\22; fi; } 2>/dev/null\00"
 
 define internal i64 @ac_fnv1a_bytes(ptr %data, i64 %len) {
 entry:
@@ -8216,12 +8215,11 @@ do_compile:
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd8, i64 11)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd9, i64 43)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 7)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd9, i64 10)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 6)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 6)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %binp, i64 37)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd12b, i64 13) ; includes NUL
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 219) ; includes NUL
 
   %cmd_p = load ptr, ptr %cbuf, align 8
   %envp = call ptr @sys_get_envp()

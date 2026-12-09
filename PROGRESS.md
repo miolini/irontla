@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v0.4.2` (updated December 9, 2026).
+Current version: `v0.4.3` (updated December 9, 2026).
+
+## `v0.4.3` — Linux AOT Link Fix, `--spill` RAM-Table Placement & Hardening Fixes (December 9, 2026)
+
+Follow-up bug-hunting pass on `v0.4.2` auto-escalation, `--spill`, `--max-ram`, and cross-OS AOT linking identified and fixed **5 bugs**:
+
+1. **Linux Native AOT Linking (`src/aot_cpu.ll`):** The AOT link command previously hardcoded macOS `/usr/bin/clang -nostdlib -lSystem -e _start`, causing `--aot-cpu` linking to fail silently on Linux and fall back to the interpreter. Replaced with a portable OS-dispatching link command (`Darwin`: `clang -nostdlib -lSystem -e _start`; `Linux`: `ld.lld -e start` -> `clang -nostdlib -static -e start` -> `ld -e start`) and bumped AOT cache prefix to `/tmp/irontla_aot7_`.
+2. **`--spill` Kept Random-Access `fp_a`/`fp_b` on NVMe & Disabled Auto-Compact (`runtime/aot_bfs_runtime.ll`):** In `alloc_dyn_fp`, passing `--spill <dir>` backed `fp_a`/`fp_b` with disk files instead of keeping them in RAM (unless `-checkpoint`/`-recover`), and `chk_auto_cmp` skipped 8B -> 4B auto-compaction whenever `--spill` was set. Fixed both so `--spill` keeps the fingerprint table in RAM (and compacts 8B -> 4B at `ram_half`) while spilling only sequential frontiers to NVMe.
+3. **Strict Positive `--max-ram` Validation (`src/main.ll`):** Rejected `--max-ram <= 0` (e.g. `--max-ram 0`, `--max-ram -5`) with `Error: Invalid integer for option: --max-ram` (`rc=1`).
+4. **Partial-Failure FD Leak in `@aot_auto_spill_frontiers` (`runtime/aot_bfs_runtime.ll`):** Cleanly `munmap`s, truncates, closes, and resets `*fd_fra`/`*fd_frb = -1` if one of the two spill files fails to open/map.
+5. **OOM Null Check on Escalated RAM Hot-Cache (`runtime/aot_bfs_runtime.ll`):** Guarded `%ahc_ptr == null` in `do_grow_auto_dd` before storing to `@g_fp_a`.
+
+- **Verification:** `make check-version` (`v0.4.3`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24), plus verified edge cases (`--max-ram -5`/`0`, `--max-ram 32M` + `AtomicLog_B1` invariant violation, `-workers 1`, `-depth 15`, `--max-ram 1M`, and `--max-ram 32M --spill`).
 
 ## `v0.4.2` — Intelligent OOM-Proof Auto-Escalation, 75% OS-Safe RAM Budget, Progressive Frontier Reclamation & 1 GB VM Streaming External Disk-Dedup (December 9, 2026)
 
