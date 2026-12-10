@@ -5,7 +5,7 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.15.0-0ea5e9?style=for-the-badge" alt="Version v0.15.0" />
+  <img src="https://img.shields.io/badge/version-v0.16.0-0ea5e9?style=for-the-badge" alt="Version v0.16.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-559_KB_LTO-22c55e?style=for-the-badge" alt="559 KB binary" />

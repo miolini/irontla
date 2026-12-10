@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v0.15.0` (updated December 10, 2026).
+Current version: `v0.16.0` (updated December 10, 2026).
+
+## `v0.16.0` — All-GPU Double-Buffered 131K Expand + 12-Core Parallel Ingest (`epoch = 7`) (December 10, 2026)
+
+Eliminated the single-core CPU ingestion bottleneck (`~100 ms` on 1 core vs `~14.6 ms` on Metal GPU) so the GPU stays continuously saturated at `85M+ states/s` throughout out-of-core expansion in 100% pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):
+
+1. **All-GPU Expand + 12-Core Parallel Candidate Ingest (`@aot_worker_gpu_feeder` + `@aot_worker_gpu_ingest` in `runtime/aot_bfs_runtime.ll`):**
+   - Added `%AotCtrl` field `30: i32 gpu_ing_slot` so `@aot_worker_gpu_ingest` (`epoch = 7`) reads directly from either ping-pong slot (`Slot 0` or `Slot 1`) with `4096`-record work-stealing chunks and 16-ahead software prefetching into the 8-way RAM hot-cache.
+   - `expand_batch_loop` now drives `@aot_worker_gpu_feeder` directly when `fp_mode == 4 && g_gpu_ipc != null && clen >= 16384`: submits the next `131,072`-state batch to the Metal/Vulkan GPU into `nxt_slot`, then immediately dispatches `epoch = 7` across **all `N` CPU cores** (`~8 ms` on 12 cores vs `~100 ms` on 1 core) to ingest `inf_slot`'s `~1.1M` output candidates concurrently *while the GPU executes `nxt_slot`*.
+   - Bumped AOT cache prefix to `/tmp/irontla_aotN_`.
+2. **Verification:**
+   - `AtomicLog_13B` (`-depth 14`, `--gpu-expand --disk-dedup /var/tmp --compress-frontier`): **100% bit-for-bit exact parity** (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left on queue).
+   - Full suite: `make check-version` (`v0.16.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.15.0` — Double-Buffered 512 MiB Async Ping-Pong GPU-Expand + 131K GPU Batches & Clean OOC Handoff UX (December 10, 2026)
 
