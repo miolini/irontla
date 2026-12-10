@@ -152,10 +152,11 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_dd_rtmp_p  = internal global ptr null, align 8 ; persistent per-process radix scatter buffer (zero copy-back!)
 @g_dd_rtmp_cap = internal global i64 0, align 8
 @g_dd_lbytes  = internal global i64 0, align 8 ; per-process batched cand_bytes accumulator (64x fewer atomics!)
-@g_gpu_ipc    = internal global ptr null, align 8 ; 256 MiB MAP_SHARED IPC region for GPU-Expand daemon
+@g_gpu_ipc    = internal global ptr null, align 8 ; 512 MiB (2x256 MiB) double-buffered MAP_SHARED IPC for GPU-Expand daemon
 @g_gpu_ipc_fd = internal global i32 -1, align 4
 @g_gpu_pid    = internal global i32 0, align 4
 @g_gpu_seq    = internal global i64 1, align 8
+@g_gpu_seq1   = internal global i64 1, align 8
 @g_gpu_mlir   = internal global ptr null, align 8
 
 @.fl_gpu_exp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
@@ -3719,12 +3720,14 @@ open_ipc:
   %fbad = icmp slt i32 %fd, 0
   br i1 %fbad, label %ret_end, label %tr_ipc
 tr_ipc:
-  call i32 @sys_ftruncate(i32 %fd, i64 268435456)
-  %ipc = call ptr @sys_mmap_file(i32 %fd, i64 268435456)
+  call i32 @sys_ftruncate(i32 %fd, i64 536870912)
+  %ipc = call ptr @sys_mmap_file(i32 %fd, i64 536870912)
   %ibad = icmp eq ptr %ipc, null
   br i1 %ibad, label %fail_close, label %init_hdr
 init_hdr:
   call void @llvm.memset.p0.i64(ptr %ipc, i8 0, i64 128, i1 false)
+  %ipc_s1_i = getelementptr inbounds i8, ptr %ipc, i64 268435456
+  call void @llvm.memset.p0.i64(ptr %ipc_s1_i, i8 0, i64 128, i1 false)
   %pid = call i32 @sys_fork()
   %is_ch = icmp eq i32 %pid, 0
   br i1 %is_ch, label %do_exec, label %do_wait_ready
@@ -3766,6 +3769,7 @@ ready_ok:
   store i32 %fd, ptr @g_gpu_ipc_fd, align 4
   store i32 %pid, ptr @g_gpu_pid, align 4
   store i64 1, ptr @g_gpu_seq, align 8
+  store i64 1, ptr @g_gpu_seq1, align 8
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_exp)
   call void @io_flush_all()
   ret void
@@ -3774,7 +3778,7 @@ fail_reap:
   call i32 @sys_wait4(i32 %pid, ptr %wst)
   br label %fail_unmap
 fail_unmap:
-  call i32 @sys_munmap(ptr %ipc, i64 268435456)
+  call i32 @sys_munmap(ptr %ipc, i64 536870912)
   br label %fail_close
 fail_close:
   call i32 @sys_ftruncate(i32 %fd, i64 0)
@@ -3800,7 +3804,7 @@ do_wait:
   call i32 @sys_wait4(i32 %pid, ptr %wst)
   br label %do_cl
 do_cl:
-  call i32 @sys_munmap(ptr %ipc, i64 268435456)
+  call i32 @sys_munmap(ptr %ipc, i64 536870912)
   %fd = load i32, ptr @g_gpu_ipc_fd, align 4
   %has_fd = icmp sge i32 %fd, 0
   br i1 %has_fd, label %cl_fd, label %clr_g
@@ -3970,52 +3974,62 @@ use_wb:
   store ptr %wb, ptr %c18, align 8
   store ptr @g_dd_wlen_p, ptr %c19, align 8
 
-  %h_nin  = getelementptr inbounds i64, ptr %ipc, i64 0
-  %h_outn = getelementptr inbounds i64, ptr %ipc, i64 1
-  %h_ogen = getelementptr inbounds i64, ptr %ipc, i64 2
-  %h_oerr = getelementptr inbounds i64, ptr %ipc, i64 3
-  %h_oinv = getelementptr inbounds i64, ptr %ipc, i64 4
-  %h_req  = getelementptr inbounds i64, ptr %ipc, i64 8
-  %h_ack  = getelementptr inbounds i64, ptr %ipc, i64 9
-  %ipc_in  = getelementptr inbounds i8, ptr %ipc, i64 4096
-  %ipc_out = getelementptr inbounds i8, ptr %ipc, i64 67108864
+  %ipc_s1 = getelementptr inbounds i8, ptr %ipc, i64 268435456
+  ; Safe dynamic batch limit: up to 131,072 raw states / 128 compressed blocks, clamped to 64 MiB input slot!
+  %max_in_sb = udiv i64 67104768, %sb
+  %cap_131k = icmp ugt i64 %max_in_sb, 131072
+  %raw_batch = select i1 %cap_131k, i64 131072, i64 %max_in_sb
+  %cb_raw0 = lshr i64 %raw_batch, 10
+  %cb_z = icmp sle i64 %cb_raw0, 0
+  %comp_blks = select i1 %cb_z, i64 1, i64 %cb_raw0
+
+  ; Double-buffered async ping-pong state:
+  ; inflight_slot (-1 = none, 0 or 1 = GPU currently executing), inflight_seq, next_slot (0 <-> 1)
   br label %floop
 
 floop:
+  %inf_slot = phi i32 [ -1, %use_wb ], [ %inf_slot_n, %next_iter ]
+  %inf_seq  = phi i64 [ 0,  %use_wb ], [ %inf_seq_n,  %next_iter ]
+  %nxt_slot = phi i32 [ 0,  %use_wb ], [ %nxt_slot_n, %next_iter ]
+
+  ; Step 1: Try to fill & submit the next 131K batch into nxt_slot (immediately overlapping with GPU on inf_slot!)
   %ec0 = load atomic i32, ptr %p_ec monotonic, align 4
   %has_e = icmp ne i32 %ec0, 0
-  br i1 %has_e, label %done_fl, label %chk_cap
+  br i1 %has_e, label %no_submit, label %chk_cap
 chk_cap:
   %cby = load atomic i64, ptr %p_cby monotonic, align 8
   %has_cap = icmp sgt i64 %ccap, 0
   %cap_hit = icmp sge i64 %cby, %ccap
   %stop_cap = and i1 %has_cap, %cap_hit
-  br i1 %stop_cap, label %done_fl, label %steal_batch
+  br i1 %stop_cap, label %no_submit, label %steal_batch
 
 steal_batch:
+  %use_ns1 = icmp ne i32 %nxt_slot, 0
+  %ns_base = select i1 %use_ns1, ptr %ipc_s1, ptr %ipc
+  %ns_in   = getelementptr inbounds i8, ptr %ns_base, i64 4096
   br i1 %is_fc, label %steal_comp, label %steal_raw
 
 steal_raw:
-  %sr0 = atomicrmw add ptr %p_wcur, i64 32768 monotonic, align 8
+  %sr0 = atomicrmw add ptr %p_wcur, i64 %raw_batch monotonic, align 8
   %sr_d = icmp sge i64 %sr0, %lim
-  br i1 %sr_d, label %done_fl, label %cp_raw
+  br i1 %sr_d, label %no_submit, label %cp_raw
 cp_raw:
-  %sr_e0 = add i64 %sr0, 32768
+  %sr_e0 = add i64 %sr0, %raw_batch
   %sr_ov = icmp sgt i64 %sr_e0, %lim
   %sr_e = select i1 %sr_ov, i64 %lim, i64 %sr_e0
   %bn_r = sub i64 %sr_e, %sr0
   %soff = mul i64 %sr0, %sb
   %sp = getelementptr inbounds i8, ptr %cur_front, i64 %soff
   %cpb = mul i64 %bn_r, %sb
-  call void @llvm.memcpy.p0.p0.i64(ptr %ipc_in, ptr %sp, i64 %cpb, i1 false)
-  br label %run_gpu
+  call void @llvm.memcpy.p0.p0.i64(ptr %ns_in, ptr %sp, i64 %cpb, i1 false)
+  br label %submit_gpu
 
 steal_comp:
-  %sb0 = atomicrmw add ptr %p_wcur, i64 32 monotonic, align 8
+  %sb0 = atomicrmw add ptr %p_wcur, i64 %comp_blks monotonic, align 8
   %sb_d = icmp sge i64 %sb0, %lim
-  br i1 %sb_d, label %done_fl, label %dec_comp
+  br i1 %sb_d, label %no_submit, label %dec_comp
 dec_comp:
-  %sb_e0 = add i64 %sb0, 32
+  %sb_e0 = add i64 %sb0, %comp_blks
   %sb_ov = icmp sgt i64 %sb_e0, %lim
   %sb_e = select i1 %sb_ov, i64 %lim, i64 %sb_e0
   br label %dc_loop
@@ -4023,7 +4037,7 @@ dc_loop:
   %bid = phi i64 [ %sb0, %dec_comp ], [ %bid1, %dc_body ]
   %bc = phi i64 [ 0, %dec_comp ], [ %bc1, %dc_body ]
   %dc_d = icmp sge i64 %bid, %sb_e
-  br i1 %dc_d, label %run_gpu, label %dc_body
+  br i1 %dc_d, label %submit_gpu, label %dc_body
 dc_body:
   %bp0 = getelementptr inbounds %FrBlk, ptr %cidx, i64 %bid, i32 0
   %bp1 = getelementptr inbounds %FrBlk, ptr %cidx, i64 %bid, i32 1
@@ -4035,54 +4049,77 @@ dc_body:
   %cbcnt = zext i32 %cbcnt32 to i64
   %cbsrc = getelementptr inbounds i8, ptr %cur_front, i64 %cboff
   %doff = mul i64 %bc, %sb
-  %ddst = getelementptr inbounds i8, ptr %ipc_in, i64 %doff
+  %ddst = getelementptr inbounds i8, ptr %ns_in, i64 %doff
   call void @aot_rle_decode_states(ptr %cbsrc, i64 %cblen, i64 %cbcnt, i64 %sb, ptr %ddst)
   %bc1 = add i64 %bc, %cbcnt
   %bid1 = add i64 %bid, 1
   br label %dc_loop
 
-run_gpu:
+submit_gpu:
   %bn = phi i64 [ %bn_r, %cp_raw ], [ %bc, %dc_loop ]
   %bn_pos = icmp sgt i64 %bn, 0
-  br i1 %bn_pos, label %do_disp, label %floop
+  br i1 %bn_pos, label %do_disp, label %no_submit
 do_disp:
-  store i64 %bn, ptr %h_nin, align 8
-  %seq0 = load i64, ptr @g_gpu_seq, align 8
+  %ns_nin = getelementptr inbounds i64, ptr %ns_base, i64 0
+  %ns_req = getelementptr inbounds i64, ptr %ns_base, i64 8
+  store i64 %bn, ptr %ns_nin, align 8
+  %seq_p = select i1 %use_ns1, ptr @g_gpu_seq1, ptr @g_gpu_seq
+  %seq0 = load i64, ptr %seq_p, align 8
   %seq1 = add i64 %seq0, 1
-  store i64 %seq1, ptr @g_gpu_seq, align 8
-  store atomic i64 %seq1, ptr %h_req release, align 8
+  store i64 %seq1, ptr %seq_p, align 8
+  store atomic i64 %seq1, ptr %ns_req release, align 8
+  br label %chk_inflight
+
+no_submit:
+  br label %chk_inflight
+
+chk_inflight:
+  %did_sub = phi i1  [ true,  %do_disp ], [ false, %no_submit ]
+  %sub_seq = phi i64 [ %seq1, %do_disp ], [ 0,     %no_submit ]
+  %has_inf = icmp sge i32 %inf_slot, 0
+  br i1 %has_inf, label %wait_inf, label %after_ingest
+
+wait_inf:
+  %use_is1 = icmp ne i32 %inf_slot, 0
+  %is_base = select i1 %use_is1, ptr %ipc_s1, ptr %ipc
+  %is_outn = getelementptr inbounds i64, ptr %is_base, i64 1
+  %is_ogen = getelementptr inbounds i64, ptr %is_base, i64 2
+  %is_oerr = getelementptr inbounds i64, ptr %is_base, i64 3
+  %is_oinv = getelementptr inbounds i64, ptr %is_base, i64 4
+  %is_ack  = getelementptr inbounds i64, ptr %is_base, i64 9
+  %is_out  = getelementptr inbounds i8,  ptr %is_base, i64 67108864
   br label %wait_ack
 wait_ack:
-  %ack = load atomic i64, ptr %h_ack acquire, align 8
-  %got = icmp eq i64 %ack, %seq1
+  %ack = load atomic i64, ptr %is_ack acquire, align 8
+  %got = icmp eq i64 %ack, %inf_seq
   br i1 %got, label %got_ack, label %wait_ack
 got_ack:
-  %oerr = load i64, ptr %h_oerr, align 8
+  %oerr = load i64, ptr %is_oerr, align 8
   %has_oe = icmp ne i64 %oerr, 0
   br i1 %has_oe, label %set_oe, label %ing_start
 set_oe:
   %oe32 = trunc i64 %oerr to i32
-  %oinv = load i64, ptr %h_oinv, align 8
+  %oinv = load i64, ptr %is_oinv, align 8
   %oi32 = trunc i64 %oinv to i32
   cmpxchg ptr %p_ec, i32 0, i32 %oe32 acq_rel monotonic, align 4
   store atomic i32 %oi32, ptr %p_ei release, align 4
-  br label %done_fl
+  br label %after_ingest
 ing_start:
-  %ogen = load i64, ptr %h_ogen, align 8
+  %ogen = load i64, ptr %is_ogen, align 8
   atomicrmw add ptr %p_tgen, i64 %ogen monotonic, align 8
-  %out_n = load i64, ptr %h_outn, align 8
+  %out_n = load i64, ptr %is_outn, align 8
   br label %iloop
 iloop:
   %i = phi i64 [ 0, %ing_start ], [ %i1, %do_emit ]
   %id = icmp sge i64 %i, %out_n
-  br i1 %id, label %floop, label %ibody
+  br i1 %id, label %after_ingest, label %ibody
 ibody:
   %ipf = add i64 %i, 16
   %pf_ok = icmp slt i64 %ipf, %out_n
   br i1 %pf_ok, label %do_pf, label %do_emit
 do_pf:
   %pfoff = mul i64 %ipf, %rec_sz
-  %pfrec = getelementptr inbounds i8, ptr %ipc_out, i64 %pfoff
+  %pfrec = getelementptr inbounds i8, ptr %is_out, i64 %pfoff
   %pffp = load i64, ptr %pfrec, align 8
   %pfsl = and i64 %pffp, %fp_mask
   %pfa = getelementptr inbounds i64, ptr %fpa, i64 %pfsl
@@ -4090,12 +4127,21 @@ do_pf:
   br label %do_emit
 do_emit:
   %roff = mul i64 %i, %rec_sz
-  %rec = getelementptr inbounds i8, ptr %ipc_out, i64 %roff
+  %rec = getelementptr inbounds i8, ptr %is_out, i64 %roff
   %fp = load i64, ptr %rec, align 8
   %stptr = getelementptr inbounds i8, ptr %rec, i64 8
   call void @aot_dd_emit_cand(ptr %ctx, i64 %fp, ptr %stptr)
   %i1 = add i64 %i, 1
   br label %iloop
+
+after_ingest:
+  br i1 %did_sub, label %next_iter, label %done_fl
+
+next_iter:
+  %inf_slot_n = add i32 %nxt_slot, 0
+  %inf_seq_n  = add i64 %sub_seq, 0
+  %nxt_slot_n = xor i32 %nxt_slot, 1
+  br label %floop
 
 done_fl:
   call void @aot_dd_flush_all_wbufs(ptr %ctx)

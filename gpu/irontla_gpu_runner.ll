@@ -2763,7 +2763,7 @@ entry:
   br i1 %fd_bad, label %ret_err, label %do_mmap
 
 do_mmap:
-  %ipc = call ptr @mmap(ptr null, i64 268435456, i32 3, i32 1, i32 %fd_ipc, i64 0)
+  %ipc = call ptr @mmap(ptr null, i64 536870912, i32 3, i32 1, i32 %fd_ipc, i64 0)
   %ipc_i = ptrtoint ptr %ipc to i64
   %ipc_bad = icmp eq i64 %ipc_i, -1
   br i1 %ipc_bad, label %close_err, label %vk_init
@@ -3264,24 +3264,27 @@ mk_cb:
   call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si, ptr null)
   call i32 @vkQueueWaitIdle(ptr %queue)
 
-  ; Publish capacities & signal READY (ack_seq = 1) in IPC header
-  %h_nin  = getelementptr inbounds i64, ptr %ipc, i64 0
-  %h_outn = getelementptr inbounds i64, ptr %ipc, i64 1
-  %h_ogen = getelementptr inbounds i64, ptr %ipc, i64 2
-  %h_oerr = getelementptr inbounds i64, ptr %ipc, i64 3
-  %h_oinv = getelementptr inbounds i64, ptr %ipc, i64 4
-  %h_maxi = getelementptr inbounds i64, ptr %ipc, i64 5
-  %h_maxo = getelementptr inbounds i64, ptr %ipc, i64 6
-  %h_sb   = getelementptr inbounds i64, ptr %ipc, i64 7
-  %h_req  = getelementptr inbounds i64, ptr %ipc, i64 8
-  %h_ack  = getelementptr inbounds i64, ptr %ipc, i64 9
-  store i64 %max_in, ptr %h_maxi, align 8
-  store i64 %max_out, ptr %h_maxo, align 8
-  store i64 %sb, ptr %h_sb, align 8
-  store atomic i64 1, ptr %h_ack release, align 8
+  ; Publish capacities & signal READY (ack_seq = 1) in BOTH double-buffered 256 MiB IPC slots!
+  %ipc_s1 = getelementptr inbounds i8, ptr %ipc, i64 268435456
+  %h_maxi0 = getelementptr inbounds i64, ptr %ipc, i64 5
+  %h_maxo0 = getelementptr inbounds i64, ptr %ipc, i64 6
+  %h_sb0   = getelementptr inbounds i64, ptr %ipc, i64 7
+  %h_req0  = getelementptr inbounds i64, ptr %ipc, i64 8
+  %h_ack0  = getelementptr inbounds i64, ptr %ipc, i64 9
+  store i64 %max_in, ptr %h_maxi0, align 8
+  store i64 %max_out, ptr %h_maxo0, align 8
+  store i64 %sb, ptr %h_sb0, align 8
+  %h_maxi1 = getelementptr inbounds i64, ptr %ipc_s1, i64 5
+  %h_maxo1 = getelementptr inbounds i64, ptr %ipc_s1, i64 6
+  %h_sb1   = getelementptr inbounds i64, ptr %ipc_s1, i64 7
+  %h_req1  = getelementptr inbounds i64, ptr %ipc_s1, i64 8
+  %h_ack1  = getelementptr inbounds i64, ptr %ipc_s1, i64 9
+  store i64 %max_in, ptr %h_maxi1, align 8
+  store i64 %max_out, ptr %h_maxo1, align 8
+  store i64 %sb, ptr %h_sb1, align 8
+  store atomic i64 1, ptr %h_ack1 release, align 8
+  store atomic i64 1, ptr %h_ack0 release, align 8
 
-  %ipc_in  = getelementptr inbounds i8, ptr %ipc, i64 4096
-  %ipc_out = getelementptr inbounds i8, ptr %ipc, i64 67108864
   %c0p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 0
   %c1p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 1
   %c7p  = getelementptr inbounds i32, ptr %ctrl_ptr, i64 7
@@ -3297,16 +3300,33 @@ mk_cb:
   br label %dloop
 
 dloop:
-  %last_seq = phi i64 [ 1, %mk_cb ], [ %req_v, %d_ack ]
+  %last_seq0 = phi i64 [ 1, %mk_cb ], [ %next_seq0, %d_ack ]
+  %last_seq1 = phi i64 [ 1, %mk_cb ], [ %next_seq1, %d_ack ]
+  %pref_slot = phi i32 [ 0, %mk_cb ], [ %next_pref, %d_ack ]
   br label %dwait
 dwait:
   %sp_c = phi i32 [ 0, %dloop ], [ %sp_n, %d_spin ], [ 0, %d_sleep ]
-  %req_v = load atomic i64, ptr %h_req acquire, align 8
-  %is_quit = icmp slt i64 %req_v, 0
-  br i1 %is_quit, label %d_done, label %d_chk_new
-d_chk_new:
-  %has_work = icmp sgt i64 %req_v, %last_seq
-  br i1 %has_work, label %d_exec, label %d_backoff
+  %req0 = load atomic i64, ptr %h_req0 acquire, align 8
+  %q0 = icmp slt i64 %req0, 0
+  br i1 %q0, label %d_done, label %d_chk_s1q
+d_chk_s1q:
+  %req1 = load atomic i64, ptr %h_req1 acquire, align 8
+  %q1 = icmp slt i64 %req1, 0
+  br i1 %q1, label %d_done, label %d_pick
+d_pick:
+  %has0 = icmp sgt i64 %req0, %last_seq0
+  %has1 = icmp sgt i64 %req1, %last_seq1
+  %has_any = or i1 %has0, %has1
+  br i1 %has_any, label %d_sel_slot, label %d_backoff
+d_sel_slot:
+  %want1 = icmp ne i32 %pref_slot, 0
+  %pick1_a = and i1 %want1, %has1
+  %no0 = xor i1 %has0, true
+  %use_s1 = or i1 %pick1_a, %no0
+  %cur_slot = select i1 %use_s1, i32 1, i32 0
+  %req_v = select i1 %use_s1, i64 %req1, i64 %req0
+  %slot_base = select i1 %use_s1, ptr %ipc_s1, ptr %ipc
+  br label %d_exec
 d_backoff:
   %sp_hot = icmp ult i32 %sp_c, 512
   br i1 %sp_hot, label %d_spin, label %d_sleep
@@ -3318,6 +3338,14 @@ d_sleep:
   br label %dwait
 
 d_exec:
+  %h_nin   = getelementptr inbounds i64, ptr %slot_base, i64 0
+  %h_outn  = getelementptr inbounds i64, ptr %slot_base, i64 1
+  %h_ogen  = getelementptr inbounds i64, ptr %slot_base, i64 2
+  %h_oerr  = getelementptr inbounds i64, ptr %slot_base, i64 3
+  %h_oinv  = getelementptr inbounds i64, ptr %slot_base, i64 4
+  %h_ack   = getelementptr inbounds i64, ptr %slot_base, i64 9
+  %ipc_in  = getelementptr inbounds i8, ptr %slot_base, i64 4096
+  %ipc_out = getelementptr inbounds i8, ptr %slot_base, i64 67108864
   %n_in = load i64, ptr %h_nin, align 8
   %in_bytes = mul i64 %n_in, %sb
   call ptr @memcpy(ptr %in_ptr, ptr %ipc_in, i64 %in_bytes)
@@ -3375,6 +3403,10 @@ d_ack:
   store i64 %err64, ptr %h_oerr, align 8
   store i64 %inv64, ptr %h_oinv, align 8
   store atomic i64 %req_v, ptr %h_ack release, align 8
+  %was_s1 = icmp ne i32 %cur_slot, 0
+  %next_seq0 = select i1 %was_s1, i64 %last_seq0, i64 %req_v
+  %next_seq1 = select i1 %was_s1, i64 %req_v, i64 %last_seq1
+  %next_pref = xor i32 %cur_slot, 1
   br label %dloop
 
 d_done:
@@ -3392,7 +3424,7 @@ d_done:
   call void @destroy_buf(ptr %dev, ptr %b_in)
   call void @vkDestroyDevice(ptr %dev, ptr null)
   call void @vkDestroyInstance(ptr %inst, ptr null)
-  call i32 @munmap(ptr %ipc, i64 268435456)
+  call i32 @munmap(ptr %ipc, i64 536870912)
   call i32 @close(i32 %fd_ipc)
   ret i32 0
 
@@ -3412,7 +3444,7 @@ dest_inst_err:
 unmap_err:
   %h_ack_f = getelementptr inbounds i64, ptr %ipc, i64 9
   store atomic i64 -1, ptr %h_ack_f release, align 8
-  call i32 @munmap(ptr %ipc, i64 268435456)
+  call i32 @munmap(ptr %ipc, i64 536870912)
   call i32 @close(i32 %fd_ipc)
   ret i32 1
 }

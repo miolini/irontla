@@ -1,6 +1,19 @@
 # IronTLA Progress
 
-Current version: `v0.14.0` (updated December 10, 2026).
+Current version: `v0.15.0` (updated December 10, 2026).
+
+## `v0.15.0` — Double-Buffered 512 MiB Async Ping-Pong GPU-Expand + 131K GPU Batches & Clean OOC Handoff UX (December 10, 2026)
+
+Eliminated synchronous CPU-ingest / GPU-idle bubbles in Hybrid GPU-Expand mode and bumped GPU batch size 4× (`32K` → `131K` states) in 100% pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `gpu/irontla_gpu_runner.ll`, `src/main.ll`, `src/aot_cpu.ll`):
+
+1. **512 MiB Double-Buffered Ping-Pong GPU IPC (`gpu/irontla_gpu_runner.ll`, `runtime/aot_bfs_runtime.ll`):** Upgraded `/tmp/irontla_gpu_ipc.bin` from a single `256 MiB` synchronous buffer to two independent `256 MiB` ping-pong slots (`Slot 0` at `+0`, `Slot 1` at `+256 MiB`), each with its own atomic `(h_req, h_ack)` mailbox. `@run_vulkan_expand_daemon` alternates polling both slots and immediately executes the queued slot with zero sleep/wait latency.
+2. **Overlapped Async GPU Feeder + 4× Larger `131,072`-State GPU Batches (`@aot_worker_gpu_feeder` in `runtime/aot_bfs_runtime.ll`):**
+   - Worker 0 now steals up to `131,072` raw states (or `128` compressed blocks, dynamically clamped to the `64 MiB` slot input cap), submits the next batch to the idle slot immediately, and ingests the previous slot's output candidates (`~1M+` states) on CPU *while the Metal/Vulkan GPU executes the next `131K` batch concurrently*.
+   - Bumped AOT cache prefix to `/tmp/irontla_aotM_`.
+3. **Clean OOC Handoff Logging (`gpu/irontla_gpu_runner.ll`, `src/main.ll`):** Replaced the misleading `Error: GPU frontier buffer overflow.` stderr line on normal VRAM-limit OOC handoff with `[IronTLA] GPU in-VRAM frontier capacity reached; switching to OOC.` and `[IronTLA] Handing off to Hybrid GPU-Expand + CPU + disk-dedup out-of-core.`
+4. **Verification:**
+   - `AtomicLog_13B` (`-depth 14`, `--gpu-expand --disk-dedup /var/tmp --compress-frontier`): **100% bit-for-bit exact parity** (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left on queue).
+   - Full suite: `make check-version` (`v0.15.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.14.0` — Universal Resource Elasticity: Column-Plane Bit-Packed Frontiers, Live Sparse Hole-Punching, Prefix-31 Disk-Dedup & Multi-Worker Fork-Safety Fix (December 10, 2026)
 
