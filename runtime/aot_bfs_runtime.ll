@@ -152,6 +152,8 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_dd_cbuf_cap = internal global i64 0, align 8
 @g_dd_rtmp_p  = internal global ptr null, align 8 ; persistent per-process radix scatter buffer (zero copy-back!)
 @g_dd_rtmp_cap = internal global i64 0, align 8
+@g_dd_ibuf_p  = internal global ptr null, align 8 ; persistent per-process 16B {fp, off} indirect sort buffer (8x smaller!)
+@g_dd_ibuf_cap = internal global i64 0, align 8
 @g_dd_lbytes  = internal global i64 0, align 8 ; per-process batched cand_bytes accumulator (64x fewer atomics!)
 @g_gpu_ipc    = internal global ptr null, align 8 ; 512 MiB (2x256 MiB) double-buffered MAP_SHARED IPC for GPU-Expand daemon
 @g_gpu_ipc_fd = internal global i32 -1, align 4
@@ -1023,11 +1025,38 @@ dec_m0:
   %p0_mn = getelementptr inbounds i8, ptr %src, i64 %si1
   %m0_val = load i8, ptr %p0_mn, align 1
   %si_m0 = add i64 %si1, 1
-  br label %m0_loop
+  %sb2 = shl i64 %sb, 1
+  %sb3 = add i64 %sb2, %sb
+  %sb4 = shl i64 %sb, 2
+  br label %m0_unroll4
+
+m0_unroll4:
+  %u0_i = phi i64 [ 0, %dec_m0 ], [ %u0_i4, %m0_u4_body ]
+  %u0_off = phi i64 [ 0, %dec_m0 ], [ %u0_off4, %m0_u4_body ]
+  %u0_end = add i64 %u0_i, 4
+  %u0_ok = icmp sle i64 %u0_end, %cnt
+  br i1 %u0_ok, label %m0_u4_body, label %m0_loop
+
+m0_u4_body:
+  %u0_p0 = add i64 %u0_off, %col
+  %u0_p1 = add i64 %u0_p0, %sb
+  %u0_p2 = add i64 %u0_p0, %sb2
+  %u0_p3 = add i64 %u0_p0, %sb3
+  %u0_g0 = getelementptr inbounds i8, ptr %dst, i64 %u0_p0
+  %u0_g1 = getelementptr inbounds i8, ptr %dst, i64 %u0_p1
+  %u0_g2 = getelementptr inbounds i8, ptr %dst, i64 %u0_p2
+  %u0_g3 = getelementptr inbounds i8, ptr %dst, i64 %u0_p3
+  store i8 %m0_val, ptr %u0_g0, align 1
+  store i8 %m0_val, ptr %u0_g1, align 1
+  store i8 %m0_val, ptr %u0_g2, align 1
+  store i8 %m0_val, ptr %u0_g3, align 1
+  %u0_i4 = add i64 %u0_i, 4
+  %u0_off4 = add i64 %u0_off, %sb4
+  br label %m0_unroll4
 
 m0_loop:
-  %d0_i = phi i64 [ 0, %dec_m0 ], [ %d0_i1, %m0_body ]
-  %d0_off = phi i64 [ 0, %dec_m0 ], [ %d0_off1, %m0_body ]
+  %d0_i = phi i64 [ %u0_i, %m0_unroll4 ], [ %d0_i1, %m0_body ]
+  %d0_off = phi i64 [ %u0_off, %m0_unroll4 ], [ %d0_off1, %m0_body ]
   %d0_done = icmp sge i64 %d0_i, %cnt
   br i1 %d0_done, label %col_done, label %m0_body
 
@@ -2698,7 +2727,49 @@ dd_read_c:
   %cbuf = phi ptr [ %cbuf0, %do_part ], [ %cbuf_new, %save_cb ]
   call i64 @sys_lseek(i32 %cfd, i64 0, i32 0)
   call void @aot_read_all(i32 %cfd, ptr %cbuf, i64 %cbytes)
-  %cbuf_s = call ptr @aot_dd_radix_sort_into(ptr %cbuf, i64 %m, i64 %rec_sz)
+  ; Indirect 16-byte {fp64, byte_off} radix sort (8x smaller than 128B records, zero state-copy for duplicates!)
+  %ibytes = shl i64 %m, 4
+  %ibuf0 = load ptr, ptr @g_dd_ibuf_p, align 8
+  %icap0 = load i64, ptr @g_dd_ibuf_cap, align 8
+  %i_ok1 = icmp ne ptr %ibuf0, null
+  %i_ok2 = icmp uge i64 %icap0, %ibytes
+  %i_fit = and i1 %i_ok1, %i_ok2
+  br i1 %i_fit, label %fill_idx_init, label %grow_ibuf
+grow_ibuf:
+  br i1 %i_ok1, label %unmap_old_ib, label %alloc_new_ib
+unmap_old_ib:
+  call i32 @sys_munmap(ptr %ibuf0, i64 %icap0)
+  br label %alloc_new_ib
+alloc_new_ib:
+  %ibuf_new = call ptr @sys_mmap_shared(i64 %ibytes)
+  %ib_null = icmp eq ptr %ibuf_new, null
+  br i1 %ib_null, label %dd_oom, label %save_ib
+save_ib:
+  store ptr %ibuf_new, ptr @g_dd_ibuf_p, align 8
+  store i64 %ibytes, ptr @g_dd_ibuf_cap, align 8
+  br label %fill_idx_init
+fill_idx_init:
+  %ibuf_idx = phi ptr [ %ibuf0, %dd_read_c ], [ %ibuf_new, %save_ib ]
+  br label %fill_idx_loop
+fill_idx_loop:
+  %fi_i = phi i64 [ 0, %fill_idx_init ], [ %fi_i1, %fill_idx_body ]
+  %fi_off = phi i64 [ 0, %fill_idx_init ], [ %fi_off1, %fill_idx_body ]
+  %fi_d = icmp sge i64 %fi_i, %m
+  br i1 %fi_d, label %do_idx_sort, label %fill_idx_body
+fill_idx_body:
+  %fi_src = getelementptr inbounds i8, ptr %cbuf, i64 %fi_off
+  %fi_fp = load i64, ptr %fi_src, align 8
+  %fi_ioff = shl i64 %fi_i, 4
+  %fi_dp0 = getelementptr inbounds i8, ptr %ibuf_idx, i64 %fi_ioff
+  store i64 %fi_fp, ptr %fi_dp0, align 8
+  %fi_ioff8 = or i64 %fi_ioff, 8
+  %fi_dp1 = getelementptr inbounds i8, ptr %ibuf_idx, i64 %fi_ioff8
+  store i64 %fi_off, ptr %fi_dp1, align 8
+  %fi_i1 = add i64 %fi_i, 1
+  %fi_off1 = add i64 %fi_off, %rec_sz
+  br label %fill_idx_loop
+do_idx_sort:
+  %cbuf_s = call ptr @aot_dd_radix_sort_into(ptr %ibuf_idx, i64 %m, i64 16)
 
   call i64 @sys_lseek(i32 %old_fd, i64 0, i32 0)
   call i64 @sys_lseek(i32 %new_fd, i64 0, i32 0)
@@ -2714,7 +2785,7 @@ prime_old:
   %ofp0 = call i64 @aot_dd_get_uvarint(i32 %old_fd, ptr %ibuf, ptr %ib_pos_p, ptr %ib_len_p)
   br label %mloop_entry
 mloop_entry:
-  %ofp_init = phi i64 [ %ofp0, %prime_old ], [ 0, %dd_read_c ]
+  %ofp_init = phi i64 [ %ofp0, %prime_old ], [ 0, %do_idx_sort ]
   %cfp0 = load i64, ptr %cbuf_s, align 8
   br label %mloop
 
@@ -2780,7 +2851,7 @@ m_skip_c:
   %sk_more = icmp slt i64 %ci_sk, %m
   br i1 %sk_more, label %m_skip_ld, label %m_cont
 m_skip_ld:
-  %crec_sk = getelementptr inbounds i8, ptr %cur_crec, i64 %rec_sz
+  %crec_sk = getelementptr inbounds i8, ptr %cur_crec, i64 16
   %cfp_sk = load i64, ptr %crec_sk, align 8
   br label %m_cont
 
@@ -2813,7 +2884,10 @@ old_done:
 m_take_new:
   %del_new = sub i64 %cur_cfp, %prev_out
   call void @aot_dd_put_uvarint(i32 %new_fd, ptr %obuf, ptr %ob_pos_p, i64 %del_new)
-  %cst = getelementptr inbounds i8, ptr %cur_crec, i64 8
+  %p_roff_n = getelementptr inbounds i8, ptr %cur_crec, i64 8
+  %roff_n = load i64, ptr %p_roff_n, align 8
+  %st_off_n = add i64 %roff_n, 8
+  %cst = getelementptr inbounds i8, ptr %cbuf, i64 %st_off_n
   %ld0 = load i64, ptr %ldist_p, align 8
   %ld1 = add i64 %ld0, 1
   store i64 %ld1, ptr %ldist_p, align 8
@@ -2868,7 +2942,7 @@ m_fr_done_step:
   %tn_more = icmp slt i64 %ci_t, %m
   br i1 %tn_more, label %m_new_ld, label %m_cont
 m_new_ld:
-  %crec_t = getelementptr inbounds i8, ptr %cur_crec, i64 %rec_sz
+  %crec_t = getelementptr inbounds i8, ptr %cur_crec, i64 16
   %cfp_t = load i64, ptr %crec_t, align 8
   br label %m_cont
 
@@ -4106,6 +4180,8 @@ child_entry:
   store i64 0, ptr @g_dd_cbuf_cap, align 8
   store ptr null, ptr @g_dd_rtmp_p, align 8
   store i64 0, ptr @g_dd_rtmp_cap, align 8
+  store ptr null, ptr @g_dd_ibuf_p, align 8
+  store i64 0, ptr @g_dd_ibuf_cap, align 8
   store i64 0, ptr @g_dd_lbytes, align 8
   call void @aot_child_loop(ptr %ctrl, ptr %lbuf)
   unreachable
@@ -5111,8 +5187,9 @@ add_init_shm:
   ; 2) Immediately reclaim old 64-bit fp slabs BEFORE allocating the Full-RAM hot-cache (zero swap!)
   call i32 @sys_munmap(ptr %cur_fpa_dd, i64 137438953472)
   call i32 @sys_munmap(ptr %cur_fpb_dd, i64 137438953472)
-  ; 3) Allocate Full-RAM hot-cache (pow2 <= ram_budget/2, up to 64 GiB -> 8 GiB / 1.07B slots on 32 GiB host!)
-  %ahc_b0 = lshr i64 %ram_budget, 1
+  ; 3) Allocate Full-RAM hot-cache (pow2 <= ram_budget*2/3, up to 64 GiB -> 16 GiB / 2.15B slots on 32 GiB host!)
+  %ahc_2x = shl i64 %ram_budget, 1
+  %ahc_b0 = udiv i64 %ahc_2x, 3
   %ahc_lo = icmp ult i64 %ahc_b0, 8388608
   %ahc_b1 = select i1 %ahc_lo, i64 8388608, i64 %ahc_b0
   %ahc_hi = icmp ugt i64 %ahc_b1, 68719476736
@@ -5223,7 +5300,7 @@ run_level:
 
 expand_batch_loop:
   ; Recompute adaptive disk-aware cand_cap before EVERY micro-batch so IronTLA adapts live to any storage size!
-  ; Keeps safety headroom (2 GiB on >=8 GiB drives, 25% on smaller drives) and clamps to [64 MiB, 8 GiB].
+  ; Keeps safety headroom (2 GiB on >=8 GiB drives, 25% on smaller drives) and clamps to [64 MiB, 16 GiB].
   %cd_dir = call ptr @aot_pick_spill_dir(ptr %spill_dir)
   %cd_free = call i64 @sys_free_disk(ptr %cd_dir)
   %cd_valid = icmp sgt i64 %cd_free, 0
@@ -5234,11 +5311,11 @@ expand_batch_loop:
   %cd_has_u = icmp ugt i64 %cd_fpos, %cd_res
   %cd_usub = sub i64 %cd_fpos, %cd_res
   %cd_usable = select i1 %cd_has_u, i64 %cd_usub, i64 0
-  %cd_q = lshr i64 %cd_usable, 2
+  %cd_q = udiv i64 %cd_usable, 3
   %cd_lo = icmp ult i64 %cd_q, 67108864
   %cd_c1 = select i1 %cd_lo, i64 67108864, i64 %cd_q
-  %cd_hi = icmp ugt i64 %cd_c1, 8589934592
-  %cd_c2 = select i1 %cd_hi, i64 8589934592, i64 %cd_c1
+  %cd_hi = icmp ugt i64 %cd_c1, 17179869184
+  %cd_c2 = select i1 %cd_hi, i64 17179869184, i64 %cd_c1
   %tiny_ram_cap = icmp ule i64 %ram_budget, 2147483648
   %micro_ram = icmp ult i64 %ram_budget, 268435456
   %tiny_cap_v = select i1 %micro_ram, i64 134217728, i64 536870912

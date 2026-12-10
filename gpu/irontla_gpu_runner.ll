@@ -2783,7 +2783,7 @@ vk_init:
   %max_out = udiv i64 201326592, %rec_sz
   %in_sz = mul i64 %max_in, %sb
   %out_sz = mul i64 %max_out, %rec_sz
-  %vis_sz = add i64 0, 268435456
+  %vis_sz = add i64 0, 1073741824
 
   %ecnt_p = alloca i32, align 4
   store i32 0, ptr %ecnt_p, align 4

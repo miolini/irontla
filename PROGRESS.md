@@ -1,6 +1,22 @@
 # IronTLA Progress
 
-Current version: `v0.16.0` (updated December 10, 2026).
+Current version: `v0.17.0` (updated December 10, 2026).
+
+## `v0.17.0` — 16B Indirect Radix Sort, 1 GiB GPU + 2/3-RAM CPU Hot-Caches, 16 GiB Adaptive `cand_cap` & 4× Unrolled Mode-0 Frontier Decode (December 10, 2026)
+
+Attacked the remaining out-of-core merge & dedup bottlenecks for 13B–100B+ runs in 100% pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `gpu/irontla_gpu_runner.ll`, `src/aot_cpu.ll`):
+
+1. **16-Byte Indirect `{fp64, byte_off}` Radix Sort (`@aot_worker_dd_merge` in `runtime/aot_bfs_runtime.ll`):** Replaced full `128`-byte record scattering in `@aot_dd_radix_sort_into` with a persistent per-worker `16`-byte index-pair buffer (`@g_dd_ibuf_p`, reset post-`fork()`), cutting radix-sort DRAM traffic by **8×** and completely skipping 120-byte state reads for all duplicate candidates during the 64-partition merge.
+2. **4× Larger `1 GiB` GPU 2-Way Hot-Cache + `2/3`-RAM CPU 8-Way Hot-Cache (`gpu/irontla_gpu_runner.ll`, `src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`):**
+   - Upgraded the OOC GPU 2-way exact-64b hot-cache from `256 MiB` (`33M` slots) to **`1 GiB` (`134M` slots, mask `134217726`)**, filtering far more duplicate successors on-GPU before IPC/CPU ingest.
+   - Upgraded the auto-escalated CPU 8-way RAM hot-cache ceiling from `ram_budget / 2` to **`ram_budget * 2 / 3`** (`16 GiB` / `2.15B` exact 64-bit slots on 32 GB hosts, scaling down automatically on smaller hosts). Bumped AOT cache prefix to `/tmp/irontla_aotO_`.
+3. **16 GiB Adaptive `cand_cap` Ceiling + 4× Unrolled Mode-0 Column-Bitpack Decode (`runtime/aot_bfs_runtime.ll`):**
+   - Raised live per-batch `cand_cap` to `clamp((free_disk - headroom) / 3, 64 MiB, 16 GiB)`, cutting total full-set `fp_p00..63.bin` streaming merges by **2×** (saving terabytes of SSD I/O across 13B states).
+   - Unrolled `aot_rle_decode_states` Mode-0 constant-column scatter 4× (covering ~87% of `AtomicLog_13B` state columns) to eliminate GPU feed latency.
+4. **Verification:**
+   - `AtomicLog_65M` (`--no-gpu --max-ram 512M`): **100% bit-exact parity** (`295,764,044` gen / `65,606,927` distinct / depth `29`).
+   - `AtomicLog_13B` (`-depth 14`, `--gpu-expand --disk-dedup /var/tmp --compress-frontier`): **100% bit-exact parity** (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left, `1.9 s` BFS after shader cache).
+   - Full suite: `make check-version` (`v0.17.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.16.0` — All-GPU Double-Buffered 131K Expand + 12-Core Parallel Ingest (`epoch = 7`) (December 10, 2026)
 
