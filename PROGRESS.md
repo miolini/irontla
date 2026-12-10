@@ -2,9 +2,15 @@
 
 Current version: `v0.17.1` (updated December 10, 2026).
 
-## `v0.17.1` — Swap-Free CPU Hot-Cache Tuning (`ram_budget / 2`) Alongside `1 GiB` GPU Hot-Cache (December 10, 2026)
+## `v0.17.1` — Swap-Free CPU Hot-Cache Tuning (`ram_budget / 2`) Alongside `1 GiB` GPU Hot-Cache & Full `13.66B`-State `AtomicLog_13B` Verification Milestone (December 10, 2026)
 
 - Reverted auto-escalated CPU hot-cache ceiling from `ram_budget * 2 / 3` (`16 GiB`, which triggered `9.5 GiB` macOS swap on 32 GB unified-RAM hosts alongside the `1 GiB` GPU hot-cache + desktop apps) back to `ram_budget / 2` (`8 GiB` / `1.07B` slots, zero swap), while keeping the **`1 GiB` GPU hot-cache** (measured **79.7% on-GPU dedup hit rate** vs 17% previously — 4× fewer states crossing GPU→CPU→SSD), **`16 B` indirect radix sort**, **`16 GiB` adaptive `cand_cap`**, and **4× unrolled Mode-0 decode**. Bumped AOT cache prefix to `/tmp/irontla_aotP_`.
+- **Full Exhaustive `AtomicLog_13B` Verification Completed (`QuorumOverStrippedDriveTree`, 120-byte packed states, zero tuning flags, Apple M2 Pro Mac mini 32 GB RAM):**
+  - Command: `./build/irontla -deadlock -config AtomicLog_13B.cfg AtomicLog.tla` (automatic Metal GPU in-VRAM → Hybrid double-buffered 131K GPU-Expand + 12-core parallel ingest + column-bitpacked live-hole-punched frontiers + 64-partition exact-64-bit Prefix-31 SSD disk-dedup).
+  - Result: **Exit `0` (`Model checking completed. No error has been found.`)**
+  - **`82,582,248,602` states generated**, **`13,657,895,013` distinct states found**, **`0` states left on queue**, **depth `40`**.
+  - **BFS time: `10,815,302 ms` (`3h 00m 15s`)** / Total wall-clock: **`3h 00m 29s`** (`7.64M` generated states/s, `1.26M` distinct states/s sustained end-to-end across 13.66B exact-64b states on 32 GB RAM).
+  - Peak frontier width: `1,654,344,693` queued states at depth `25` (`198.5 GB` raw → `~29 GiB` compressed & live hole-punched via APFS `F_PUNCHHOLE`), with clean automatic temp/partition cleanup on exit.
 
 ## `v0.17.0` — 16B Indirect Radix Sort, 1 GiB GPU + 2/3-RAM CPU Hot-Caches, 16 GiB Adaptive `cand_cap` & 4× Unrolled Mode-0 Frontier Decode (December 10, 2026)
 
