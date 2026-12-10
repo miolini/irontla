@@ -5187,9 +5187,8 @@ add_init_shm:
   ; 2) Immediately reclaim old 64-bit fp slabs BEFORE allocating the Full-RAM hot-cache (zero swap!)
   call i32 @sys_munmap(ptr %cur_fpa_dd, i64 137438953472)
   call i32 @sys_munmap(ptr %cur_fpb_dd, i64 137438953472)
-  ; 3) Allocate Full-RAM hot-cache (pow2 <= ram_budget*2/3, up to 64 GiB -> 16 GiB / 2.15B slots on 32 GiB host!)
-  %ahc_2x = shl i64 %ram_budget, 1
-  %ahc_b0 = udiv i64 %ahc_2x, 3
+  ; 3) Allocate Full-RAM hot-cache (pow2 <= ram_budget/2, up to 64 GiB -> 8 GiB / 1.07B slots on 32 GiB host, zero swap!)
+  %ahc_b0 = lshr i64 %ram_budget, 1
   %ahc_lo = icmp ult i64 %ahc_b0, 8388608
   %ahc_b1 = select i1 %ahc_lo, i64 8388608, i64 %ahc_b0
   %ahc_hi = icmp ugt i64 %ahc_b1, 68719476736

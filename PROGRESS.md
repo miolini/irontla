@@ -1,6 +1,10 @@
 # IronTLA Progress
 
-Current version: `v0.17.0` (updated December 10, 2026).
+Current version: `v0.17.1` (updated December 10, 2026).
+
+## `v0.17.1` — Swap-Free CPU Hot-Cache Tuning (`ram_budget / 2`) Alongside `1 GiB` GPU Hot-Cache (December 10, 2026)
+
+- Reverted auto-escalated CPU hot-cache ceiling from `ram_budget * 2 / 3` (`16 GiB`, which triggered `9.5 GiB` macOS swap on 32 GB unified-RAM hosts alongside the `1 GiB` GPU hot-cache + desktop apps) back to `ram_budget / 2` (`8 GiB` / `1.07B` slots, zero swap), while keeping the **`1 GiB` GPU hot-cache** (measured **79.7% on-GPU dedup hit rate** vs 17% previously — 4× fewer states crossing GPU→CPU→SSD), **`16 B` indirect radix sort**, **`16 GiB` adaptive `cand_cap`**, and **4× unrolled Mode-0 decode**. Bumped AOT cache prefix to `/tmp/irontla_aotP_`.
 
 ## `v0.17.0` — 16B Indirect Radix Sort, 1 GiB GPU + 2/3-RAM CPU Hot-Caches, 16 GiB Adaptive `cand_cap` & 4× Unrolled Mode-0 Frontier Decode (December 10, 2026)
 
