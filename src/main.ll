@@ -217,7 +217,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.msg_gpu_fb       = private unnamed_addr constant [41 x i8] c"Note: Spec not eligible for GPU kernel (\00"
 @.msg_gpu_fb2      = private unnamed_addr constant [42 x i8] c"); falling back to no_std CPU checker...\0A\00"
 @.msg_gpu_norun    = private unnamed_addr constant [82 x i8] c"Note: irontla-gpu-runner not found (build with 'make gpu'); falling back to CPU.\0A\00"
-@.msg_gpu_ooc_fb   = private unnamed_addr constant [85 x i8] c"[IronTLA] GPU VRAM limit reached; handing off to resource-adaptive CPU/disk engine.\0A\00"
+@.msg_gpu_ooc_fb   = private unnamed_addr constant [76 x i8] c"[IronTLA] Handing off to Hybrid GPU-Expand + CPU + disk-dedup out-of-core.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
 @.fl_num           = private unnamed_addr constant [5 x i8] c"-num\00"

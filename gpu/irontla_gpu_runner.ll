@@ -283,7 +283,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_err_rocdl     = private unnamed_addr constant [36 x i8] c"Error: MLIR ROCDL lowering failed.\0A\00"
 @.s_err_vk        = private unnamed_addr constant [26 x i8] c"Error: Vulkan API failed\0A\00"
 @.s_err_nodev     = private unnamed_addr constant [37 x i8] c"Error: no Vulkan GPU devices found.\0A\00"
-@.s_err_ovf       = private unnamed_addr constant [38 x i8] c"Error: GPU frontier buffer overflow.\0A\00"
+@.s_err_ovf       = private unnamed_addr constant [68 x i8] c"[IronTLA] GPU in-VRAM frontier capacity reached; switching to OOC.\0A\00"
 @.s_err_zero      = private unnamed_addr constant [83 x i8] c"Error: GPU explored 0 distinct states (Init unsatisfiable or out of slot bounds).\0A\00"
 
 ; -----------------------------------------------------------------------------
