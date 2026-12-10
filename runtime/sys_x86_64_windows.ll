@@ -312,6 +312,11 @@ entry:
   ret i64 1099511627776
 }
 
+define i32 @sys_punch_hole(i32 %fd, i64 %off, i64 %len) {
+entry:
+  ret i32 0
+}
+
 define i32 @sys_wait4(i32 %pid, ptr %status) {
 entry:
   ret i32 -1

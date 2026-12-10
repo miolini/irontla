@@ -355,6 +355,24 @@ fail:
   ret i64 -1
 }
 
+; Punch a sparse hole in [off, off+len) via Linux x86_64 SYS_fallocate = 285
+; mode = FALLOC_FL_KEEP_SIZE (1) | FALLOC_FL_PUNCH_HOLE (2) = 3
+define i32 @sys_punch_hole(i32 %fd, i64 %off, i64 %len) {
+entry:
+  %bad = icmp sle i64 %len, 0
+  br i1 %bad, label %ret_ok, label %do_punch
+ret_ok:
+  ret i32 0
+do_punch:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 285, i64 %fd64, i64 3, i64 %off, i64 %len)
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
 ; Monotonic time in milliseconds via SYS_clock_gettime = 228 (CLOCK_MONOTONIC = 1)
 define i64 @sys_time_ms() {
 entry:

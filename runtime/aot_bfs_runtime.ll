@@ -40,6 +40,8 @@ declare i64  @sys_read(i32, ptr, i64)
 declare i64  @sys_write(i32, ptr, i64)
 declare i64  @sys_lseek(i32, i64, i32)
 declare i32  @sys_ftruncate(i32, i64)
+declare i32  @sys_punch_hole(i32, i64, i64)
+declare void @sys_sched_yield()
 declare ptr  @sys_mmap_file(i32, i64)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
@@ -90,6 +92,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 ; 26: i64 next_bytes     (atomic compressed byte offset in next_front)
 ; 27: i64 cand_bytes     (atomic bytes written to cand_p*.bin in current micro-batch)
 ; 28: i64 cand_cap       (max bytes per mid-level cand_p*.bin micro-batch; 0=unlimited)
+; 29: i32 fr_push_lock   (4-instruction spinlock keeping compressed block offsets strictly monotonic)
 %AotCtrl = type {
   i64, i64, i32, i32,
   i64, i64, i64, i64, i64,
@@ -97,7 +100,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
   i64, i64, i32, i32,
   i32, i64, i64, i64,
   i32, i64, i64, i64,
-  i64, i64
+  i64, i64, i32
 }
 %FrBlk = type { i64, i32, i32 } ; { byte_off, comp_bytes, state_cnt }
 
@@ -192,7 +195,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @.msg_auto_sp  = private unnamed_addr constant [71 x i8] c"[IronTLA] Auto-spilling BFS frontiers to disk to stay within RAM cap.\0A\00"
 @.msg_auto_dd  = private unnamed_addr constant [80 x i8] c"[IronTLA] Auto-escalated to 64-partition external disk-dedup (exact 64b hash).\0A\00"
 @.msg_auto_cmp = private unnamed_addr constant [72 x i8] c"[IronTLA] Auto-compacting fingerprint table (8B -> 4B) within RAM cap.\0A\00"
-@.msg_auto_cfr = private unnamed_addr constant [74 x i8] c"[IronTLA] Auto-enabled XOR-RLE compressed frontiers (saving 4x-6x disk).\0A\00"
+@.msg_auto_cfr = private unnamed_addr constant [84 x i8] c"[IronTLA] Auto-enabled column-bitpacked compressed frontiers (saving 8x-15x disk).\0A\00"
 
 ; TLC-compatible output messages
 @.msg_ok      = private unnamed_addr constant [52 x i8] c"Model checking completed. No error has been found.\0A\00"
@@ -728,169 +731,472 @@ ret_done:
 }
 
 ; -----------------------------------------------------------------------------
-; XOR-Delta + Zero-Run RLE Frontier Block Codec (4x-6x smaller disk frontiers!)
-; State 0 is copied verbatim; states 1..cnt-1 are XORed with state i-1 and
-; runs of 1..255 zero bytes are encoded as (0x00, count); non-zero verbatim.
+; Column-Plane Bit-Packed Frontier Block Codec (8x-15x smaller disk frontiers!)
+; Transposes each block of %cnt states by byte column j in 0..sb-1 and selects
+; the tightest lossless bit-width per column:
+;   Mode 0 (range == 0): constant byte (2 bytes total for entire block!)
+;   Mode 1 (range == 1): 1-bit packed  (0.125 B/state)
+;   Mode 2 (range <= 3): 2-bit packed  (0.25  B/state)
+;   Mode 3 (range <= 15): 4-bit packed (0.50  B/state)
+;   Mode 4 (range > 15): 8-bit raw     (1.00  B/state)
 ; -----------------------------------------------------------------------------
 define internal i64 @aot_rle_encode_states(ptr %src, i64 %cnt, i64 %sb, ptr %dst) noinline {
 entry:
+  %zero_in = icmp sle i64 %cnt, 0
+  %zero_sb = icmp sle i64 %sb, 0
+  %bad_in = or i1 %zero_in, %zero_sb
+  br i1 %bad_in, label %ret_zero, label %chk_one
+ret_zero:
+  ret i64 0
+chk_one:
+  %only1 = icmp eq i64 %cnt, 1
+  br i1 %only1, label %ret_one, label %col_loop
+ret_one:
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %sb, i1 false)
-  %tot = mul i64 %cnt, %sb
-  %only1 = icmp sle i64 %tot, %sb
-  br i1 %only1, label %ret_sb, label %loop
-ret_sb:
   ret i64 %sb
-loop:
-  %i = phi i64 [ %sb, %entry ], [ %i_next, %cont ]
-  %o = phi i64 [ %sb, %entry ], [ %o_next, %cont ]
-  %done = icmp sge i64 %i, %tot
-  br i1 %done, label %ret_o, label %step
-step:
-  %p_cur = getelementptr inbounds i8, ptr %src, i64 %i
-  %i_prev = sub i64 %i, %sb
-  %p_prv = getelementptr inbounds i8, ptr %src, i64 %i_prev
-  %b_cur = load i8, ptr %p_cur, align 1
-  %b_prv = load i8, ptr %p_prv, align 1
-  %x = xor i8 %b_cur, %b_prv
-  %is_z = icmp eq i8 %x, 0
-  br i1 %is_z, label %zrun_init, label %emit_nz
-emit_nz:
-  %dp_nz = getelementptr inbounds i8, ptr %dst, i64 %o
-  store i8 %x, ptr %dp_nz, align 1
-  %i_nz = add i64 %i, 1
-  %o_nz = add i64 %o, 1
-  br label %cont
-zrun_init:
-  br label %zrun_w8
-zrun_w8:
-  ; 8-byte (i64) word-at-a-time zero-run scanner (8x faster on unchanged state fields!)
-  %zi8 = phi i64 [ %i, %zrun_init ], [ %zi8_n, %zrun_w8_inc ]
-  %zc8_r = phi i64 [ 0, %zrun_init ], [ %zc8_n, %zrun_w8_inc ]
-  %zi8_e = add i64 %zi8, 8
-  %zc8_e = add i64 %zc8_r, 8
-  %w8_ok1 = icmp sle i64 %zi8_e, %tot
-  %w8_ok2 = icmp sle i64 %zc8_e, 255
-  %w8_ok = and i1 %w8_ok1, %w8_ok2
-  br i1 %w8_ok, label %zrun_w8_chk, label %zrun_loop
-zrun_w8_chk:
-  %w8p_c = getelementptr inbounds i8, ptr %src, i64 %zi8
-  %zi8_p = sub i64 %zi8, %sb
-  %w8p_p = getelementptr inbounds i8, ptr %src, i64 %zi8_p
-  %w8_c = load i64, ptr %w8p_c, align 1
-  %w8_p = load i64, ptr %w8p_p, align 1
-  %w8_eq = icmp eq i64 %w8_c, %w8_p
-  br i1 %w8_eq, label %zrun_w8_inc, label %zrun_loop
-zrun_w8_inc:
-  %zi8_n = add i64 %zi8, 8
-  %zc8_n = add i64 %zc8_r, 8
-  br label %zrun_w8
-zrun_loop:
-  %zi = phi i64 [ %zi8, %zrun_w8 ], [ %zi8, %zrun_w8_chk ], [ %zi1, %zrun_inc ]
-  %zc = phi i64 [ %zc8_r, %zrun_w8 ], [ %zc8_r, %zrun_w8_chk ], [ %zc1, %zrun_inc ]
-  %z_end = icmp sge i64 %zi, %tot
-  %z_max = icmp sge i64 %zc, 255
-  %z_stop = or i1 %z_end, %z_max
-  br i1 %z_stop, label %zrun_emit, label %zrun_chk
-zrun_chk:
-  %zp_c = getelementptr inbounds i8, ptr %src, i64 %zi
-  %zi_p = sub i64 %zi, %sb
-  %zp_p = getelementptr inbounds i8, ptr %src, i64 %zi_p
-  %zb_c = load i8, ptr %zp_c, align 1
-  %zb_p = load i8, ptr %zp_p, align 1
-  %zx = xor i8 %zb_c, %zb_p
-  %z_eq = icmp eq i8 %zx, 0
-  br i1 %z_eq, label %zrun_inc, label %zrun_emit
-zrun_inc:
-  %zi1 = add i64 %zi, 1
-  %zc1 = add i64 %zc, 1
-  br label %zrun_loop
-zrun_emit:
-  %dp_z0 = getelementptr inbounds i8, ptr %dst, i64 %o
-  store i8 0, ptr %dp_z0, align 1
-  %o_z1 = add i64 %o, 1
-  %dp_z1 = getelementptr inbounds i8, ptr %dst, i64 %o_z1
-  %zc8 = trunc i64 %zc to i8
-  store i8 %zc8, ptr %dp_z1, align 1
-  %o_z2 = add i64 %o, 2
-  br label %cont
-cont:
-  %i_next = phi i64 [ %i_nz, %emit_nz ], [ %zi, %zrun_emit ]
-  %o_next = phi i64 [ %o_nz, %emit_nz ], [ %o_z2, %zrun_emit ]
-  br label %loop
+
+col_loop:
+  %col = phi i64 [ 0, %chk_one ], [ %col_next, %col_done ]
+  %o = phi i64 [ 0, %chk_one ], [ %o_next, %col_done ]
+  %c_end = icmp sge i64 %col, %sb
+  br i1 %c_end, label %ret_o, label %scan_init
+
+scan_init:
+  %p0 = getelementptr inbounds i8, ptr %src, i64 %col
+  %b0 = load i8, ptr %p0, align 1
+  %v0 = zext i8 %b0 to i32
+  br label %scan_loop
+
+scan_loop:
+  %si = phi i64 [ 1, %scan_init ], [ %si1, %scan_body ]
+  %soff = phi i64 [ %sb, %scan_init ], [ %soff1, %scan_body ]
+  %mn = phi i32 [ %v0, %scan_init ], [ %mn1, %scan_body ]
+  %mx = phi i32 [ %v0, %scan_init ], [ %mx1, %scan_body ]
+  %sdone = icmp sge i64 %si, %cnt
+  br i1 %sdone, label %pick_mode, label %scan_body
+
+scan_body:
+  %sidx = add i64 %soff, %col
+  %sp = getelementptr inbounds i8, ptr %src, i64 %sidx
+  %sbv = load i8, ptr %sp, align 1
+  %sv = zext i8 %sbv to i32
+  %lt_mn = icmp slt i32 %sv, %mn
+  %mn1 = select i1 %lt_mn, i32 %sv, i32 %mn
+  %gt_mx = icmp sgt i32 %sv, %mx
+  %mx1 = select i1 %gt_mx, i32 %sv, i32 %mx
+  %si1 = add i64 %si, 1
+  %soff1 = add i64 %soff, %sb
+  br label %scan_loop
+
+pick_mode:
+  %rng = sub i32 %mx, %mn
+  %mn8 = trunc i32 %mn to i8
+  %is_m0 = icmp eq i32 %rng, 0
+  br i1 %is_m0, label %emit_m0, label %chk_m1
+
+emit_m0:
+  %dp0_0 = getelementptr inbounds i8, ptr %dst, i64 %o
+  store i8 0, ptr %dp0_0, align 1
+  %o0_1 = add i64 %o, 1
+  %dp0_1 = getelementptr inbounds i8, ptr %dst, i64 %o0_1
+  store i8 %mn8, ptr %dp0_1, align 1
+  %o0_end = add i64 %o, 2
+  br label %col_done
+
+chk_m1:
+  %is_m1 = icmp eq i32 %rng, 1
+  br i1 %is_m1, label %emit_m1, label %chk_m2
+
+emit_m1:
+  %dp1_0 = getelementptr inbounds i8, ptr %dst, i64 %o
+  store i8 1, ptr %dp1_0, align 1
+  %o1_1 = add i64 %o, 1
+  %dp1_1 = getelementptr inbounds i8, ptr %dst, i64 %o1_1
+  store i8 %mn8, ptr %dp1_1, align 1
+  %o1_start = add i64 %o, 2
+  br label %m1_outer
+
+m1_outer:
+  %m1_i = phi i64 [ 0, %emit_m1 ], [ %m1_i_n, %m1_store ]
+  %m1_o = phi i64 [ %o1_start, %emit_m1 ], [ %m1_o_n, %m1_store ]
+  %m1_done = icmp sge i64 %m1_i, %cnt
+  br i1 %m1_done, label %col_done, label %m1_inner
+
+m1_inner:
+  %m1_k = phi i64 [ 0, %m1_outer ], [ %m1_k1, %m1_step ]
+  %m1_acc = phi i32 [ 0, %m1_outer ], [ %m1_acc1, %m1_step ]
+  %m1_k_end = icmp sge i64 %m1_k, 8
+  %m1_idx = add i64 %m1_i, %m1_k
+  %m1_oob = icmp sge i64 %m1_idx, %cnt
+  %m1_stop = or i1 %m1_k_end, %m1_oob
+  br i1 %m1_stop, label %m1_store, label %m1_step
+
+m1_step:
+  %m1_off = mul i64 %m1_idx, %sb
+  %m1_pos = add i64 %m1_off, %col
+  %m1_p = getelementptr inbounds i8, ptr %src, i64 %m1_pos
+  %m1_b = load i8, ptr %m1_p, align 1
+  %m1_v = zext i8 %m1_b to i32
+  %m1_d = sub i32 %m1_v, %mn
+  %m1_sh = trunc i64 %m1_k to i32
+  %m1_bit = shl i32 %m1_d, %m1_sh
+  %m1_acc1 = or i32 %m1_acc, %m1_bit
+  %m1_k1 = add i64 %m1_k, 1
+  br label %m1_inner
+
+m1_store:
+  %m1_a8 = trunc i32 %m1_acc to i8
+  %m1_dp = getelementptr inbounds i8, ptr %dst, i64 %m1_o
+  store i8 %m1_a8, ptr %m1_dp, align 1
+  %m1_i_n = add i64 %m1_i, 8
+  %m1_o_n = add i64 %m1_o, 1
+  br label %m1_outer
+
+chk_m2:
+  %is_m2 = icmp sle i32 %rng, 3
+  br i1 %is_m2, label %emit_m2, label %chk_m3
+
+emit_m2:
+  %dp2_0 = getelementptr inbounds i8, ptr %dst, i64 %o
+  store i8 2, ptr %dp2_0, align 1
+  %o2_1 = add i64 %o, 1
+  %dp2_1 = getelementptr inbounds i8, ptr %dst, i64 %o2_1
+  store i8 %mn8, ptr %dp2_1, align 1
+  %o2_start = add i64 %o, 2
+  br label %m2_outer
+
+m2_outer:
+  %m2_i = phi i64 [ 0, %emit_m2 ], [ %m2_i_n, %m2_store ]
+  %m2_o = phi i64 [ %o2_start, %emit_m2 ], [ %m2_o_n, %m2_store ]
+  %m2_done = icmp sge i64 %m2_i, %cnt
+  br i1 %m2_done, label %col_done, label %m2_inner
+
+m2_inner:
+  %m2_k = phi i64 [ 0, %m2_outer ], [ %m2_k1, %m2_step ]
+  %m2_acc = phi i32 [ 0, %m2_outer ], [ %m2_acc1, %m2_step ]
+  %m2_k_end = icmp sge i64 %m2_k, 4
+  %m2_idx = add i64 %m2_i, %m2_k
+  %m2_oob = icmp sge i64 %m2_idx, %cnt
+  %m2_stop = or i1 %m2_k_end, %m2_oob
+  br i1 %m2_stop, label %m2_store, label %m2_step
+
+m2_step:
+  %m2_off = mul i64 %m2_idx, %sb
+  %m2_pos = add i64 %m2_off, %col
+  %m2_p = getelementptr inbounds i8, ptr %src, i64 %m2_pos
+  %m2_b = load i8, ptr %m2_p, align 1
+  %m2_v = zext i8 %m2_b to i32
+  %m2_d = sub i32 %m2_v, %mn
+  %m2_k32 = trunc i64 %m2_k to i32
+  %m2_sh = shl i32 %m2_k32, 1
+  %m2_bits = shl i32 %m2_d, %m2_sh
+  %m2_acc1 = or i32 %m2_acc, %m2_bits
+  %m2_k1 = add i64 %m2_k, 1
+  br label %m2_inner
+
+m2_store:
+  %m2_a8 = trunc i32 %m2_acc to i8
+  %m2_dp = getelementptr inbounds i8, ptr %dst, i64 %m2_o
+  store i8 %m2_a8, ptr %m2_dp, align 1
+  %m2_i_n = add i64 %m2_i, 4
+  %m2_o_n = add i64 %m2_o, 1
+  br label %m2_outer
+
+chk_m3:
+  %is_m3 = icmp sle i32 %rng, 15
+  br i1 %is_m3, label %emit_m3, label %emit_m4
+
+emit_m3:
+  %dp3_0 = getelementptr inbounds i8, ptr %dst, i64 %o
+  store i8 3, ptr %dp3_0, align 1
+  %o3_1 = add i64 %o, 1
+  %dp3_1 = getelementptr inbounds i8, ptr %dst, i64 %o3_1
+  store i8 %mn8, ptr %dp3_1, align 1
+  %o3_start = add i64 %o, 2
+  br label %m3_loop
+
+m3_loop:
+  %m3_i = phi i64 [ 0, %emit_m3 ], [ %m3_i_n, %m3_store ]
+  %m3_o = phi i64 [ %o3_start, %emit_m3 ], [ %m3_o_n, %m3_store ]
+  %m3_done = icmp sge i64 %m3_i, %cnt
+  br i1 %m3_done, label %col_done, label %m3_body
+
+m3_body:
+  %m3_off0 = mul i64 %m3_i, %sb
+  %m3_pos0 = add i64 %m3_off0, %col
+  %m3_p0 = getelementptr inbounds i8, ptr %src, i64 %m3_pos0
+  %m3_b0 = load i8, ptr %m3_p0, align 1
+  %m3_v0 = zext i8 %m3_b0 to i32
+  %m3_d0 = sub i32 %m3_v0, %mn
+  %m3_i1 = add i64 %m3_i, 1
+  %m3_has1 = icmp slt i64 %m3_i1, %cnt
+  br i1 %m3_has1, label %m3_load1, label %m3_store
+
+m3_load1:
+  %m3_off1 = add i64 %m3_off0, %sb
+  %m3_pos1 = add i64 %m3_off1, %col
+  %m3_p1 = getelementptr inbounds i8, ptr %src, i64 %m3_pos1
+  %m3_b1 = load i8, ptr %m3_p1, align 1
+  %m3_v1 = zext i8 %m3_b1 to i32
+  %m3_d1 = sub i32 %m3_v1, %mn
+  %m3_hi = shl i32 %m3_d1, 4
+  %m3_comb = or i32 %m3_d0, %m3_hi
+  br label %m3_store
+
+m3_store:
+  %m3_pack = phi i32 [ %m3_d0, %m3_body ], [ %m3_comb, %m3_load1 ]
+  %m3_a8 = trunc i32 %m3_pack to i8
+  %m3_dp = getelementptr inbounds i8, ptr %dst, i64 %m3_o
+  store i8 %m3_a8, ptr %m3_dp, align 1
+  %m3_i_n = add i64 %m3_i, 2
+  %m3_o_n = add i64 %m3_o, 1
+  br label %m3_loop
+
+emit_m4:
+  %dp4_0 = getelementptr inbounds i8, ptr %dst, i64 %o
+  store i8 4, ptr %dp4_0, align 1
+  %o4_start = add i64 %o, 1
+  br label %m4_loop
+
+m4_loop:
+  %m4_i = phi i64 [ 0, %emit_m4 ], [ %m4_i_n, %m4_body ]
+  %m4_off = phi i64 [ 0, %emit_m4 ], [ %m4_off_n, %m4_body ]
+  %m4_o = phi i64 [ %o4_start, %emit_m4 ], [ %m4_o_n, %m4_body ]
+  %m4_done = icmp sge i64 %m4_i, %cnt
+  br i1 %m4_done, label %col_done, label %m4_body
+
+m4_body:
+  %m4_pos = add i64 %m4_off, %col
+  %m4_p = getelementptr inbounds i8, ptr %src, i64 %m4_pos
+  %m4_b = load i8, ptr %m4_p, align 1
+  %m4_dp = getelementptr inbounds i8, ptr %dst, i64 %m4_o
+  store i8 %m4_b, ptr %m4_dp, align 1
+  %m4_i_n = add i64 %m4_i, 1
+  %m4_off_n = add i64 %m4_off, %sb
+  %m4_o_n = add i64 %m4_o, 1
+  br label %m4_loop
+
+col_done:
+  %o_next = phi i64 [ %o0_end, %emit_m0 ], [ %m1_o, %m1_outer ], [ %m2_o, %m2_outer ], [ %m3_o, %m3_loop ], [ %m4_o, %m4_loop ]
+  %col_next = add i64 %col, 1
+  br label %col_loop
+
 ret_o:
   ret i64 %o
 }
 
 define internal void @aot_rle_decode_states(ptr %src, i64 %clen, i64 %cnt, i64 %sb, ptr %dst) noinline {
 entry:
+  %zero_in = icmp sle i64 %cnt, 0
+  %zero_sb = icmp sle i64 %sb, 0
+  %bad_in = or i1 %zero_in, %zero_sb
+  br i1 %bad_in, label %ret_end, label %chk_one
+chk_one:
+  %only1 = icmp eq i64 %cnt, 1
+  br i1 %only1, label %dec_one, label %col_loop
+dec_one:
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %sb, i1 false)
-  %tot = mul i64 %cnt, %sb
-  %only1 = icmp sle i64 %tot, %sb
-  br i1 %only1, label %ret_end, label %loop
-loop:
-  %si = phi i64 [ %sb, %entry ], [ %si_next, %cont ]
-  %di = phi i64 [ %sb, %entry ], [ %di_next, %cont ]
-  %done1 = icmp sge i64 %si, %clen
-  %done2 = icmp sge i64 %di, %tot
-  %done = or i1 %done1, %done2
-  br i1 %done, label %ret_end, label %step
-step:
-  %sp = getelementptr inbounds i8, ptr %src, i64 %si
-  %b = load i8, ptr %sp, align 1
-  %is_z = icmp eq i8 %b, 0
-  br i1 %is_z, label %dec_z, label %dec_nz
-dec_nz:
-  %di_p = sub i64 %di, %sb
-  %pp = getelementptr inbounds i8, ptr %dst, i64 %di_p
-  %pb = load i8, ptr %pp, align 1
-  %out_b = xor i8 %pb, %b
-  %dp = getelementptr inbounds i8, ptr %dst, i64 %di
-  store i8 %out_b, ptr %dp, align 1
-  %si_nz = add i64 %si, 1
-  %di_nz = add i64 %di, 1
-  br label %cont
-dec_z:
+  ret void
+
+col_loop:
+  %col = phi i64 [ 0, %chk_one ], [ %col_next, %col_done ]
+  %si = phi i64 [ 0, %chk_one ], [ %si_next, %col_done ]
+  %c_end = icmp sge i64 %col, %sb
+  %s_end = icmp sge i64 %si, %clen
+  %stop = or i1 %c_end, %s_end
+  br i1 %stop, label %ret_end, label %read_mode
+
+read_mode:
+  %mp = getelementptr inbounds i8, ptr %src, i64 %si
+  %mode = load i8, ptr %mp, align 1
   %si1 = add i64 %si, 1
-  %cp = getelementptr inbounds i8, ptr %src, i64 %si1
-  %c8 = load i8, ptr %cp, align 1
-  %c64 = zext i8 %c8 to i64
-  %di_p2 = sub i64 %di, %sb
-  %src_z = getelementptr inbounds i8, ptr %dst, i64 %di_p2
-  %dst_z = getelementptr inbounds i8, ptr %dst, i64 %di
-  ; 8-byte word-at-a-time copy when sb >= 8 (safe forward copy even when c64 > sb!), then byte tail
-  %sb_ge8 = icmp sge i64 %sb, 8
-  br i1 %sb_ge8, label %zcp_w8, label %zcp_loop
-zcp_w8:
-  %k8 = phi i64 [ 0, %dec_z ], [ %k8_n, %zcp_w8_body ]
-  %k8_e = add i64 %k8, 8
-  %k8_ok = icmp sle i64 %k8_e, %c64
-  br i1 %k8_ok, label %zcp_w8_body, label %zcp_loop
-zcp_w8_body:
-  %zp8 = getelementptr inbounds i8, ptr %src_z, i64 %k8
-  %zv8 = load i64, ptr %zp8, align 1
-  %zd8 = getelementptr inbounds i8, ptr %dst_z, i64 %k8
-  store i64 %zv8, ptr %zd8, align 1
-  %k8_n = add i64 %k8, 8
-  br label %zcp_w8
-zcp_loop:
-  %k = phi i64 [ 0, %dec_z ], [ %k8, %zcp_w8 ], [ %k1, %zcp_body ]
-  %kd = icmp sge i64 %k, %c64
-  br i1 %kd, label %zcp_done, label %zcp_body
-zcp_body:
-  %zp = getelementptr inbounds i8, ptr %src_z, i64 %k
-  %zv = load i8, ptr %zp, align 1
-  %zd = getelementptr inbounds i8, ptr %dst_z, i64 %k
-  store i8 %zv, ptr %zd, align 1
-  %k1 = add i64 %k, 1
-  br label %zcp_loop
-zcp_done:
-  %si_z = add i64 %si, 2
-  %di_z = add i64 %di, %c64
-  br label %cont
-cont:
-  %si_next = phi i64 [ %si_nz, %dec_nz ], [ %si_z, %zcp_done ]
-  %di_next = phi i64 [ %di_nz, %dec_nz ], [ %di_z, %zcp_done ]
-  br label %loop
+  switch i8 %mode, label %dec_m4 [
+    i8 0, label %dec_m0
+    i8 1, label %dec_m1
+    i8 2, label %dec_m2
+    i8 3, label %dec_m3
+  ]
+
+dec_m0:
+  %p0_mn = getelementptr inbounds i8, ptr %src, i64 %si1
+  %m0_val = load i8, ptr %p0_mn, align 1
+  %si_m0 = add i64 %si1, 1
+  br label %m0_loop
+
+m0_loop:
+  %d0_i = phi i64 [ 0, %dec_m0 ], [ %d0_i1, %m0_body ]
+  %d0_off = phi i64 [ 0, %dec_m0 ], [ %d0_off1, %m0_body ]
+  %d0_done = icmp sge i64 %d0_i, %cnt
+  br i1 %d0_done, label %col_done, label %m0_body
+
+m0_body:
+  %d0_pos = add i64 %d0_off, %col
+  %d0_p = getelementptr inbounds i8, ptr %dst, i64 %d0_pos
+  store i8 %m0_val, ptr %d0_p, align 1
+  %d0_i1 = add i64 %d0_i, 1
+  %d0_off1 = add i64 %d0_off, %sb
+  br label %m0_loop
+
+dec_m1:
+  %p1_mn = getelementptr inbounds i8, ptr %src, i64 %si1
+  %m1_mn8 = load i8, ptr %p1_mn, align 1
+  %m1_mn = zext i8 %m1_mn8 to i32
+  %si_m1_0 = add i64 %si1, 1
+  br label %m1_outer
+
+m1_outer:
+  %d1_i = phi i64 [ 0, %dec_m1 ], [ %d1_i_n, %m1_next ]
+  %d1_si = phi i64 [ %si_m1_0, %dec_m1 ], [ %d1_si_n, %m1_next ]
+  %d1_done = icmp sge i64 %d1_i, %cnt
+  br i1 %d1_done, label %col_done, label %m1_load
+
+m1_load:
+  %d1_sp = getelementptr inbounds i8, ptr %src, i64 %d1_si
+  %d1_b8 = load i8, ptr %d1_sp, align 1
+  %d1_b32 = zext i8 %d1_b8 to i32
+  br label %m1_inner
+
+m1_inner:
+  %d1_k = phi i64 [ 0, %m1_load ], [ %d1_k1, %m1_step ]
+  %d1_kend = icmp sge i64 %d1_k, 8
+  %d1_idx = add i64 %d1_i, %d1_k
+  %d1_oob = icmp sge i64 %d1_idx, %cnt
+  %d1_stop = or i1 %d1_kend, %d1_oob
+  br i1 %d1_stop, label %m1_next, label %m1_step
+
+m1_step:
+  %d1_sh = trunc i64 %d1_k to i32
+  %d1_shr = lshr i32 %d1_b32, %d1_sh
+  %d1_bit = and i32 %d1_shr, 1
+  %d1_val = add i32 %m1_mn, %d1_bit
+  %d1_v8 = trunc i32 %d1_val to i8
+  %d1_off = mul i64 %d1_idx, %sb
+  %d1_pos = add i64 %d1_off, %col
+  %d1_dp = getelementptr inbounds i8, ptr %dst, i64 %d1_pos
+  store i8 %d1_v8, ptr %d1_dp, align 1
+  %d1_k1 = add i64 %d1_k, 1
+  br label %m1_inner
+
+m1_next:
+  %d1_i_n = add i64 %d1_i, 8
+  %d1_si_n = add i64 %d1_si, 1
+  br label %m1_outer
+
+dec_m2:
+  %p2_mn = getelementptr inbounds i8, ptr %src, i64 %si1
+  %m2_mn8 = load i8, ptr %p2_mn, align 1
+  %m2_mn = zext i8 %m2_mn8 to i32
+  %si_m2_0 = add i64 %si1, 1
+  br label %m2_outer
+
+m2_outer:
+  %d2_i = phi i64 [ 0, %dec_m2 ], [ %d2_i_n, %m2_next ]
+  %d2_si = phi i64 [ %si_m2_0, %dec_m2 ], [ %d2_si_n, %m2_next ]
+  %d2_done = icmp sge i64 %d2_i, %cnt
+  br i1 %d2_done, label %col_done, label %m2_load
+
+m2_load:
+  %d2_sp = getelementptr inbounds i8, ptr %src, i64 %d2_si
+  %d2_b8 = load i8, ptr %d2_sp, align 1
+  %d2_b32 = zext i8 %d2_b8 to i32
+  br label %m2_inner
+
+m2_inner:
+  %d2_k = phi i64 [ 0, %m2_load ], [ %d2_k1, %m2_step ]
+  %d2_kend = icmp sge i64 %d2_k, 4
+  %d2_idx = add i64 %d2_i, %d2_k
+  %d2_oob = icmp sge i64 %d2_idx, %cnt
+  %d2_stop = or i1 %d2_kend, %d2_oob
+  br i1 %d2_stop, label %m2_next, label %m2_step
+
+m2_step:
+  %d2_k32 = trunc i64 %d2_k to i32
+  %d2_sh = shl i32 %d2_k32, 1
+  %d2_shr = lshr i32 %d2_b32, %d2_sh
+  %d2_bits = and i32 %d2_shr, 3
+  %d2_val = add i32 %m2_mn, %d2_bits
+  %d2_v8 = trunc i32 %d2_val to i8
+  %d2_off = mul i64 %d2_idx, %sb
+  %d2_pos = add i64 %d2_off, %col
+  %d2_dp = getelementptr inbounds i8, ptr %dst, i64 %d2_pos
+  store i8 %d2_v8, ptr %d2_dp, align 1
+  %d2_k1 = add i64 %d2_k, 1
+  br label %m2_inner
+
+m2_next:
+  %d2_i_n = add i64 %d2_i, 4
+  %d2_si_n = add i64 %d2_si, 1
+  br label %m2_outer
+
+dec_m3:
+  %p3_mn = getelementptr inbounds i8, ptr %src, i64 %si1
+  %m3_mn8 = load i8, ptr %p3_mn, align 1
+  %m3_mn = zext i8 %m3_mn8 to i32
+  %si_m3_0 = add i64 %si1, 1
+  br label %m3_loop
+
+m3_loop:
+  %d3_i = phi i64 [ 0, %dec_m3 ], [ %d3_i_n, %m3_next ]
+  %d3_si = phi i64 [ %si_m3_0, %dec_m3 ], [ %d3_si_n, %m3_next ]
+  %d3_done = icmp sge i64 %d3_i, %cnt
+  br i1 %d3_done, label %col_done, label %m3_body
+
+m3_body:
+  %d3_sp = getelementptr inbounds i8, ptr %src, i64 %d3_si
+  %d3_b8 = load i8, ptr %d3_sp, align 1
+  %d3_b32 = zext i8 %d3_b8 to i32
+  %d3_lo = and i32 %d3_b32, 15
+  %d3_v0 = add i32 %m3_mn, %d3_lo
+  %d3_v08 = trunc i32 %d3_v0 to i8
+  %d3_off0 = mul i64 %d3_i, %sb
+  %d3_pos0 = add i64 %d3_off0, %col
+  %d3_dp0 = getelementptr inbounds i8, ptr %dst, i64 %d3_pos0
+  store i8 %d3_v08, ptr %d3_dp0, align 1
+  %d3_i1 = add i64 %d3_i, 1
+  %d3_has1 = icmp slt i64 %d3_i1, %cnt
+  br i1 %d3_has1, label %m3_hi, label %m3_next
+
+m3_hi:
+  %d3_hi_n = lshr i32 %d3_b32, 4
+  %d3_v1 = add i32 %m3_mn, %d3_hi_n
+  %d3_v18 = trunc i32 %d3_v1 to i8
+  %d3_off1 = add i64 %d3_off0, %sb
+  %d3_pos1 = add i64 %d3_off1, %col
+  %d3_dp1 = getelementptr inbounds i8, ptr %dst, i64 %d3_pos1
+  store i8 %d3_v18, ptr %d3_dp1, align 1
+  br label %m3_next
+
+m3_next:
+  %d3_i_n = add i64 %d3_i, 2
+  %d3_si_n = add i64 %d3_si, 1
+  br label %m3_loop
+
+dec_m4:
+  br label %m4_loop
+
+m4_loop:
+  %d4_i = phi i64 [ 0, %dec_m4 ], [ %d4_i1, %m4_body ]
+  %d4_off = phi i64 [ 0, %dec_m4 ], [ %d4_off1, %m4_body ]
+  %d4_si = phi i64 [ %si1, %dec_m4 ], [ %d4_si1, %m4_body ]
+  %d4_done = icmp sge i64 %d4_i, %cnt
+  br i1 %d4_done, label %col_done, label %m4_body
+
+m4_body:
+  %d4_sp = getelementptr inbounds i8, ptr %src, i64 %d4_si
+  %d4_b = load i8, ptr %d4_sp, align 1
+  %d4_pos = add i64 %d4_off, %col
+  %d4_dp = getelementptr inbounds i8, ptr %dst, i64 %d4_pos
+  store i8 %d4_b, ptr %d4_dp, align 1
+  %d4_i1 = add i64 %d4_i, 1
+  %d4_off1 = add i64 %d4_off, %sb
+  %d4_si1 = add i64 %d4_si, 1
+  br label %m4_loop
+
+col_done:
+  %si_next = phi i64 [ %si_m0, %m0_loop ], [ %d1_si, %m1_outer ], [ %d2_si, %m2_outer ], [ %d3_si, %m3_loop ], [ %d4_si, %m4_loop ]
+  %col_next = add i64 %col, 1
+  br label %col_loop
+
 ret_end:
   ret void
 }
@@ -919,11 +1225,26 @@ do_enc:
   %is_heap = phi i1 [ false, %use_sbuf ], [ true, %use_hbuf ]
   %clen = call i64 @aot_rle_encode_states(ptr %src, i64 %cnt, i64 %sb, ptr %cbuf)
 
+  ; Strictly monotonic (boff, bid) reservation so live prefix hole-punching is 100% race-free!
+  %p_flock = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 29
+  br label %fl_acq
+fl_acq:
+  %fl_cmpx = cmpxchg weak ptr %p_flock, i32 0, i32 1 acquire monotonic, align 4
+  %fl_ok = extractvalue { i32, i1 } %fl_cmpx, 1
+  br i1 %fl_ok, label %fl_held, label %fl_spin
+fl_spin:
+  call void @sys_sched_yield()
+  br label %fl_acq
+fl_held:
   %p_nb = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 26
-  %boff = atomicrmw add ptr %p_nb, i64 %clen monotonic, align 8
+  %boff = load i64, ptr %p_nb, align 8
   %bend = add i64 %boff, %clen
+  store i64 %bend, ptr %p_nb, align 8
   %p_nblk = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 25
-  %bid = atomicrmw add ptr %p_nblk, i64 1 monotonic, align 8
+  %bid = load i64, ptr %p_nblk, align 8
+  %bid1 = add i64 %bid, 1
+  store i64 %bid1, ptr %p_nblk, align 8
+  store atomic i32 0, ptr %p_flock release, align 4
   %ovf1 = icmp ugt i64 %bend, 274877906944
   %ovf2 = icmp sge i64 %bid, 16777216
   %ovf = or i1 %ovf1, %ovf2
@@ -1457,37 +1778,59 @@ probe:
 }
 
 ; -----------------------------------------------------------------------------
-; Lossless Unsigned LEB128 Varint Delta Codec for Sorted 64-Bit Partitions
-; Shrinks sorted 64-bit hashes in fp_pXX.bin from 8 B -> ~4-5 B (100% lossless!)
+; Lossless Prefix-31 Little-Endian Delta Codec for Sorted 64-Bit Partitions
+;   bit0 == 0        : 4 bytes (31-bit delta < 2^31)  -> 2-instruction decode!
+;   bit0==1, bit1==0 : 5 bytes (38-bit delta < 2^38)  -> 4-instruction decode!
+;   bit0==1, bit1==1 : 9 bytes (full 64-bit delta)
+; Shrinks 13B sorted 64-bit hashes from ~65 GiB (LEB128) -> ~51 GiB (~4.2 B/st)
+; while staying 100% byte-aligned (zero-decode raw tail-copy compatible) & 4x faster!
 ; -----------------------------------------------------------------------------
 define internal void @aot_dd_put_uvarint(i32 %fd, ptr %obuf, ptr %opos_p, i64 %val) alwaysinline {
 entry:
   %pos0 = load i64, ptr %opos_p, align 8
-  %need_fl = icmp sge i64 %pos0, 262128
+  %need_fl = icmp sge i64 %pos0, 262135
   br i1 %need_fl, label %do_fl, label %enc_init
 do_fl:
   call void @aot_write_all(i32 %fd, ptr %obuf, i64 %pos0)
   br label %enc_init
 enc_init:
-  %p_start = phi i64 [ %pos0, %entry ], [ 0, %do_fl ]
-  br label %enc_loop
-enc_loop:
-  %v = phi i64 [ %val, %enc_init ], [ %v_next, %enc_more ]
-  %pos = phi i64 [ %p_start, %enc_init ], [ %pos1, %enc_more ]
-  %b7 = and i64 %v, 127
-  %v_next = lshr i64 %v, 7
-  %more = icmp ne i64 %v_next, 0
-  %b_hi = or i64 %b7, 128
-  %b_sel = select i1 %more, i64 %b_hi, i64 %b7
-  %b8 = trunc i64 %b_sel to i8
-  %dst = getelementptr inbounds i8, ptr %obuf, i64 %pos
-  store i8 %b8, ptr %dst, align 1
-  %pos1 = add i64 %pos, 1
-  br i1 %more, label %enc_more, label %enc_done
-enc_more:
-  br label %enc_loop
-enc_done:
-  store i64 %pos1, ptr %opos_p, align 8
+  %p = phi i64 [ %pos0, %entry ], [ 0, %do_fl ]
+  %is_4b = icmp ult i64 %val, 2147483648
+  br i1 %is_4b, label %put_4b, label %chk_5b
+put_4b:
+  %sh1 = shl i64 %val, 1
+  %w32 = trunc i64 %sh1 to i32
+  %dst4 = getelementptr inbounds i8, ptr %obuf, i64 %p
+  store i32 %w32, ptr %dst4, align 1
+  %p4 = add i64 %p, 4
+  store i64 %p4, ptr %opos_p, align 8
+  ret void
+chk_5b:
+  %is_5b = icmp ult i64 %val, 274877906944
+  br i1 %is_5b, label %put_5b, label %put_9b
+put_5b:
+  %lo6 = and i64 %val, 63
+  %lo6s = shl i64 %lo6, 2
+  %tag5 = or i64 %lo6s, 1
+  %tag5_8 = trunc i64 %tag5 to i8
+  %dst5_0 = getelementptr inbounds i8, ptr %obuf, i64 %p
+  store i8 %tag5_8, ptr %dst5_0, align 1
+  %hi32_64 = lshr i64 %val, 6
+  %hi32 = trunc i64 %hi32_64 to i32
+  %p5_1 = add i64 %p, 1
+  %dst5_1 = getelementptr inbounds i8, ptr %obuf, i64 %p5_1
+  store i32 %hi32, ptr %dst5_1, align 1
+  %p5 = add i64 %p, 5
+  store i64 %p5, ptr %opos_p, align 8
+  ret void
+put_9b:
+  %dst9_0 = getelementptr inbounds i8, ptr %obuf, i64 %p
+  store i8 3, ptr %dst9_0, align 1
+  %p9_1 = add i64 %p, 1
+  %dst9_1 = getelementptr inbounds i8, ptr %obuf, i64 %p9_1
+  store i64 %val, ptr %dst9_1, align 1
+  %p9 = add i64 %p, 9
+  store i64 %p9, ptr %opos_p, align 8
   ret void
 }
 
@@ -1496,64 +1839,89 @@ entry:
   %p0 = load i64, ptr %ipos_p, align 8
   %l0 = load i64, ptr %ilen_p, align 8
   %rem0 = sub i64 %l0, %p0
-  %fast_ok = icmp sge i64 %rem0, 10
-  br i1 %fast_ok, label %fast_loop, label %dec_loop
+  %fast_ok = icmp sge i64 %rem0, 9
+  br i1 %fast_ok, label %decode, label %refill_shift
 
-fast_loop:
-  ; 99.985% hot path: decode in pure registers with zero len/EOF checks and a single store at exit!
-  %fp = phi i64 [ %p0, %entry ], [ %fp1, %fast_more ]
-  %facc = phi i64 [ 0, %entry ], [ %facc1, %fast_more ]
-  %fsh = phi i64 [ 0, %entry ], [ %fsh1, %fast_more ]
-  %fbp = getelementptr inbounds i8, ptr %ibuf, i64 %fp
-  %fb8 = load i8, ptr %fbp, align 1
-  %fp1 = add i64 %fp, 1
-  %fb64 = zext i8 %fb8 to i64
-  %fl7 = and i64 %fb64, 127
-  %fshv = shl i64 %fl7, %fsh
-  %facc1 = or i64 %facc, %fshv
-  %fcont = icmp uge i64 %fb64, 128
-  br i1 %fcont, label %fast_more, label %fast_done
-fast_more:
-  %fsh1 = add i64 %fsh, 7
-  br label %fast_loop
-fast_done:
-  store i64 %fp1, ptr %ipos_p, align 8
-  ret i64 %facc1
+refill_shift:
+  %has_rem = icmp sgt i64 %rem0, 0
+  br i1 %has_rem, label %shift_loop, label %refill_loop
 
-dec_loop:
-  %acc = phi i64 [ 0, %entry ], [ %acc1, %dec_more ]
-  %sh  = phi i64 [ 0, %entry ], [ %sh1, %dec_more ]
-  %pos = load i64, ptr %ipos_p, align 8
-  %len = load i64, ptr %ilen_p, align 8
-  %need_ref = icmp sge i64 %pos, %len
-  br i1 %need_ref, label %refill, label %read_b
-refill:
-  %n = call i64 @sys_read(i32 %fd, ptr %ibuf, i64 262144)
-  %eof = icmp sle i64 %n, 0
-  br i1 %eof, label %ret_acc, label %ref_ok
-ref_ok:
+shift_loop:
+  %si = phi i64 [ 0, %refill_shift ], [ %si1, %shift_body ]
+  %sd = icmp sge i64 %si, %rem0
+  br i1 %sd, label %refill_loop, label %shift_body
+shift_body:
+  %s_off = add i64 %p0, %si
+  %s_src = getelementptr inbounds i8, ptr %ibuf, i64 %s_off
+  %s_b = load i8, ptr %s_src, align 1
+  %s_dst = getelementptr inbounds i8, ptr %ibuf, i64 %si
+  store i8 %s_b, ptr %s_dst, align 1
+  %si1 = add i64 %si, 1
+  br label %shift_loop
+
+refill_loop:
+  %clen = phi i64 [ 0, %refill_shift ], [ %rem0, %shift_loop ], [ %clen1, %refill_ok ]
+  %need_more = icmp slt i64 %clen, 9
+  br i1 %need_more, label %do_read, label %refill_done
+do_read:
+  %r_dst = getelementptr inbounds i8, ptr %ibuf, i64 %clen
+  %r_cap = sub i64 262144, %clen
+  %nr = call i64 @sys_read(i32 %fd, ptr %r_dst, i64 %r_cap)
+  %eof = icmp sle i64 %nr, 0
+  br i1 %eof, label %refill_done, label %refill_ok
+refill_ok:
+  %clen1 = add i64 %clen, %nr
+  br label %refill_loop
+
+refill_done:
   store i64 0, ptr %ipos_p, align 8
-  store i64 %n, ptr %ilen_p, align 8
-  br label %read_b
-read_b:
-  %p_use = phi i64 [ %pos, %dec_loop ], [ 0, %ref_ok ]
-  %bp = getelementptr inbounds i8, ptr %ibuf, i64 %p_use
-  %b8 = load i8, ptr %bp, align 1
-  %p_nxt = add i64 %p_use, 1
-  store i64 %p_nxt, ptr %ipos_p, align 8
-  %b64 = zext i8 %b8 to i64
-  %low7 = and i64 %b64, 127
-  %shifted = shl i64 %low7, %sh
-  %acc1 = or i64 %acc, %shifted
-  %cont = icmp uge i64 %b64, 128
-  br i1 %cont, label %dec_more, label %ret_acc1
-dec_more:
-  %sh1 = add i64 %sh, 7
-  br label %dec_loop
-ret_acc1:
-  ret i64 %acc1
-ret_acc:
-  ret i64 %acc
+  store i64 %clen, ptr %ilen_p, align 8
+  %empty_eof = icmp sle i64 %clen, 0
+  br i1 %empty_eof, label %ret_zero, label %decode
+ret_zero:
+  ret i64 0
+
+decode:
+  %p = phi i64 [ %p0, %entry ], [ 0, %refill_done ]
+  %bp = getelementptr inbounds i8, ptr %ibuf, i64 %p
+  %b0 = load i8, ptr %bp, align 1
+  %t0 = and i8 %b0, 1
+  %is_4b = icmp eq i8 %t0, 0
+  br i1 %is_4b, label %get_4b, label %chk_5b
+
+get_4b:
+  %w32 = load i32, ptr %bp, align 1
+  %v31 = lshr i32 %w32, 1
+  %v4 = zext i32 %v31 to i64
+  %p4 = add i64 %p, 4
+  store i64 %p4, ptr %ipos_p, align 8
+  ret i64 %v4
+
+chk_5b:
+  %t1 = and i8 %b0, 2
+  %is_5b = icmp eq i8 %t1, 0
+  br i1 %is_5b, label %get_5b, label %get_9b
+
+get_5b:
+  %lo6_8 = lshr i8 %b0, 2
+  %lo6 = zext i8 %lo6_8 to i64
+  %p5_1 = add i64 %p, 1
+  %bp5 = getelementptr inbounds i8, ptr %ibuf, i64 %p5_1
+  %hi32 = load i32, ptr %bp5, align 1
+  %hi64 = zext i32 %hi32 to i64
+  %hi_sh = shl i64 %hi64, 6
+  %v5 = or i64 %hi_sh, %lo6
+  %p5 = add i64 %p, 5
+  store i64 %p5, ptr %ipos_p, align 8
+  ret i64 %v5
+
+get_9b:
+  %p9_1 = add i64 %p, 1
+  %bp9 = getelementptr inbounds i8, ptr %ibuf, i64 %p9_1
+  %v9 = load i64, ptr %bp9, align 1
+  %p9 = add i64 %p, 9
+  store i64 %p9, ptr %ipos_p, align 8
+  ret i64 %v9
 }
 
 ; Open 64 sequential partition triples (cand_pXX.bin, fp_pXX.bin, fpB_pXX.bin) under %dir
@@ -3466,7 +3834,7 @@ init_ctx:
   %rec_sz = add i64 %sb, 8
   %ipc_out = getelementptr inbounds i8, ptr %ipc, i64 67108864
   %fpa = load ptr, ptr @g_fp_a, align 8
-  %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
+  %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
   %fp_mask = load i64, ptr %p_mask, align 8
   %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
 
@@ -3574,7 +3942,7 @@ entry:
   %ccap = load i64, ptr %p_ccap, align 8
 
   %fpa = load ptr, ptr @g_fp_a, align 8
-  %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
+  %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
   %fp_mask = load i64, ptr %p_mask, align 8
   %ctx = alloca %AotCtx, align 8
   %c0 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
@@ -3750,6 +4118,14 @@ do_fork:
   %is_child = icmp eq i32 %pid, 0
   br i1 %is_child, label %child_entry, label %fork_parent
 child_entry:
+  ; Reset per-process lazy scratch pointers so children never alias parent's MAP_SHARED buffers!
+  store ptr null, ptr @g_dd_wbuf_p, align 8
+  store ptr null, ptr @g_dd_sbuf_p, align 8
+  store ptr null, ptr @g_dd_cbuf_p, align 8
+  store i64 0, ptr @g_dd_cbuf_cap, align 8
+  store ptr null, ptr @g_dd_rtmp_p, align 8
+  store i64 0, ptr @g_dd_rtmp_cap, align 8
+  store i64 0, ptr @g_dd_lbytes, align 8
   call void @aot_child_loop(ptr %ctrl, ptr %lbuf)
   unreachable
 fork_parent:
@@ -4657,7 +5033,9 @@ do_spawn_w:
 
 bfs_start:
   %last_prog_p = alloca i64, align 8
+  %punched_p = alloca i64, align 8
   store i64 %t0, ptr %last_prog_p, align 8
+  store i64 0, ptr %punched_p, align 8
   %sdep = load i64, ptr %start_depth_p, align 8
   br label %bfs_level
 
@@ -4859,27 +5237,35 @@ run_level:
   %p_ccap_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 28
   store i64 0, ptr %p_nblk_r, align 8
   store i64 0, ptr %p_nby_r, align 8
-  ; Adaptive disk-aware cand_cap: clamp(free_disk / 4, 512 MiB, 8 GiB) on >2 GiB hosts (512 MiB on 256M-2G, 128 MiB on <256M)
-  ; Cuts full-file fp_p*.bin merge passes by 4x while staying strictly within free disk!
-  %tiny_ram_cap = icmp ule i64 %ram_budget, 2147483648
-  br i1 %tiny_ram_cap, label %set_ccap_tiny, label %calc_ccap_disk
-set_ccap_tiny:
-  %micro_ram = icmp ult i64 %ram_budget, 268435456
-  %tiny_cap_v = select i1 %micro_ram, i64 134217728, i64 536870912
-  store i64 %tiny_cap_v, ptr %p_ccap_r, align 8
-  br label %expand_batch_loop
-calc_ccap_disk:
-  %cd_dir = call ptr @aot_pick_spill_dir(ptr %spill_dir)
-  %cd_free = call i64 @sys_free_disk(ptr %cd_dir)
-  %cd_q = lshr i64 %cd_free, 2
-  %cd_lo = icmp ult i64 %cd_q, 536870912
-  %cd_c1 = select i1 %cd_lo, i64 536870912, i64 %cd_q
-  %cd_hi = icmp ugt i64 %cd_c1, 8589934592
-  %cd_c2 = select i1 %cd_hi, i64 8589934592, i64 %cd_c1
-  store i64 %cd_c2, ptr %p_ccap_r, align 8
+  store i64 0, ptr %punched_p, align 8
   br label %expand_batch_loop
 
 expand_batch_loop:
+  ; Recompute adaptive disk-aware cand_cap before EVERY micro-batch so IronTLA adapts live to any storage size!
+  ; Keeps safety headroom (2 GiB on >=8 GiB drives, 25% on smaller drives) and clamps to [64 MiB, 8 GiB].
+  %cd_dir = call ptr @aot_pick_spill_dir(ptr %spill_dir)
+  %cd_free = call i64 @sys_free_disk(ptr %cd_dir)
+  %cd_valid = icmp sgt i64 %cd_free, 0
+  %cd_fpos = select i1 %cd_valid, i64 %cd_free, i64 17179869184
+  %cd_big8 = icmp ugt i64 %cd_fpos, 8589934592
+  %cd_res_q = lshr i64 %cd_fpos, 2
+  %cd_res = select i1 %cd_big8, i64 2147483648, i64 %cd_res_q
+  %cd_has_u = icmp ugt i64 %cd_fpos, %cd_res
+  %cd_usub = sub i64 %cd_fpos, %cd_res
+  %cd_usable = select i1 %cd_has_u, i64 %cd_usub, i64 0
+  %cd_q = lshr i64 %cd_usable, 2
+  %cd_lo = icmp ult i64 %cd_q, 67108864
+  %cd_c1 = select i1 %cd_lo, i64 67108864, i64 %cd_q
+  %cd_hi = icmp ugt i64 %cd_c1, 8589934592
+  %cd_c2 = select i1 %cd_hi, i64 8589934592, i64 %cd_c1
+  %tiny_ram_cap = icmp ule i64 %ram_budget, 2147483648
+  %micro_ram = icmp ult i64 %ram_budget, 268435456
+  %tiny_cap_v = select i1 %micro_ram, i64 134217728, i64 536870912
+  %use_tiny_c = and i1 %tiny_ram_cap, true
+  %cd_lt_tiny = icmp ult i64 %cd_c2, %tiny_cap_v
+  %cd_tiny_cl = select i1 %cd_lt_tiny, i64 %cd_c2, i64 %tiny_cap_v
+  %cd_final = select i1 %use_tiny_c, i64 %cd_tiny_cl, i64 %cd_c2
+  store i64 %cd_final, ptr %p_ccap_r, align 8
   store i64 0, ptr %p_cby_r, align 8
   call void @aot_dispatch_epoch(ptr %ctrl, i32 1, ptr %lbuf)
   %fm_run = load i32, ptr %p_cfp_c, align 4
@@ -4913,7 +5299,47 @@ chk_wcur_rem:
   %cblk_bm = load i64, ptr %p_cblk_bm, align 8
   %lim_bm = select i1 %is_fc_bm, i64 %cblk_bm, i64 %clen
   %more_b = icmp slt i64 %wcur_now, %lim_bm
-  br i1 %more_b, label %batch_prog, label %chk_lvl_err
+  br i1 %more_b, label %punch_consumed_fr, label %chk_lvl_err
+
+punch_consumed_fr:
+  ; Live prefix reclamation: punch sparse holes + MADV_DONTNEED in already-expanded cur_front prefix!
+  ; Cuts peak frontier disk from 2x (fr_a + fr_b) down to ~1x (max(fr_a, fr_b))!
+  %afr_p = load i32, ptr %p_afr, align 4
+  %p_is_a = icmp eq i32 %afr_p, 0
+  br i1 %is_fc_bm, label %punch_off_comp, label %punch_off_raw
+punch_off_comp:
+  %p_ia = load ptr, ptr @g_fr_idx_a, align 8
+  %p_ib = load ptr, ptr @g_fr_idx_b, align 8
+  %p_cidx = select i1 %p_is_a, ptr %p_ia, ptr %p_ib
+  %p_bptr = getelementptr inbounds %FrBlk, ptr %p_cidx, i64 %wcur_now, i32 0
+  %p_raw_c = load i64, ptr %p_bptr, align 8
+  br label %punch_align
+punch_off_raw:
+  %p_raw_r = mul i64 %wcur_now, %sb
+  br label %punch_align
+punch_align:
+  %p_raw_off = phi i64 [ %p_raw_c, %punch_off_comp ], [ %p_raw_r, %punch_off_raw ]
+  %p_aligned = and i64 %p_raw_off, -16384
+  %p_prev = load i64, ptr %punched_p, align 8
+  %p_delta = sub i64 %p_aligned, %p_prev
+  %p_enough = icmp sge i64 %p_delta, 16777216
+  br i1 %p_enough, label %do_punch_now, label %batch_prog
+do_punch_now:
+  %p_fra = load ptr, ptr @g_front_a, align 8
+  %p_frb = load ptr, ptr @g_front_b, align 8
+  %p_cfr = select i1 %p_is_a, ptr %p_fra, ptr %p_frb
+  %p_mptr = getelementptr inbounds i8, ptr %p_cfr, i64 %p_prev
+  call i32 @sys_madvise_dontneed(ptr %p_mptr, i64 %p_delta)
+  %p_fdp = select i1 %p_is_a, ptr %fd_fra, ptr %fd_frb
+  %p_fd = load i32, ptr %p_fdp, align 4
+  %p_has_fd = icmp sge i32 %p_fd, 0
+  br i1 %p_has_fd, label %do_punch_fd, label %punch_save
+do_punch_fd:
+  call i32 @sys_punch_hole(i32 %p_fd, i64 %p_prev, i64 %p_delta)
+  br label %punch_save
+punch_save:
+  store i64 %p_aligned, ptr %punched_p, align 8
+  br label %batch_prog
 
 batch_prog:
   %now_bm = call i64 @sys_time_ms()

@@ -343,6 +343,34 @@ fail:
   ret i64 -1
 }
 
+; Punch a sparse hole in [off, off+len) via Darwin SYS_fcntl = 92, F_PUNCHHOLE = 99
+; struct fpunchhole { u32 flags; u32 reserved; i64 offset; i64 length; }
+define i32 @sys_punch_hole(i32 %fd, i64 %off, i64 %len) {
+entry:
+  %bad = icmp sle i64 %len, 0
+  br i1 %bad, label %ret_ok, label %do_punch
+ret_ok:
+  ret i32 0
+do_punch:
+  %fp = alloca { i32, i32, i64, i64 }, align 8
+  %p0 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 0
+  %p1 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 1
+  %p2 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 2
+  %p3 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 3
+  store i32 0, ptr %p0, align 4
+  store i32 0, ptr %p1, align 4
+  store i64 %off, ptr %p2, align 8
+  store i64 %len, ptr %p3, align 8
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #92\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    (i64 %fd64, i64 99, ptr %fp)
+  %rc64 = extractvalue { i64, i64 } %res, 0
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
 ; Monotonic wall-clock time in milliseconds via ARM64 generic timer (cntvct_el0 / cntfrq_el0)
 define i64 @sys_time_ms() {
 entry:

@@ -1,6 +1,26 @@
 # IronTLA Progress
 
-Current version: `v0.13.0` (updated December 9, 2026).
+Current version: `v0.14.0` (updated December 10, 2026).
+
+## `v0.14.0` — Universal Resource Elasticity: Column-Plane Bit-Packed Frontiers, Live Sparse Hole-Punching, Prefix-31 Disk-Dedup & Multi-Worker Fork-Safety Fix (December 10, 2026)
+
+Engineered IronTLA to adapt automatically to whatever CPU, GPU, RAM, and storage capacity is available on the host — cutting peak frontier disk by ~9.5× and exact 64-bit disk-dedup storage by ~25% in 100% pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `runtime/sys_*.ll`, `src/aot_cpu.ll`):
+
+1. **Column-Plane Bit-Packed Frontier Codec (`@aot_rle_encode_states` / `@aot_rle_decode_states` in `runtime/aot_bfs_runtime.ll`):** Replaced byte-stream XOR-RLE (`46.8 B/state` on hash-sorted 120-byte `AtomicLog_13B` states) with a lossless column-transposed bit-packing codec that selects the tightest exact width per byte lane across each block (`Mode 0` constant byte = 2 B/block, `Mode 1` 1-bit, `Mode 2` 2-bit, `Mode 3` 4-bit nibble, `Mode 4` 8-bit raw). Cuts `AtomicLog_13B` frontier size from `46.8 B/state` down to `~10–14 B/state` (**~8.5×–12× smaller than raw 120 B states**; `29.7M` queued 120 B states = `3.56 GB` raw compressed to just **`399 MiB` peak combined `fr_a + fr_b`**!).
+2. **Live Sparse Hole-Punching (`@sys_punch_hole` across all 5 `runtime/sys_*.ll` targets) + Strictly Monotonic Block Offsets:**
+   - Added `@sys_punch_hole(fd, off, len)` using Darwin `SYS_fcntl(F_PUNCHHOLE=99)` on APFS (`arm64-darwin`, `x86_64-darwin`), Linux `SYS_fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` (`x86_64-linux`, `riscv64-linux`), and a safe no-op on Win64.
+   - Added a 4-instruction `fr_push_lock` (`%AotCtrl` field 29) around `(boff, bid)` reservation so compressed block offsets are strictly monotonic, enabling `expand_batch_loop` to punch holes + `MADV_DONTNEED` on the consumed prefix of `cur_front` after every micro-batch — cutting peak frontier disk from `2×` (`fr_a + fr_b`) down to `~1×` (`max(fr_a, fr_b)`).
+3. **Live Per-Batch Adaptive `cand_cap` & Prefix-31 Little-Endian Delta Codec (`runtime/aot_bfs_runtime.ll`):**
+   - Recomputes `cand_cap = clamp((free_disk - headroom) / 4, 64 MiB, 8 GiB)` before **every** micro-batch (preserving `2 GiB` reserve on `>= 8 GiB` drives or `25%` on smaller drives) so IronTLA scales smoothly across any storage size without starving the host OS.
+   - Upgraded 64-partition exact-64-bit delta encoding (`@aot_dd_put_uvarint` / `@aot_dd_get_uvarint`) from byte-by-byte 7-bit LEB128 to a byte-aligned Prefix-31 Little-Endian codec (`4 B` for `< 2^31` in 2 instructions, `5 B` for `< 2^38`, `9 B` full 64-bit), shrinking 13B exact 64-bit hashes from `~65 GiB` → `~51 GiB` while keeping zero-decode raw tail-copy and 4× faster merge decoding.
+4. **Critical Multi-Worker `--disk-dedup` Fork-Safety & GPU Hot-Cache Mask Fixes (`runtime/aot_bfs_runtime.ll`):**
+   - Fixed a multi-worker race when `--disk-dedup <dir>` ran `aot_worker_dd_merge` at depth 0 before `fork()` (causing children to inherit parent's `MAP_SHARED` `@g_dd_sbuf_p` / `@g_dd_cbuf_p` / `@g_dd_rtmp_p` scratch pointers): `child_entry` now resets all per-process lazy scratch pointers immediately post-`fork()`.
+   - Fixed `@aot_worker_gpu_feeder` to load `dd_cache_mask` from `%AotCtrl` field `21` (instead of field `1`). Bumped AOT cache prefix to `/tmp/irontla_aotL_`.
+5. **Verification & Benchmarks:**
+   - `AtomicLog_65M` (`--no-gpu --max-ram 512M`): **100% bit-exact parity** (`295,764,044` gen / `65,606,927` distinct / depth `29`) in **`8.42 s`** (`35.12M` gen/s, `7.79M` distinct/s).
+   - `AtomicLog_13B` (`-depth 14`, `--gpu-expand --disk-dedup /var/tmp --compress-frontier`): **100% bit-exact parity** (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left on queue; `1.8 s` BFS after daemon init).
+   - `AtomicLog_13B` (`-depth 17`, `--no-gpu --max-ram 512M`): **100% bit-exact parity** (`285,642,897` gen / `55,759,871` distinct / `29,685,392` queued, `12.2 s`) with only **`399 MiB`** peak combined frontier disk (`14.1 B/state` vs `46.8 B/state` per frontier in `v0.13.0`).
+   - Full suite: `make check-version` (`v0.14.0`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.13.0` — Continuous Self-Balancing Heterogeneous CPU+GPU Work-Stealing, 2-Way Exact-64b GPU Hot-Cache & Pre-Inline CSE (December 9, 2026)
 

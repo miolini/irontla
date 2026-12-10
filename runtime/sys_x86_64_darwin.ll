@@ -336,6 +336,32 @@ fail:
   ret i64 -1
 }
 
+; Punch a sparse hole in [off, off+len) via Darwin x86_64 SYS_fcntl (0x200005c = 33554524), F_PUNCHHOLE = 99
+define i32 @sys_punch_hole(i32 %fd, i64 %off, i64 %len) {
+entry:
+  %bad = icmp sle i64 %len, 0
+  br i1 %bad, label %ret_ok, label %do_punch
+ret_ok:
+  ret i32 0
+do_punch:
+  %fp = alloca { i32, i32, i64, i64 }, align 8
+  %p0 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 0
+  %p1 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 1
+  %p2 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 2
+  %p3 = getelementptr inbounds { i32, i32, i64, i64 }, ptr %fp, i32 0, i32 3
+  store i32 0, ptr %p0, align 4
+  store i32 0, ptr %p1, align 4
+  store i64 %off, ptr %p2, align 8
+  store i64 %len, ptr %p3, align 8
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554524, i64 %fd64, i64 99, ptr %fp)
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
 ; Wall-clock time in milliseconds via Darwin SYS_gettimeofday (0x2000074 = 33554548)
 ; Darwin x86_64 gettimeofday(&tv, NULL, NULL) returns tv_sec in rax, tv_usec in rdx (and writes tv).
 define i64 @sys_time_ms() {
