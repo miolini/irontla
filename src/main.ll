@@ -114,6 +114,7 @@ declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 declare void @aot_cpu_set_mode(i32)
 declare void @aot_cpu_set_compact(i32)
 declare void @aot_cpu_set_compact_bits(i32)
+declare void @aot_cpu_set_no_dense(i32)
 declare void @aot_cpu_set_fp_bits(i32)
 declare void @aot_cpu_set_shards(i32)
 declare void @aot_cpu_set_cache_mb(i32)
@@ -133,7 +134,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.4 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.5 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -156,6 +157,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.fl_compact       = private unnamed_addr constant [10 x i8] c"--compact\00"
 @.fl_compact_bits  = private unnamed_addr constant [15 x i8] c"--compact-bits\00"
 @.fl_fp128         = private unnamed_addr constant [8 x i8]  c"--fp128\00"
+@.fl_no_dense      = private unnamed_addr constant [18 x i8] c"--no-dense-bitmap\00"
 @.fl_fp_bits       = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
 @.fl_shards        = private unnamed_addr constant [9 x i8] c"--shards\00"
 @.fl_cache_mb      = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
@@ -1608,12 +1610,22 @@ do_compact:
 
 chk_fp128:
   %is_f128 = call i1 @rt_cstreq(ptr %arg, ptr @.fl_fp128)
-  br i1 %is_f128, label %do_fp128, label %chk_fp_bits
+  br i1 %is_f128, label %do_fp128, label %chk_no_dense
 
 do_fp128:
   call void @aot_cpu_set_compact_bits(i32 128)
   %idx_f128 = add i32 %idx, 1
   store i32 %idx_f128, ptr %arg_idx_p, align 4
+  br label %arg_loop
+
+chk_no_dense:
+  %is_ndb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_no_dense)
+  br i1 %is_ndb, label %do_no_dense, label %chk_fp_bits
+
+do_no_dense:
+  call void @aot_cpu_set_no_dense(i32 1)
+  %idx_ndb = add i32 %idx, 1
+  store i32 %idx_ndb, ptr %arg_idx_p, align 4
   br label %arg_loop
 
 chk_fp_bits:

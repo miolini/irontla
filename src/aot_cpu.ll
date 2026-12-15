@@ -6692,6 +6692,15 @@ ag_dyn:
 @.s_mod_hdr = private unnamed_addr constant [280 x i8] c"; IronTLA AOT-Compiled Native CPU Model Checker\0A\0Adeclare void @aot_bfs_emit(ptr, ptr)\0Adeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\0Adeclare i64 @llvm.ctpop.i64(i64)\0Adeclare i64 @llvm.cttz.i64(i64, i1)\0Adeclare i64 @llvm.ctlz.i64(i64, i1)\0A\0A@AOT_STATE_BYTES = constant i64 \00"
 @.s_chk_dl  = private unnamed_addr constant [37 x i8]  c"\0A@AOT_CHECK_DEADLOCK = constant i32 \00"
 @.s_has_sym = private unnamed_addr constant [35 x i8]  c"\0A@AOT_HAS_SYMMETRY = constant i32 \00"
+@.s_dcap    = private unnamed_addr constant [32 x i8]  c"\0A@AOT_DENSE_CAP = constant i64 \00"
+@.s_didx1   = private unnamed_addr constant [61 x i8]  c"define i64 @aot_dense_index(ptr %cur) alwaysinline {\0Aentry:\0A\00"
+@.s_didx_m1 = private unnamed_addr constant [17 x i8]  c"  ret i64 -1\0A}\0A\0A\00"
+@.s_didx_oob = private unnamed_addr constant [25 x i8] c"dense_oob:\0A  ret i64 -1\0A\00"
+@.s_didx_cmp = private unnamed_addr constant [15 x i8] c"icmp uge i64 %\00"
+@.s_didx_br1 = private unnamed_addr constant [11 x i8] c"  br i1 %r\00"
+@.s_didx_br2 = private unnamed_addr constant [29 x i8] c", label %dense_oob, label %d_\00"
+@.s_didx_lbl = private unnamed_addr constant [3 x i8]  c"d_\00"
+@.s_colon_nl = private unnamed_addr constant [3 x i8]  c":\0A\00"
 @.s_init_g1 = private unnamed_addr constant [17 x i8]  c"@AOT_INIT_STATE_\00"
 @.s_init_g2 = private unnamed_addr constant [22 x i8]  c" = private constant [\00"
 @.s_init_g3 = private unnamed_addr constant [10 x i8]  c" x i8] c\22\00"
@@ -7468,6 +7477,56 @@ schema_done:
   %hs_b = icmp sgt i64 %num_perms, 1
   %hs_v = select i1 %hs_b, i64 1, i64 0
   call void @ac_i64(ptr %cg, i64 %hs_v)
+  ; Compute @AOT_DENSE_CAP (product of flat scalar domains <= 2^28 when no SYMMETRY; 0 otherwise)
+  %d_can0 = icmp sle i64 %num_perms, 1
+  %d_can1 = icmp sgt i64 %nv64, 0
+  %d_can  = and i1 %d_can0, %d_can1
+  br i1 %d_can, label %dc_loop, label %dc_zero
+dc_loop:
+  %dci = phi i64 [ 0, %schema_done ], [ %dci1, %dc_step ]
+  %dc_prod = phi i64 [ 1, %schema_done ], [ %dc_p1, %dc_step ]
+  %dcd = icmp sge i64 %dci, %nv64
+  br i1 %dcd, label %dc_done, label %dc_body
+dc_body:
+  %d_vtp = getelementptr inbounds ptr, ptr %vt, i64 %dci
+  %d_vty = load ptr, ptr %d_vtp, align 8
+  %d_kp  = getelementptr inbounds %AotType, ptr %d_vty, i32 0, i32 0
+  %d_k   = load i32, ptr %d_kp, align 4
+  %d_is1 = icmp eq i32 %d_k, 1
+  %d_is2 = icmp eq i32 %d_k, 2
+  %d_is3 = icmp eq i32 %d_k, 3
+  %d_is12 = or i1 %d_is1, %d_is2
+  %d_ok_k = or i1 %d_is12, %d_is3
+  br i1 %d_ok_k, label %dc_span, label %dc_zero
+dc_span:
+  %d_lop = getelementptr inbounds %AotType, ptr %d_vty, i32 0, i32 3
+  %d_hip = getelementptr inbounds %AotType, ptr %d_vty, i32 0, i32 4
+  %d_lo0 = load i64, ptr %d_lop, align 8
+  %d_hi0 = load i64, ptr %d_hip, align 8
+  %d_nmp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 12
+  %d_nm32 = load i32, ptr %d_nmp, align 4
+  %d_nm = sext i32 %d_nm32 to i64
+  %d_s1 = sub i64 %d_hi0, %d_lo0
+  %d_sp1 = add i64 %d_s1, 1
+  %d_sp_b = select i1 %d_is2, i64 2, i64 %d_sp1
+  %d_sp = select i1 %d_is3, i64 %d_nm, i64 %d_sp_b
+  %d_ok_lo = icmp sge i64 %d_sp, 1
+  %d_ok_hi = icmp sle i64 %d_sp, 268435456
+  %d_ok_sp = and i1 %d_ok_lo, %d_ok_hi
+  br i1 %d_ok_sp, label %dc_mul, label %dc_zero
+dc_mul:
+  %dc_p1 = mul i64 %dc_prod, %d_sp
+  %dc_fit = icmp ule i64 %dc_p1, 268435456
+  br i1 %dc_fit, label %dc_step, label %dc_zero
+dc_step:
+  %dci1 = add i64 %dci, 1
+  br label %dc_loop
+dc_zero:
+  br label %dc_done
+dc_done:
+  %dense_cap = phi i64 [ %dc_prod, %dc_loop ], [ 0, %schema_done ], [ 0, %dc_zero ]
+  call void @ac_cstr(ptr %cg, ptr @.s_dcap)
+  call void @ac_i64(ptr %cg, i64 %dense_cap)
   call void @ac_nl(ptr %cg)
   call void @ac_nl(ptr %cg)
 
@@ -7717,6 +7776,79 @@ sp_pdone:
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
   br label %emit_invs
 
+  ; 6. Emit @aot_dense_index(ptr %cur) -> i64 (bijective mixed-radix rank, or -1 if OOB / disabled)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx1)
+  %di_en = icmp sgt i64 %dense_cap, 0
+  br i1 %di_en, label %di_init, label %di_disabled
+di_disabled:
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_m1)
+  br label %di_end
+di_init:
+  %r_dacc0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  br label %di_loop
+di_loop:
+  %dii = phi i64 [ 0, %di_init ], [ %dii1, %di_step ]
+  %r_dacc = phi i64 [ %r_dacc0, %di_init ], [ %r_dacc1, %di_step ]
+  %did = icmp sge i64 %dii, %nv64
+  br i1 %did, label %di_ret, label %di_body
+di_body:
+  %di_vtp = getelementptr inbounds ptr, ptr %vt, i64 %dii
+  %di_vty = load ptr, ptr %di_vtp, align 8
+  %di_vop = getelementptr inbounds i64, ptr %vo, i64 %dii
+  %di_off = load i64, ptr %di_vop, align 8
+  %di_kp  = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 0
+  %di_k   = load i32, ptr %di_kp, align 4
+  %di_is2 = icmp eq i32 %di_k, 2
+  %di_is3 = icmp eq i32 %di_k, 3
+  %di_lop = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 3
+  %di_hip = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 4
+  %di_lo0 = load i64, ptr %di_lop, align 8
+  %di_hi0 = load i64, ptr %di_hip, align 8
+  %di_nmp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 12
+  %di_nm32 = load i32, ptr %di_nmp, align 4
+  %di_nm = sext i32 %di_nm32 to i64
+  %di_lo_a = select i1 %di_is2, i64 0, i64 %di_lo0
+  %di_lo   = select i1 %di_is3, i64 0, i64 %di_lo_a
+  %di_s1   = sub i64 %di_hi0, %di_lo0
+  %di_sp1  = add i64 %di_s1, 1
+  %di_sp_a = select i1 %di_is2, i64 2, i64 %di_sp1
+  %di_sp   = select i1 %di_is3, i64 %di_nm, i64 %di_sp_a
+  %r_dp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %di_off)
+  %r_dv = call i64 @ac_emit_load_scalar(ptr %cg, ptr %di_vty, i64 %r_dp)
+  %r_dd = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_sub, i64 %r_dv, i64 %di_lo)
+  %r_oob = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_r_pfx)
+  call void @ac_i64(ptr %cg, i64 %r_dd)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_i64(ptr %cg, i64 %di_sp)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_br1)
+  call void @ac_i64(ptr %cg, i64 %r_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_br2)
+  call void @ac_i64(ptr %cg, i64 %dii)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_lbl)
+  call void @ac_i64(ptr %cg, i64 %dii)
+  call void @ac_cstr(ptr %cg, ptr @.s_colon_nl)
+  %r_dmul = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_dacc, i64 %di_sp)
+  %r_dacc1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %r_dmul, i64 %r_dd)
+  br label %di_step
+di_step:
+  %dii1 = add i64 %dii, 1
+  br label %di_loop
+di_ret:
+  call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
+  call void @ac_reg(ptr %cg, i64 %r_dacc)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
+  br label %di_end
+di_end:
+
 emit_invs:
   ; 6. Emit invariant name globals + @aot_inv_name + @aot_check_invariants
   call void @ac_cstr(ptr %cg, ptr @.s_inv_unk)
@@ -7888,7 +8020,8 @@ fail_ret:
 ; =============================================================================
 @g_aot_cpu_mode        = global i32 0, align 4 ; 0=auto-tiered, 1=force --aot-cpu, -1=--no-aot
 @g_aot_compact         = global i32 0, align 4 ; 0=64-bit dynamic fp, 1=compact tag mode
-@g_aot_compact_bits    = global i32 0, align 4 ; 0=default(32 if compact else 64), 16|24|32|64
+@g_aot_compact_bits    = global i32 0, align 4 ; 0=default(32 if compact else 64), 16|24|32|64|128
+@g_aot_no_dense        = global i32 0, align 4 ; 1=--no-dense-bitmap
 @g_aot_fp_bits         = global i32 0, align 4 ; 0=auto, 20..36=fixed 2^N slots
 @g_aot_shards          = global i32 0, align 4 ; 0=auto, 1..64=power-of-2 NUMA/CCD shards
 @g_aot_cache_mb        = global i32 0, align 4 ; 0=auto(25% RAM), >0=MB hot cache for --disk-dedup
@@ -7979,6 +8112,12 @@ entry:
   %is_cmp = icmp slt i32 %v, 64
   %c = zext i1 %is_cmp to i32
   store i32 %c, ptr @g_aot_compact, align 4
+  ret void
+}
+
+define void @aot_cpu_set_no_dense(i32 %v) {
+entry:
+  store i32 %v, ptr @g_aot_no_dense, align 4
   ret void
 }
 
@@ -8073,7 +8212,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot5_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot6_\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
@@ -8085,6 +8224,7 @@ entry:
 @.s_fl_dep   = private unnamed_addr constant [7 x i8]  c"-depth\00"
 @.s_fl_cmp   = private unnamed_addr constant [10 x i8] c"--compact\00"
 @.s_fl_cbits = private unnamed_addr constant [15 x i8] c"--compact-bits\00"
+@.s_fl_ndb   = private unnamed_addr constant [18 x i8] c"--no-dense-bitmap\00"
 @.s_fl_fpb   = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
 @.s_fl_shd   = private unnamed_addr constant [9 x i8]  c"--shards\00"
 @.s_fl_cmb   = private unnamed_addr constant [11 x i8] c"--cache-mb\00"
@@ -8369,6 +8509,17 @@ add_cmp:
   br label %chk_cbits_arg
 
 chk_cbits_arg:
+  %use_ndb = load i32, ptr @g_aot_no_dense, align 4
+  %has_ndb = icmp ne i32 %use_ndb, 0
+  br i1 %has_ndb, label %add_ndb, label %chk_cbits_arg2
+add_ndb:
+  %ind0 = load i64, ptr %idx_p, align 8
+  %pndb = getelementptr inbounds [32 x ptr], ptr %r_argv, i64 0, i64 %ind0
+  store ptr @.s_fl_ndb, ptr %pndb, align 8
+  %ind1 = add i64 %ind0, 1
+  store i64 %ind1, ptr %idx_p, align 8
+  br label %chk_cbits_arg2
+chk_cbits_arg2:
   %use_cb = load i32, ptr @g_aot_compact_bits, align 4
   %has_cb = icmp sgt i32 %use_cb, 0
   br i1 %has_cb, label %add_cbits, label %chk_fpb_arg
@@ -8989,6 +9140,79 @@ sym_ret:
 
   ; 3. Emit @aot_check_invs_gpu(%scratch, %cur: i64) -> i64 (if ninvs > 0)
   br i1 %has_inv_b, label %emit_invs, label %emit_emit_fn
+
+  ; 6. Emit @aot_dense_index(ptr %cur) -> i64 (bijective mixed-radix rank, or -1 if OOB / disabled)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx1)
+  %di_en = icmp sgt i64 %dense_cap, 0
+  br i1 %di_en, label %di_init, label %di_disabled
+di_disabled:
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_m1)
+  br label %di_end
+di_init:
+  %r_dacc0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  br label %di_loop
+di_loop:
+  %dii = phi i64 [ 0, %di_init ], [ %dii1, %di_step ]
+  %r_dacc = phi i64 [ %r_dacc0, %di_init ], [ %r_dacc1, %di_step ]
+  %did = icmp sge i64 %dii, %nv64
+  br i1 %did, label %di_ret, label %di_body
+di_body:
+  %di_vtp = getelementptr inbounds ptr, ptr %vt, i64 %dii
+  %di_vty = load ptr, ptr %di_vtp, align 8
+  %di_vop = getelementptr inbounds i64, ptr %vo, i64 %dii
+  %di_off = load i64, ptr %di_vop, align 8
+  %di_kp  = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 0
+  %di_k   = load i32, ptr %di_kp, align 4
+  %di_is2 = icmp eq i32 %di_k, 2
+  %di_is3 = icmp eq i32 %di_k, 3
+  %di_lop = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 3
+  %di_hip = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 4
+  %di_lo0 = load i64, ptr %di_lop, align 8
+  %di_hi0 = load i64, ptr %di_hip, align 8
+  %di_nmp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 12
+  %di_nm32 = load i32, ptr %di_nmp, align 4
+  %di_nm = sext i32 %di_nm32 to i64
+  %di_lo_a = select i1 %di_is2, i64 0, i64 %di_lo0
+  %di_lo   = select i1 %di_is3, i64 0, i64 %di_lo_a
+  %di_s1   = sub i64 %di_hi0, %di_lo0
+  %di_sp1  = add i64 %di_s1, 1
+  %di_sp_a = select i1 %di_is2, i64 2, i64 %di_sp1
+  %di_sp   = select i1 %di_is3, i64 %di_nm, i64 %di_sp_a
+  %r_dp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %di_off)
+  %r_dv = call i64 @ac_emit_load_scalar(ptr %cg, ptr %di_vty, i64 %r_dp)
+  %r_dd = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_sub, i64 %r_dv, i64 %di_lo)
+  %r_oob = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %r_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_r_pfx)
+  call void @ac_i64(ptr %cg, i64 %r_dd)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_i64(ptr %cg, i64 %di_sp)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_br1)
+  call void @ac_i64(ptr %cg, i64 %r_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_br2)
+  call void @ac_i64(ptr %cg, i64 %dii)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_lbl)
+  call void @ac_i64(ptr %cg, i64 %dii)
+  call void @ac_cstr(ptr %cg, ptr @.s_colon_nl)
+  %r_dmul = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_dacc, i64 %di_sp)
+  %r_dacc1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %r_dmul, i64 %r_dd)
+  br label %di_step
+di_step:
+  %dii1 = add i64 %dii, 1
+  br label %di_loop
+di_ret:
+  call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
+  call void @ac_reg(ptr %cg, i64 %r_dacc)
+  call void @ac_nl(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_didx_oob)
+  call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
+  br label %di_end
+di_end:
 
 emit_invs:
   %p_cr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14

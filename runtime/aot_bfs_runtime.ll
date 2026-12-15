@@ -18,9 +18,11 @@
 @AOT_STATE_BYTES    = external constant i64
 @AOT_CHECK_DEADLOCK = external constant i32
 @AOT_HAS_SYMMETRY   = external constant i32
+@AOT_DENSE_CAP      = external constant i64
 declare void @aot_emit_init(ptr %ctx)
 declare void @aot_expand_state(ptr %cur, ptr %ctx)
 declare i64  @aot_hash_state(ptr %st)
+declare i64  @aot_dense_index(ptr %st)
 declare i32  @aot_check_invariants(ptr %st)
 declare i32  @aot_check_invariants_mask(ptr %st, i64 %dmask)
 declare ptr  @aot_inv_name(i32 %idx)
@@ -209,6 +211,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @.fl_deadlock = private unnamed_addr constant [10 x i8] c"-deadlock\00"
 @.fl_depth    = private unnamed_addr constant [7 x i8]  c"-depth\00"
 @.fl_compact  = private unnamed_addr constant [10 x i8] c"--compact\00"
+@.fl_ndb      = private unnamed_addr constant [18 x i8] c"--no-dense-bitmap\00"
 @.fl_cbits    = private unnamed_addr constant [15 x i8] c"--compact-bits\00"
 @.fl_fpbits   = private unnamed_addr constant [10 x i8] c"--fp-bits\00"
 @.fl_shards   = private unnamed_addr constant [9 x i8]  c"--shards\00"
@@ -2112,6 +2115,7 @@ pf_addr:
     i32 2, label %pf_2
     i32 3, label %pf_64
     i32 5, label %pf_16
+    i32 6, label %pf_next
   ]
 pf_16:
   %po16 = shl i64 %pslot, 4
@@ -2184,7 +2188,28 @@ mode_disp:
     i32 2, label %cprobe16_init
     i32 3, label %cprobe24_call
     i32 5, label %probe128_init
+    i32 6, label %probe_dense
   ]
+
+; Dense 1-bit-per-state bitset dedup (fp_mode=6, <= 32 MiB for 2^28 states, 0 collisions, 0 probing!):
+probe_dense:
+  %didx = call i64 @aot_dense_index(ptr %nxt_st)
+  %d_oob = icmp slt i64 %didx, 0
+  br i1 %d_oob, label %is_new, label %pd_bit
+pd_bit:
+  %dw_i = lshr i64 %didx, 6
+  %db_i = and i64 %didx, 63
+  %db_m = shl i64 1, %db_i
+  %dw_p = getelementptr inbounds i64, ptr %base_tbl, i64 %dw_i
+  %dw_cur = load atomic i64, ptr %dw_p monotonic, align 8
+  %dw_hit = and i64 %dw_cur, %db_m
+  %dw_dup = icmp ne i64 %dw_hit, 0
+  br i1 %dw_dup, label %cand_next, label %pd_set
+pd_set:
+  %dw_old = atomicrmw or ptr %dw_p, i64 %db_m monotonic, align 8
+  %dw_was = and i64 %dw_old, %db_m
+  %dw_new = icmp eq i64 %dw_was, 0
+  br i1 %dw_new, label %is_new, label %cand_next
 
 ; Lock-free 128-bit open-addressing probe (fp_mode=5, 16 B/slot = {i64 lo, i64 hi}):
 ; Protocol uses only 64-bit atomics (0 libatomic across all 6 targets!):
@@ -6179,6 +6204,8 @@ entry:
   %dl_p = alloca i32, align 4
   %md_p = alloca i64, align 8
   %cmp_p = alloca i32, align 4
+  %ndb_p = alloca i32, align 4
+  store i32 0, ptr %ndb_p, align 4
   %cb_p = alloca i32, align 4
   %fpb_p = alloca i32, align 4
   %shd_p = alloca i32, align 4
@@ -6290,11 +6317,20 @@ read_d:
 
 chk_cmp:
   %is_cmp = call i1 @rt_cstreq(ptr %arg, ptr @.fl_compact)
-  br i1 %is_cmp, label %do_cmp, label %chk_fpb
+  br i1 %is_cmp, label %do_cmp, label %chk_ndb
 
 do_cmp:
   store i32 1, ptr %cmp_p, align 4
   %ai_cmp = add i32 %ai, 1
+  br label %arg_cont
+
+chk_ndb:
+  %is_ndb = call i1 @rt_cstreq(ptr %arg, ptr @.fl_ndb)
+  br i1 %is_ndb, label %do_ndb, label %chk_fpb
+
+do_ndb:
+  store i32 1, ptr %ndb_p, align 4
+  %ai_ndb = add i32 %ai, 1
   br label %arg_cont
 
 chk_fpb:
@@ -6531,7 +6567,7 @@ args_done:
   %spill_dir = select i1 %has_spc1, ptr %sp_c1, ptr %rcv_dir
   %keep_ex = zext i1 %has_rcv to i32
 
-  ; Resolve fp_mode: 5=128-bit, 4=disk-dedup, 3=24-bit bucket, 2=16-bit, 1=32-bit, 0=64-bit
+  ; Resolve fp_mode: 6=dense bitset, 5=128-bit, 4=disk-dedup, 3=24-bit bucket, 2=16-bit, 1=32-bit, 0=64-bit
   %is_dd_mode = icmp ne ptr %dd_dir, null
   %is_128 = icmp eq i32 %cb_raw, 128
   %is_24 = icmp eq i32 %cb_raw, 24
@@ -6543,7 +6579,17 @@ args_done:
   %fm_c = select i1 %is_16, i32 2, i32 %fm_b
   %fm_d = select i1 %is_24, i32 3, i32 %fm_c
   %fm_e = select i1 %is_128, i32 5, i32 %fm_d
-  %fp_mode = select i1 %is_dd_mode, i32 4, i32 %fm_e
+  %fm_f = select i1 %is_dd_mode, i32 4, i32 %fm_e
+  %ndb_v = load i32, ptr %ndb_p, align 4
+  %dcap_v = load i64, ptr @AOT_DENSE_CAP, align 8
+  %fm_is0 = icmp eq i32 %fm_f, 0
+  %fpb_un = icmp sle i32 %fpb_raw, 0
+  %ndb_ok = icmp eq i32 %ndb_v, 0
+  %dcap_ok = icmp sgt i64 %dcap_v, 0
+  %du1 = and i1 %fm_is0, %fpb_un
+  %du2 = and i1 %ndb_ok, %dcap_ok
+  %use_dense = and i1 %du1, %du2
+  %fp_mode = select i1 %use_dense, i32 6, i32 %fm_f
 
   ; Determine slot size in bytes for auto-adaptive fp_bits calculation
   %ssz_a = select i1 %is_16, i64 2, i64 8
@@ -6584,7 +6630,10 @@ auto_fb_end:
 
   ; Auto-adaptive sharding (Item #10): when fixed/compact on multi-core (nw >= 8) and
   ; --shards omitted (shd_raw == 0), automatically pick min(16, pow2(nw)) shards!
-  %sh_can = xor i1 %is_dd_mode, true
+  %is_dense_m = icmp eq i32 %fp_mode, 6
+  %sh_can0 = xor i1 %is_dd_mode, true
+  %sh_can1 = xor i1 %is_dense_m, true
+  %sh_can = and i1 %sh_can0, %sh_can1
   %sh_allow = and i1 %fixed_fp, %sh_can
   %sh_not_set = icmp sle i32 %shd_raw, 0
   %nw_multi = icmp sge i32 %nw, 8
@@ -6682,6 +6731,18 @@ chk_alloc_fixed:
   br i1 %fixed_fp, label %alloc_fixed_fp, label %alloc_dyn_fp
 
 alloc_fixed_fp:
+  %is_m6 = icmp eq i32 %fp_mode, 6
+  br i1 %is_m6, label %alloc_dense_fp, label %alloc_fixed_hash
+
+alloc_dense_fp:
+  %dnw0 = add i64 %dcap_v, 63
+  %dnw  = lshr i64 %dnw0, 6
+  %dbytes = shl i64 %dnw, 3
+  %fpa_dn = call ptr @sys_mmap_shared(i64 %dbytes)
+  %dn_bad = icmp eq ptr %fpa_dn, null
+  br i1 %dn_bad, label %oom_err, label %alloc_frontiers
+
+alloc_fixed_hash:
   %fcap_tot = shl i64 1, %fpb_u64
   ; For 24-bit cache-line bucketed mode (fp_mode=3): 20 slots per 64B bucket -> num_buckets = fcap_tot / 16 (power of 2!)
   %is_m5 = icmp eq i32 %fp_mode, 5
@@ -6738,9 +6799,9 @@ alloc_dyn_fp:
   br label %alloc_frontiers
 
 alloc_frontiers:
-  %init_cap = phi i64 [ %hc_cap, %hc_pow_done ], [ %eff_cap_sh, %ash_done ], [ %eff_cap_sh, %alloc_single_fix ], [ 1048576, %alloc_dyn_fp ]
-  %fpa = phi ptr [ %fpa_dd, %hc_pow_done ], [ %fpa_sh0, %ash_done ], [ %fpa_fix, %alloc_single_fix ], [ %fpa_dyn, %alloc_dyn_fp ]
-  %fpb = phi ptr [ null, %hc_pow_done ], [ null, %ash_done ], [ null, %alloc_single_fix ], [ %fpb_dyn, %alloc_dyn_fp ]
+  %init_cap = phi i64 [ %hc_cap, %hc_pow_done ], [ %eff_cap_sh, %ash_done ], [ %eff_cap_sh, %alloc_single_fix ], [ %dcap_v, %alloc_dense_fp ], [ 1048576, %alloc_dyn_fp ]
+  %fpa = phi ptr [ %fpa_dd, %hc_pow_done ], [ %fpa_sh0, %ash_done ], [ %fpa_fix, %alloc_single_fix ], [ %fpa_dn, %alloc_dense_fp ], [ %fpa_dyn, %alloc_dyn_fp ]
+  %fpb = phi ptr [ null, %hc_pow_done ], [ null, %ash_done ], [ null, %alloc_single_fix ], [ null, %alloc_dense_fp ], [ %fpb_dyn, %alloc_dyn_fp ]
   %fpb_nn = icmp ne ptr %fpb, null
   %ok2 = select i1 %fixed_fp, i1 true, i1 %fpb_nn
 

@@ -1,6 +1,14 @@
 # IronTLA Progress
 
-Current version: `v0.17.4` (updated December 15, 2026).
+Current version: `v0.17.5` (updated December 15, 2026).
+
+## `v0.17.5` — Direction 4: Dense Bitset Deduplication (`1 bit/state`) in Native CPU AOT (`--no-dense-bitmap`) (December 15, 2026)
+
+- Implemented automatic 1-bit-per-state dense bitmap deduplication (`fp_mode = 6`, up to `2^28` states = `<= 32 MiB`) in 100% pure `no_std` LLVM IR (`src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`, `src/main.ll`):
+  - `src/aot_cpu.ll` computes the exact flat scalar domain product (`INT`/`BOOL`/`MODEL`, no `SYMMETRY`), emits `@AOT_DENSE_CAP` and a bijective mixed-radix `@aot_dense_index(ptr %cur)` with per-variable bounds checks (returning `-1` if any state steps out of inferred `TypeOK` domain so invariant checks catch it immediately).
+  - `runtime/aot_bfs_runtime.ll` auto-activates `fp_mode = 6` in default mode when `@AOT_DENSE_CAP > 0` (toggleable via `--no-dense-bitmap`), using a read-before-`atomicrmw or` bitset (`64×` less RAM than 8-byte fingerprints, zero hash collisions, zero probing).
+  - Bumped AOT cache prefix to `/tmp/irontla_aot6_`.
+- **Verification:** `make check-version` (`v0.17.5`), `make verify-ir` (24/24), `make all-targets` (6/6 targets), exact dense-bitset vs `--no-dense-bitmap` parity on bounded flat AOT grid spec (`4,000,000` distinct states) and `AtomicLog` `Singleton` (`1,554,534` distinct), plus `tests/verify.sh` (12/12).
 
 ## `v0.17.4` — Direction 3: 128-Bit Collision-Free Fingerprinting Mode (`--fp128`) (December 15, 2026)
 
