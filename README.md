@@ -5,7 +5,7 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.17.10-0ea5e9?style=for-the-badge" alt="Version v0.17.10" />
+  <img src="https://img.shields.io/badge/version-v0.17.11-0ea5e9?style=for-the-badge" alt="Version v0.17.11" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=for-the-badge&logo=llvm&logoColor=white" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=for-the-badge" alt="no_std 0 libc symbols" />
   <img src="https://img.shields.io/badge/binary-559_KB_LTO-22c55e?style=for-the-badge" alt="559 KB binary" />
@@ -50,9 +50,17 @@
 
 ---
 
-## Benchmarks: Java TLC vs `warpspec 0.3.1` vs IronTLA
+## Benchmarks: Java TLC vs `warpspec 0.3.1` / `0.4.0` vs IronTLA (`v0.17.11`)
 
-All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.3.1** (tier-0 interpreter + Cranelift JIT + Metal/CUDA GPU, both cold first-run and warm cached) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples), `3.1 Chandy-Lamport` (`3.5M` generated / `604,236` distinct states), Jack Vanlightly's `AtomicLog.tla` (`1.55M` & `65.6M` distinct), and `Grid1B` (`1.00B` distinct states) on Apple Silicon (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM), verifying **100% exact exit codes and distinct state counts**.
+> **Latest `v0.17.11` vs `warpspec 0.4.0` Highlights (Apple M2 Pro, 12-Core, 32 GB RAM):**
+> - **Golden 12 specs (1T):** IronTLA wins **12/12** (`two_phase` dropped from `114.9 ms` → **`~10 ms`** via the `2^20` smart auto-GPU threshold).
+> - **`3.1 Chandy-Lamport` (`3.50M` gen / `604,236` distinct / depth `28`, `SYMMETRY` + liveness):** IronTLA **`4,953 ms`** (1T, **1.66× faster** than `warpspec 0.4.0`'s `8,240 ms`) and **`2,269 ms`** (4T, **1.12× faster** than `warpspec 0.4.0`'s `2,547 ms`) via single-pass parallel symmetry orbit + contention-free atomic `FpSet`.
+> - **`AtomicLog` `Singleton` (`1.55M` distinct, 12T):** IronTLA **`557.5 ms` Cold** (**2.26× faster** than `warpspec 0.4.0`'s `1,260 ms`, via pre-compiled `build/aot_runtime.o` + piped `opt -O2 | llc -O2`) and **`120.7 ms` Warm** (**3.89× faster** than `warpspec 0.4.0`'s `470 ms`).
+> - **`AtomicLog` `Quorum65M` (`65.6M` distinct, 12T, `--compact --fp-bits 27`):** IronTLA **`2.45s`–`2.76s` Warm** (**2.62×–2.95× faster** than `warpspec 0.4.0 --compact`'s `7.24s`).
+> - **`Grid1B` (`1.00B` distinct):** IronTLA **`25.36s`** (`8.23 GB` RSS) vs `warpspec 0.4.0` `416.78s` (`10.89 GB` RSS) (**16.43× faster**).
+> - **New `v0.17.2`–`v0.17.11` Capabilities:** 2-level LSM (`L0`+`L1`+16K skip-index) disk-dedup with `F_NOCACHE`/`pread`/`pwrite`, NEON/SIMD RLE encoder, `--fp128` portable 128-bit collision-free mode, automatic 1-bit/state dense bitset deduplication (`--no-dense-bitmap`), packed-state AOT-GPU reporting in `--gpu-report --json`, parallel multi-core `Init` generation, and TLC-formatted violating/deadlocked state printing in native CPU AOT.
+
+All benchmarks run 3-way head-to-head against official **`tla2tools.jar` v1.7.4** (`TLC2 Version 2.19`, OpenJDK 25.0.2) and **[`warpspec`](https://github.com/praveenperera/warpspec) v0.3.1 / v0.4.0** (tier-0 interpreter + Cranelift JIT + Metal/CUDA GPU, both cold first-run and warm cached) on 12 unmodified specs from [`tlaplus/Examples`](https://github.com/tlaplus/Examples), `3.1 Chandy-Lamport` (`3.5M` generated / `604,236` distinct states), Jack Vanlightly's `AtomicLog.tla` (`1.55M` & `65.6M` distinct), and `Grid1B` (`1.00B` distinct states) on Apple Silicon (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM), verifying **100% exact exit codes and distinct state counts**.
 
 All 3 tools pass **12/12** golden benchmarks — and **IronTLA `v0.4.0` beats BOTH Java TLC and `warpspec 0.3.1` (even warm cached) on 12/12 specs in BOTH wall-clock speed AND peak RSS**.
 

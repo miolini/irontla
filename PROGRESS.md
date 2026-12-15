@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.17.10` (updated December 15, 2026).
+Current version: `v0.17.11` (updated December 15, 2026).
+
+## `v0.17.11` — Direction 10: Full `warpspec 0.4.0` Benchmark Refresh, Full Regression Audit & Release Sync (December 15, 2026)
+
+- Completed the 10-direction improvement series (`v0.17.2`–`v0.17.11`), refreshed `README.md` with verified `v0.17.11` vs `warpspec 0.4.0` benchmarks, cleaned up scratch temp files, and passed the entire repository verification matrix with zero failures:
+  - `make check-version`: **`v0.17.11`**
+  - `make verify-ir`: **24/24 LLVM IR modules PASS**
+  - `make test-runtime`: **PASS (`cnt=150001`, 0 undefined symbols)**
+  - `make all-targets`: **6/6 targets PASS** (`arm64-darwin`, `x86_64-darwin`, `x86_64-linux`, `riscv64-linux`, `riscv64-linux-gc`, `x86_64-windows` — 0 libc/CRT symbols)
+  - `make test-gpu-corpus`: **24/24 PASS (GPU == CPU)**
+  - `tests/verify.sh`: **12/12 golden benchmarks PASS**
+  - `tests/test_stability.sh`: **19/19 stability & edge-case tests PASS**
+- **Updated `v0.17.11` Benchmarks (Apple M2 Pro, 12-Core, 32 GB RAM):**
+  - `3.1 Chandy-Lamport`: **`4,952.6 ms`** (1T, **1.66×** vs `warpspec 0.4.0`) / **`2,269.2 ms`** (4T, **1.12×** vs `warpspec 0.4.0`).
+  - `AtomicLog` `Singleton` (12T): **`557.5 ms` Cold** (**2.26×** vs `warpspec 0.4.0` Cold) / **`120.7 ms` Warm** (**3.89×** vs `warpspec 0.4.0` Warm).
+  - `AtomicLog` `Quorum65M` (12T, `--compact --fp-bits 27`): **`2.45s`–`2.76s` Warm** (**2.62×–2.95×** vs `warpspec 0.4.0 --compact`).
 
 ## `v0.17.10` — Direction 9: TLC-Formatted Violating & Deadlocked State Reporting in Native CPU AOT (December 15, 2026)
 
