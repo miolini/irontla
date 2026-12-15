@@ -20,6 +20,12 @@ Implemented 10 x86_64-targeted microarchitectural & SIMD optimizations across 10
   - `llvm-objdump -d build/irontla-x86_64-linux` confirmed: `vmovdqu` (3,649), `vmovdqa` (57), `vpcmpeqb` (278), `vpmovmskb` (277), `tzcntl`/`tzcntq` (274), `rorxq`/`rorxl` (61), `vpbroadcastb` (8), `blsrl`/`blsrq` (5), `prefetcht0` (6 + 8 in `aot_runtime`), `pause` (2 + 8 in `aot_runtime`), `vpminub`/`vpmaxub` (6/6 in `aot_runtime`).
   - **Live x86_64 Execution (Rosetta 2):** `build/test_runtime-x86_64-darwin` (`ALL RUNTIME TESTS PASSED! cnt=150001`) and `build/irontla-x86_64-darwin -workers 4` on `3.1 Chandy-Lamport` (`3,500,791` gen / `604,236` distinct / depth `28`, `03s`).
   - Full suite: `make check-version` (`v0.18.0`), `make verify-ir` (24/24), `make test-runtime` (PASS), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
+- **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM) Head-to-Head vs `warpspec 0.4.0` (Latest):**
+  - **Golden 12 (1T, median of 5 runs):** IronTLA wins **12/12** (`125.52 ms` total vs `359.04 ms` warm → **2.86× faster**; `inner_fifo` `12.30 ms` vs `74.79 ms` **6.08× faster**).
+  - **`3.1 Chandy-Lamport` (`604,236` distinct, `SYMMETRY` + liveness):** 1T **`5,254.7 ms`** vs `6,733.8 ms` (**1.28×**); 4T **`2,548.9 ms`** vs `3,131.3 ms` (**1.23×**).
+  - **`AtomicLog` `Singleton` (`1.55M` distinct, 12T):** Cold **`616.8 ms`** (`67.7 MB`) vs `771.5 ms` (`266.3 MB`) (**1.25×**); Warm **`117.7 ms`** vs `440.0 ms` (**3.74×**); Metal GPU **`167.7 ms`** (`rc=0`, `warpspec 0.4.0 --gpu` fails `rc=1`).
+  - **`AtomicLog` `Quorum65M` (`65.6M` distinct, 12T Warm):** 64-bit **`2.36s`** vs `6.30s` (**2.67×**); `--compact` **`2.11s`** (`998.9 MB`) vs `7.27s` (`8.31 GB`) (**3.45×**, 8.3× less RAM); `--fp128` **`2.74s`** vs `5.59s` (**2.04×**).
+  - **`Grid1B` (`1.00B` distinct, 12T `--compact`):** **`24.13s`** (`8.03 GB` RSS) vs `416.78s` (`10.89 GB` RSS) (**17.27× faster**).
 
 ## `v0.17.11` — Direction 10: Full `warpspec 0.4.0` Benchmark Refresh, Full Regression Audit & Release Sync (December 15, 2026)
 

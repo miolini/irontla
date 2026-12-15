@@ -50,14 +50,17 @@
 
 ---
 
-## Benchmarks: Java TLC vs `warpspec 0.3.1` / `0.4.0` vs IronTLA (`v0.17.11`)
+## Benchmarks: Java TLC vs `warpspec 0.3.1` / `0.4.0` vs IronTLA (`v0.18.0`)
 
-> **Latest `v0.17.11` vs `warpspec 0.4.0` Highlights (Apple M2 Pro, 12-Core, 32 GB RAM):**
-> - **Golden 12 specs (1T):** IronTLA wins **12/12** (`two_phase` dropped from `114.9 ms` → **`~10 ms`** via the `2^20` smart auto-GPU threshold).
-> - **`3.1 Chandy-Lamport` (`3.50M` gen / `604,236` distinct / depth `28`, `SYMMETRY` + liveness):** IronTLA **`4,953 ms`** (1T, **1.66× faster** than `warpspec 0.4.0`'s `8,240 ms`) and **`2,269 ms`** (4T, **1.12× faster** than `warpspec 0.4.0`'s `2,547 ms`) via single-pass parallel symmetry orbit + contention-free atomic `FpSet`.
-> - **`AtomicLog` `Singleton` (`1.55M` distinct, 12T):** IronTLA **`557.5 ms` Cold** (**2.26× faster** than `warpspec 0.4.0`'s `1,260 ms`, via pre-compiled `build/aot_runtime.o` + piped `opt -O2 | llc -O2`) and **`120.7 ms` Warm** (**3.89× faster** than `warpspec 0.4.0`'s `470 ms`).
-> - **`AtomicLog` `Quorum65M` (`65.6M` distinct, 12T, `--compact --fp-bits 27`):** IronTLA **`2.45s`–`2.76s` Warm** (**2.62×–2.95× faster** than `warpspec 0.4.0 --compact`'s `7.24s`).
-> - **`Grid1B` (`1.00B` distinct):** IronTLA **`25.36s`** (`8.23 GB` RSS) vs `warpspec 0.4.0` `416.78s` (`10.89 GB` RSS) (**16.43× faster**).
+> **Latest `v0.18.0` vs `warpspec 0.4.0` on Mac mini (Apple M2 Pro `arm64`, 12-Core, 32 GB RAM):**
+> - **Golden 12 specs (1T, median of 5 runs):** IronTLA wins **12/12** (`125.52 ms` total vs `warpspec 0.4.0` `359.04 ms` warm → **2.86× faster**, `2.5–7.3 MB` RSS vs `14–92.7 MB`; `two_phase`: **`7.49 ms`** vs `16.84 ms`, `inner_fifo`: **`12.30 ms`** vs `74.79 ms` **6.08× faster**).
+> - **`3.1 Chandy-Lamport` (`3.50M` gen / `604,236` distinct / depth `28`, `SYMMETRY` + liveness):** IronTLA **`5,254.7 ms`** (`356.1 MB`) vs `warpspec 0.4.0` `6,733.8 ms` (`477.8 MB`) on 1T (**1.28× faster**), and **`2,548.9 ms`** (`359.2 MB`) vs `3,131.3 ms` (`426.0 MB`) on 4T (**1.23× faster**).
+> - **`AtomicLog` `Singleton` (`1.55M` distinct, 12T):** IronTLA **`616.8 ms` Cold** (`67.7 MB`) vs `warpspec 0.4.0` `771.5 ms` (`266.3 MB`) (**1.25× faster, 3.93× less RAM**), **`117.7 ms` Warm** vs `440.0 ms` (**3.74× faster**), and **`167.7 ms` Metal GPU** (`rc=0`, while `warpspec 0.4.0 --gpu` fails with `rc=1`).
+> - **`AtomicLog` `Quorum65M` (`65.6M` distinct / `295.8M` gen, 12T Warm):**
+>   - **64-bit:** IronTLA **`2.36s`** (`1.52 GB`) vs `warpspec 0.4.0` `6.30s` (**2.67× faster**).
+>   - **`--compact`:** IronTLA **`2.11s`** (`998.9 MB`) vs `warpspec 0.4.0` `7.27s` (`8.31 GB`) (**3.45× faster, 8.3× less RAM**).
+>   - **`--fp128`:** IronTLA **`2.74s`** (`2.53 GB`) vs `warpspec 0.4.0` `5.59s` (**2.04× faster**).
+> - **`Grid1B` (`1.00B` distinct, 12T `--compact`):** IronTLA **`24.13s`** (`8.03 GB` RSS) vs `warpspec 0.4.0` `416.78s` (`10.89 GB` RSS) (**17.27× faster**).
 > - **New `v0.18.0` x86-64-v3 Optimizations:** AVX2 256-bit `<32 x i8>` `rt_memcpy`/`rt_memset`/`rt_memcmp`/`rt_strlen`, AVX2 32-way SwissTable (`vpcmpeqb`+`vpmovmskb`+`tzcnt`+`blsr`), AVX2 `<32 x i8>` RLE min/max scan (`vpminub`/`vpmaxub`), `alwaysinline` `pause` spin-waits across all locks/barriers, 64-byte cache-line alignment on shared atomics, BMI2 `rorx` (`@llvm.fshl.i64`) word-wide hashing, L1 `prefetcht0` in AOT probing & frontier expansion, AVX2 `<32 x i8>` lexer whitespace scanner, 64B AVX2 host↔GPU staging copies, and full `x86-64-v3` + JCC branch-alignment flags across `x86_64-linux`, `x86_64-darwin`, and `x86_64-windows`.
 > - **New `v0.17.2`–`v0.17.11` Capabilities:** 2-level LSM (`L0`+`L1`+16K skip-index) disk-dedup with `F_NOCACHE`/`pread`/`pwrite`, NEON/SIMD RLE encoder, `--fp128` portable 128-bit collision-free mode, automatic 1-bit/state dense bitset deduplication (`--no-dense-bitmap`), packed-state AOT-GPU reporting in `--gpu-report --json`, parallel multi-core `Init` generation, and TLC-formatted violating/deadlocked state printing in native CPU AOT.
 
