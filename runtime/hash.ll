@@ -688,6 +688,79 @@ ret_full:
   ret i32 -1
 }
 
+; Lock-free atomic insert without per-insert fpset->count cache-line contention.
+; Caller accumulates returned count (1) per worker and flushes once per level.
+; Returns 1 if newly inserted, 0 if already present, -1 if table is full.
+define i32 @fp_set_insert_atomic_nocnt(ptr %set, i64 %fp) {
+entry:
+  %is_zero = icmp eq i64 %fp, 0
+  br i1 %is_zero, label %handle_zero, label %probe_start
+
+handle_zero:
+  %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %old_z = atomicrmw xchg ptr %p_zero, i8 1 monotonic, align 1
+  %was_zero = icmp eq i8 %old_z, 0
+  %rz = zext i1 %was_zero to i32
+  ret i32 %rz
+
+probe_start:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %tbl = load ptr, ptr %p_tbl, align 8
+  %cap = load i64, ptr %p_cap, align 8
+  %tbl_bad = icmp eq ptr %tbl, null
+  %cap_bad = icmp sle i64 %cap, 0
+  %bad = or i1 %tbl_bad, %cap_bad
+  br i1 %bad, label %ret_full, label %probe_init
+
+probe_init:
+  %mask = sub i64 %cap, 1
+  %h = call i64 @hash_mix64(i64 %fp)
+  %idx0 = and i64 %h, %mask
+  br label %probe
+
+probe:
+  %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %advance ]
+  %probes = phi i64 [ 0, %probe_init ], [ %probes_next, %advance ]
+  %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
+  %cur = load atomic i64, ptr %sp monotonic, align 8
+  %eq = icmp eq i64 %cur, %fp
+  br i1 %eq, label %ret_dup, label %check_empty
+
+check_empty:
+  %is_empty = icmp eq i64 %cur, 0
+  br i1 %is_empty, label %try_cas, label %probe_step
+
+try_cas:
+  %cas = cmpxchg ptr %sp, i64 0, i64 %fp monotonic monotonic, align 8
+  %ok = extractvalue { i64, i1 } %cas, 1
+  br i1 %ok, label %inserted, label %cas_failed
+
+cas_failed:
+  %actual = extractvalue { i64, i1 } %cas, 0
+  %same = icmp eq i64 %actual, %fp
+  br i1 %same, label %ret_dup, label %probe_step
+
+inserted:
+  ret i32 1
+
+probe_step:
+  %probes_next = add nuw nsw i64 %probes, 1
+  %full = icmp sge i64 %probes_next, %cap
+  br i1 %full, label %ret_full, label %advance
+
+advance:
+  %idx1 = add i64 %idx, 1
+  %idx_next = and i64 %idx1, %mask
+  br label %probe
+
+ret_dup:
+  ret i32 0
+
+ret_full:
+  ret i32 -1
+}
+
 ; Lock-free atomic lookup. Returns 1 if present, 0 if not.
 define i32 @fp_set_contains_atomic(ptr %set, i64 %fp) {
 entry:
@@ -696,7 +769,7 @@ entry:
 
 check_zero:
   %p_zero = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
-  %z = load atomic i8, ptr %p_zero acquire, align 1
+  %z = load atomic i8, ptr %p_zero monotonic, align 1
   %hz = icmp ne i8 %z, 0
   %rz = zext i1 %hz to i32
   ret i32 %rz
@@ -721,7 +794,7 @@ probe:
   %idx = phi i64 [ %idx0, %probe_init ], [ %idx_next, %advance ]
   %probes = phi i64 [ 0, %probe_init ], [ %probes_next, %advance ]
   %sp = getelementptr inbounds i64, ptr %tbl, i64 %idx
-  %cur = load atomic i64, ptr %sp acquire, align 8
+  %cur = load atomic i64, ptr %sp monotonic, align 8
   %empty = icmp eq i64 %cur, 0
   br i1 %empty, label %not_found, label %check_eq
 
@@ -928,6 +1001,61 @@ do_insert:
 
 done:
   ret void
+}
+
+; Batch lock-free atomic insert without per-insert fpset->count contention.
+; Returns number of newly inserted entries, or -1 if table is full.
+define i64 @fp_set_insert_batch_atomic_nocnt(ptr %set, ptr %fps, i64 %n) {
+entry:
+  %empty = icmp sle i64 %n, 0
+  br i1 %empty, label %ret_zero, label %loop_init
+
+ret_zero:
+  ret i64 0
+
+loop_init:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %tbl   = load ptr, ptr %p_tbl, align 8
+  %cap   = load i64, ptr %p_cap, align 8
+  %mask  = sub i64 %cap, 1
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %loop_init ], [ %next_i, %do_cont ]
+  %added = phi i64 [ 0, %loop_init ], [ %added_n, %do_cont ]
+  %ahead_i = add nuw nsw i64 %i, 8
+  %has_ahead = icmp slt i64 %ahead_i, %n
+  br i1 %has_ahead, label %do_prefetch, label %do_insert
+
+do_prefetch:
+  %ap = getelementptr inbounds i64, ptr %fps, i64 %ahead_i
+  %afp = load i64, ptr %ap, align 8
+  %ah = call i64 @hash_mix64(i64 %afp)
+  %aidx = and i64 %ah, %mask
+  %aslot = getelementptr inbounds i64, ptr %tbl, i64 %aidx
+  call void @llvm.prefetch.p0(ptr %aslot, i32 1, i32 3, i32 1)
+  br label %do_insert
+
+do_insert:
+  %fp_p = getelementptr inbounds i64, ptr %fps, i64 %i
+  %fp = load i64, ptr %fp_p, align 8
+  %rc = call i32 @fp_set_insert_atomic_nocnt(ptr %set, i64 %fp)
+  %is_full = icmp slt i32 %rc, 0
+  br i1 %is_full, label %ret_full, label %do_cont
+
+do_cont:
+  %rc64 = sext i32 %rc to i64
+  %added_n = add i64 %added, %rc64
+  %next_i = add nuw nsw i64 %i, 1
+  %more = icmp slt i64 %next_i, %n
+  br i1 %more, label %loop, label %done
+
+done:
+  ret i64 %added_n
+
+ret_full:
+  ret i64 -1
 }
 
 ; ---------------------------------------------------------------------------

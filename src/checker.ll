@@ -60,6 +60,7 @@
 @g_par_out_buf   = internal global [256 x ptr] zeroinitializer, align 8
 @g_par_out_cnt   = internal global i64 0, align 8
 @g_par_gen_acc   = internal global i64 0, align 8
+@g_par_fp_ins_acc = internal global i64 0, align 8
 
 define internal i32 @checker_par_flush_out(ptr %ctrl, ptr %out_states) {
 entry:
@@ -203,9 +204,11 @@ declare i32  @fp_set_grow_shared(ptr)
 declare i32  @fp_set_init_file(ptr, ptr, i64)
 declare i32  @fp_set_insert(ptr, i64)
 declare i32  @fp_set_insert_atomic(ptr, i64)
+declare i32  @fp_set_insert_atomic_nocnt(ptr, i64)
 declare i32  @fp_set_contains_atomic(ptr, i64)
 declare void @fp_set_insert_batch(ptr, ptr, i64)
 declare void @fp_set_insert_batch_atomic(ptr, ptr, i64)
+declare i64  @fp_set_insert_batch_atomic_nocnt(ptr, ptr, i64)
 declare void @fp_set_free(ptr)
 declare void @llvm.prefetch.p0(ptr, i32 immarg, i32 immarg, i32 immarg)
 
@@ -5498,10 +5501,12 @@ var_cont:
 combine_init:
   %init_sh = call i64 @hash_combine(i64 9000011, i64 %nv)
   %is_min_mode = icmp eq i32 %mode, 1
+  %is_par_ins = icmp eq i32 %mode, 2
+  %need_min = or i1 %is_min_mode, %is_par_ins
   %is_atom = icmp ne i32 %use_atomic, 0
   %orbit_bytes = shl i64 %g01n, 3
   %orbit_fps = call ptr @arena_alloc(ptr %scratch_arena, i64 %orbit_bytes)
-  br i1 %is_min_mode, label %load_init_min, label %comb_i
+  br i1 %need_min, label %load_init_min, label %comb_i
 
 load_init_min:
   %m0_in = load i64, ptr %out_min_fp, align 8
@@ -5564,6 +5569,18 @@ comb_k_cont:
 
 comb_emit:
   %st_h = phi i64 [ %init_sh, %comb_j ], [ %acc2, %comb_k_cont ]
+  br i1 %is_par_ins, label %emit_par_both, label %chk_emit_min
+
+emit_par_both:
+  %ofp_slot_p = getelementptr inbounds i64, ptr %orbit_fps, i64 %c_ij
+  store i64 %st_h, ptr %ofp_slot_p, align 8
+  %cur_mp = load i64, ptr %min_fp_p, align 8
+  %lt_mp = icmp ult i64 %st_h, %cur_mp
+  %new_mp = select i1 %lt_mp, i64 %st_h, i64 %cur_mp
+  store i64 %new_mp, ptr %min_fp_p, align 8
+  br label %comb_j_cont
+
+chk_emit_min:
   br i1 %is_min_mode, label %emit_min, label %emit_ins
 
 emit_min:
@@ -5589,6 +5606,47 @@ comb_i_cont:
   br i1 %ci_more, label %comb_i, label %done_ok
 
 done_ok:
+  br i1 %is_par_ins, label %do_par_ins, label %chk_done_min
+
+do_par_ins:
+  %p_raw_fp = load i64, ptr %out_min_fp, align 8
+  %p_fin_m = load i64, ptr %min_fp_p, align 8
+  %p_rc_m = call i32 @fp_set_insert_atomic_nocnt(ptr %fpset, i64 %p_fin_m)
+  %p_m_full = icmp slt i32 %p_rc_m, 0
+  br i1 %p_m_full, label %restore_full, label %do_par_chk_new
+
+do_par_chk_new:
+  %p_is_new = icmp eq i32 %p_rc_m, 1
+  br i1 %p_is_new, label %do_par_fill, label %restore_dup
+
+do_par_fill:
+  %p_rc_r = call i32 @fp_set_insert_atomic_nocnt(ptr %fpset, i64 %p_raw_fp)
+  %p_r_full = icmp slt i32 %p_rc_r, 0
+  br i1 %p_r_full, label %restore_full, label %do_par_batch
+
+do_par_batch:
+  %p_b_cnt = call i64 @fp_set_insert_batch_atomic_nocnt(ptr %fpset, ptr %orbit_fps, i64 %g01n)
+  %p_b_full = icmp slt i64 %p_b_cnt, 0
+  br i1 %p_b_full, label %restore_full, label %do_par_ret_new
+
+do_par_ret_new:
+  %p_r64 = sext i32 %p_rc_r to i64
+  %p_tot1 = add i64 1, %p_r64
+  %p_tot = add i64 %p_tot1, %p_b_cnt
+  store i64 %p_tot, ptr %out_min_fp, align 8
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 1
+
+restore_dup:
+  store i64 0, ptr %out_min_fp, align 8
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 0
+
+restore_full:
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 -1
+
+chk_done_min:
   br i1 %is_min_mode, label %store_out_min, label %do_batch_ins
 
 do_batch_ins:
@@ -5768,6 +5826,108 @@ cont:
 
 done:
   ret i64 %new_min
+}
+
+; -----------------------------------------------------------------------------
+; Helper: @checker_par_sym_insert(...) -> i32 (1=NEW, 0=DUP, -1=FULL)
+; Single-pass canonical orbit min + atomic insert + orbit fill. Eliminates the
+; 2x orbit recomputation that previously happened in parallel SYMMETRY BFS.
+; Stores newly inserted fingerprint count into *ins_cnt_out.
+; -----------------------------------------------------------------------------
+define internal i32 @checker_par_sym_insert(ptr %scratch_arena, ptr %fpset, ptr %st, i64 %fp0, ptr %perms_arr, ptr %luts_arr, i32 %lut_len, i32 %model_only, ptr %sym_factor, i64 %num_perms, ptr %ins_cnt_out) {
+entry:
+  store i64 0, ptr %ins_cnt_out, align 8
+  %has_sf_ptr = icmp ne ptr %sym_factor, null
+  br i1 %has_sf_ptr, label %chk_sf_valid, label %loop_init
+
+chk_sf_valid:
+  %p_sfv = getelementptr inbounds %SymFactor, ptr %sym_factor, i32 0, i32 0
+  %sfv = load i32, ptr %p_sfv, align 4
+  %use_sf = icmp eq i32 %sfv, 1
+  br i1 %use_sf, label %run_factored, label %loop_init
+
+run_factored:
+  store i64 %fp0, ptr %ins_cnt_out, align 8
+  %frc = call i32 @checker_factored_orbit(ptr %scratch_arena, ptr %fpset, ptr %st, ptr %sym_factor, i32 1, i32 2, ptr %ins_cnt_out)
+  ret i32 %frc
+
+loop_init:
+  %p_used = getelementptr inbounds %Arena, ptr %scratch_arena, i32 0, i32 1
+  %saved_used = load i64, ptr %p_used, align 8
+  %obytes = shl i64 %num_perms, 3
+  %orb_buf = call ptr @arena_alloc(ptr %scratch_arena, i64 %obytes)
+  %has_luts = icmp ne ptr %luts_arr, null
+  %is_mo    = icmp ne i32 %model_only, 0
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %loop_init ], [ %i_next, %cont ]
+  %min_fp = phi i64 [ %fp0, %loop_init ], [ %new_min, %cont ]
+  br i1 %has_luts, label %use_lut, label %use_perm
+
+use_lut:
+  %l_slot = getelementptr inbounds ptr, ptr %luts_arr, i64 %i
+  %lut = load ptr, ptr %l_slot, align 8
+  br i1 %is_mo, label %use_lut_mo, label %use_lut_gen
+
+use_lut_mo:
+  %pfp_mo = call i64 @state_fp_permuted_models(ptr %st, ptr %lut, i32 %lut_len)
+  br label %cont
+
+use_lut_gen:
+  %pfp_l = call i64 @state_fp_permuted(ptr %st, ptr %lut, i32 %lut_len)
+  br label %cont
+
+use_perm:
+  %p_slot = getelementptr inbounds ptr, ptr %perms_arr, i64 %i
+  %perm = load ptr, ptr %p_slot, align 8
+  %pfp_g = call i64 @state_permute_fp(ptr %scratch_arena, ptr %st, ptr %perm)
+  br label %cont
+
+cont:
+  %pfp = phi i64 [ %pfp_mo, %use_lut_mo ], [ %pfp_l, %use_lut_gen ], [ %pfp_g, %use_perm ]
+  %os = getelementptr inbounds i64, ptr %orb_buf, i64 %i
+  store i64 %pfp, ptr %os, align 8
+  %lt = icmp ult i64 %pfp, %min_fp
+  %new_min = select i1 %lt, i64 %pfp, i64 %min_fp
+  %i_next = add i64 %i, 1
+  %more = icmp slt i64 %i_next, %num_perms
+  br i1 %more, label %loop, label %ins_min
+
+ins_min:
+  %rc_m = call i32 @fp_set_insert_atomic_nocnt(ptr %fpset, i64 %new_min)
+  %m_full = icmp slt i32 %rc_m, 0
+  br i1 %m_full, label %ret_full, label %chk_new
+
+chk_new:
+  %is_new = icmp eq i32 %rc_m, 1
+  br i1 %is_new, label %fill_orb, label %ret_dup
+
+fill_orb:
+  %rc_r = call i32 @fp_set_insert_atomic_nocnt(ptr %fpset, i64 %fp0)
+  %r_full = icmp slt i32 %rc_r, 0
+  br i1 %r_full, label %ret_full, label %fill_batch
+
+fill_batch:
+  %b_cnt = call i64 @fp_set_insert_batch_atomic_nocnt(ptr %fpset, ptr %orb_buf, i64 %num_perms)
+  %b_full = icmp slt i64 %b_cnt, 0
+  br i1 %b_full, label %ret_full, label %ret_new
+
+ret_new:
+  %r64 = sext i32 %rc_r to i64
+  %t1 = add i64 1, %r64
+  %tot = add i64 %t1, %b_cnt
+  store i64 %tot, ptr %ins_cnt_out, align 8
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 1
+
+ret_dup:
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 0
+
+ret_full:
+  store i64 %saved_used, ptr %p_used, align 8
+  ret i32 -1
 }
 
 ; -----------------------------------------------------------------------------
@@ -6335,33 +6495,40 @@ try_ins:
   br i1 %use_orbit, label %sym_ins, label %nosym_ins
 
 nosym_ins:
-  %ins_ns = call i32 @fp_set_insert_atomic(ptr %fpset, i64 %nfp)
+  %ins_ns = call i32 @fp_set_insert_atomic_nocnt(ptr %fpset, i64 %nfp)
   %ins_ns_oom = icmp slt i32 %ins_ns, 0
   br i1 %ins_ns_oom, label %w_fp_full, label %ns_chk
 
 ns_chk:
   %ns_new = icmp eq i32 %ins_ns, 1
-  br i1 %ns_new, label %copy_state, label %cont_ok
+  br i1 %ns_new, label %ns_acc_cnt, label %cont_ok
+
+ns_acc_cnt:
+  %fpa_n0 = load i64, ptr @g_par_fp_ins_acc, align 8
+  %fpa_n1 = add i64 %fpa_n0, 1
+  store i64 %fpa_n1, ptr @g_par_fp_ins_acc, align 8
+  br label %copy_state
 
 sym_ins:
   %pa = load ptr, ptr %p_pa, align 8
   %la = load ptr, ptr %p_la, align 8
   %ll = load i32, ptr %p_ll, align 4
   %mo = load i32, ptr %p_mo, align 4
-  %cfp_orb = call i64 @checker_par_canon_fp(ptr %sc, ptr %nxt_st, i64 %nfp, ptr %pa, ptr %la, i32 %ll, i32 %mo, ptr %sf, i64 %np)
-  %ins_c = call i32 @fp_set_insert_atomic(ptr %fpset, i64 %cfp_orb)
+  %sym_cnt_p = alloca i64, align 8
+  %ins_c = call i32 @checker_par_sym_insert(ptr %sc, ptr %fpset, ptr %nxt_st, i64 %nfp, ptr %pa, ptr %la, i32 %ll, i32 %mo, ptr %sf, i64 %np, ptr %sym_cnt_p)
   %ins_c_oom = icmp slt i32 %ins_c, 0
   br i1 %ins_c_oom, label %w_fp_full, label %c_chk
 
 c_chk:
   %c_new = icmp eq i32 %ins_c, 1
-  br i1 %c_new, label %fill_orbit, label %cont_ok
+  br i1 %c_new, label %sym_acc_cnt, label %cont_ok
 
-fill_orbit:
-  %ins_raw = call i32 @fp_set_insert_atomic(ptr %fpset, i64 %nfp)
-  %orb_rc = call i32 @checker_insert_orbit(ptr %sc, ptr %fpset, ptr %nxt_st, ptr %pa, ptr %la, i32 %ll, i32 %mo, ptr %sf, i64 %np, i32 1)
-  %orb_oom = icmp slt i32 %orb_rc, 0
-  br i1 %orb_oom, label %w_fp_full, label %copy_state
+sym_acc_cnt:
+  %sc_add = load i64, ptr %sym_cnt_p, align 8
+  %fpa_s0 = load i64, ptr @g_par_fp_ins_acc, align 8
+  %fpa_s1 = add i64 %fpa_s0, %sc_add
+  store i64 %fpa_s1, ptr @g_par_fp_ins_acc, align 8
+  br label %copy_state
 
 copy_state:
   %wa = load ptr, ptr %p_wa, align 8
@@ -6591,8 +6758,8 @@ do_claim_atomic:
   %b0 = sdiv i64 %rem, %gss_denom
   %b_lt1 = icmp slt i64 %b0, 1
   %b1 = select i1 %b_lt1, i64 1, i64 %b0
-  %b_gt16 = icmp sgt i64 %b1, 16
-  %batch_sz = select i1 %b_gt16, i64 16, i64 %b1
+  %b_gt64 = icmp sgt i64 %b1, 64
+  %batch_sz = select i1 %b_gt64, i64 64, i64 %b1
   %b_start = atomicrmw add ptr %p_next_idx, i64 %batch_sz monotonic, align 8
   %out_of_work = icmp sge i64 %b_start, %front_len
   br i1 %out_of_work, label %level_done, label %init_batch
@@ -6705,11 +6872,22 @@ level_oom:
 level_flush_gen:
   %gacc_fin = load i64, ptr @g_par_gen_acc, align 8
   %has_gacc = icmp sgt i64 %gacc_fin, 0
-  br i1 %has_gacc, label %level_add_gen, label %level_ret
+  br i1 %has_gacc, label %level_add_gen, label %level_flush_fp
 
 level_add_gen:
   store i64 0, ptr @g_par_gen_acc, align 8
   %old_gf = atomicrmw add ptr %p_gen_count, i64 %gacc_fin monotonic, align 8
+  br label %level_flush_fp
+
+level_flush_fp:
+  %fpacc_fin = load i64, ptr @g_par_fp_ins_acc, align 8
+  %has_fpacc = icmp sgt i64 %fpacc_fin, 0
+  br i1 %has_fpacc, label %level_add_fp, label %level_ret
+
+level_add_fp:
+  store i64 0, ptr @g_par_fp_ins_acc, align 8
+  %p_fp_cnt_fl = getelementptr inbounds %FpSet, ptr %fpset, i32 0, i32 2
+  %old_fpc = atomicrmw add ptr %p_fp_cnt_fl, i64 %fpacc_fin monotonic, align 8
   br label %level_ret
 
 level_ret:

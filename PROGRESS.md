@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v0.17.7` (updated December 15, 2026).
+Current version: `v0.17.8` (updated December 15, 2026).
+
+## `v0.17.8` — Direction 7: Single-Pass Parallel Symmetry Orbit & Contention-Free Atomic `FpSet` (`Chandy-Lamport` 4T beats `warpspec 0.4.0`) (December 15, 2026)
+
+- Eliminated the 2× parallel `SYMMETRY` orbit recomputation and per-insert `fpset->count` cache-line contention in the multi-core interpreter BFS (`runtime/hash.ll`, `src/checker.ll`):
+  - **Single-Pass Canonical Orbit Insert (`@checker_factored_orbit` `mode=2` & `@checker_par_sym_insert`):** Previously, parallel BFS under `SYMMETRY` computed all `|G|` permuted hashes once to find the canonical minimum representative, then recomputed all `|G|` permutations a second time in `fill_orbit`. Now both the factored and LUT/general symmetry paths buffer the orbit hashes in a single pass, race on the canonical minimum, and immediately batch-insert the buffered orbit on a win — cutting parallel symmetry hashing by **2×**.
+  - **Contention-Free Atomic `FpSet` (`@fp_set_insert_atomic_nocnt`, `@fp_set_insert_batch_atomic_nocnt`, relaxed `monotonic` loads/CAS):** Replaced ~20M–40M per-insert `atomicrmw add` operations on the shared `fpset->count` cache line with a process-local `@g_par_fp_ins_acc` accumulator flushed once per BFS level, and relaxed monotonic loads/CAS in `@fp_set_contains_atomic` and `@fp_set_insert_atomic_nocnt`.
+  - **Larger Work-Stealing Chunks:** Raised max GSS batch size in `@checker_par_do_level` from `16` to `64`.
+- **Benchmark (`3.1 Chandy-Lamport`, `3,500,791` gen / `604,236` distinct / depth `28`):**
+  - `-workers 2`: `4,857 ms` → **`4,046.5 ms`** (**1.20× faster**)
+  - `-workers 4`: `2,709 ms` → **`2,219.2 ms`** (**1.22× faster**, now beating `warpspec 0.4.0`'s `2,547 ms` by **1.15×**)
+  - `-workers 8`: `1,745 ms` → **`1,568.1 ms`**
+- **Verification:** `make check-version` (`v0.17.8`), `make verify-ir` (24/24), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19), and exact 1T/2T/4T/8T parity on `3.1 Chandy-Lamport`.
 
 ## `v0.17.7` — Direction 6: Contiguous Initial-State Table & Parallel Multi-Core `Init` Generation (December 15, 2026)
 
