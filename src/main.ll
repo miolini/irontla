@@ -133,7 +133,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.2 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.3 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -3337,7 +3337,7 @@ probe_auto_gpu_elig:
 
 probe_auto_gpu_sz:
   %ag_bs = call i64 @gpu_mlir_last_bitset()
-  %ag_big = icmp sge i64 %ag_bs, 65536
+  %ag_big = icmp sge i64 %ag_bs, 1048576
   br i1 %ag_big, label %gpu_exec_prep, label %do_run_checker
 
 probe_auto_gpu_aot_emit:

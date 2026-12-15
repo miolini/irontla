@@ -1,6 +1,12 @@
 # IronTLA Progress
 
-Current version: `v0.17.2` (updated December 15, 2026).
+Current version: `v0.17.3` (updated December 15, 2026).
+
+## `v0.17.3` — Direction 2: Smart Auto-GPU Small-Spec Threshold (`2^20` Static State-Space Cutoff) (December 15, 2026)
+
+- Raised the zero-flag auto-GPU static bitset threshold in `src/main.ll` (`probe_auto_gpu_sz`) from `65,536` (`2^16`) to **`1,048,576` (`2^20`)** so small specs with inflated static domain products (such as `two_phase`, which has `131,072` static combinations but only `288` reachable states) stay on the ~7 ms zero-overhead CPU path instead of paying ~100 ms Vulkan/MoltenVK daemon startup overhead.
+- Explicit `--gpu` continues to run all eligible specs on GPU unconditionally; large specs (`Grid1B`, `AtomicLog`, etc.) continue to auto-GPU with zero flags.
+- **Verification:** `make check-version` (`v0.17.3`), `make verify-ir` (24/24), `tests/verify.sh` (12/12 — `two_phase` dropped from `0.09s` to **`0.01s`**!), `make test-gpu-corpus` (24/24 GPU==CPU).
 
 ## `v0.17.2` — Direction 1: 2-Level LSM Disk-Dedup, NEON/SIMD RLE Encoder, Lock-Free `pwrite` & 3-Core Parallel GPU Ingest/Decode (December 15, 2026)
 
