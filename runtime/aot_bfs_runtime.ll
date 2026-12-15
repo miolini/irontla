@@ -28,6 +28,7 @@ declare i64  @aot_dense_index(ptr %st)
 declare i32  @aot_check_invariants(ptr %st)
 declare i32  @aot_check_invariants_mask(ptr %st, i64 %dmask)
 declare ptr  @aot_inv_name(i32 %idx)
+declare void @aot_print_state(ptr %st)
 
 ; LLVM intrinsics
 declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)
@@ -152,6 +153,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 
 ; Global pointers set before fork() so all children inherit identical addresses
 @g_ctrl       = internal global ptr null, align 8
+@g_err_state  = internal global ptr null, align 8
 @g_fp_a       = internal global ptr null, align 8
 @g_fp_b       = internal global ptr null, align 8
 @g_fp_shards  = internal global [64 x ptr] zeroinitializer, align 8
@@ -248,6 +250,87 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @.msg_dl      = private unnamed_addr constant [26 x i8] c"Error: Deadlock reached.\0A\00"
 @.msg_inv1    = private unnamed_addr constant [18 x i8] c"Error: Invariant \00"
 @.msg_inv2    = private unnamed_addr constant [15 x i8] c" is violated.\0A\00"
+@.msg_vstate  = private unnamed_addr constant [32 x i8] c"Error: The violating state is:\0A\00"
+@.msg_dstate  = private unnamed_addr constant [33 x i8] c"Error: The deadlocked state is:\0A\00"
+@.msg_vhdr1   = private unnamed_addr constant [4 x i8]  c"/\5C \00"
+@.msg_vhdr2   = private unnamed_addr constant [4 x i8]  c" = \00"
+@.msg_true    = private unnamed_addr constant [5 x i8]  c"TRUE\00"
+@.msg_false   = private unnamed_addr constant [6 x i8]  c"FALSE\00"
+@.msg_hexp    = private unnamed_addr constant [9 x i8]  c"<packed:\00"
+@.msg_hexs    = private unnamed_addr constant [5 x i8]  c"B 0x\00"
+@.msg_hexel   = private unnamed_addr constant [4 x i8]  c"...\00"
+@.msg_hexend  = private unnamed_addr constant [2 x i8]  c">\00"
+@.msg_hexch   = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
+
+define internal void @aot_save_err_state(ptr %st) {
+entry:
+  %es = load ptr, ptr @g_err_state, align 8
+  %ok = icmp ne ptr %es, null
+  br i1 %ok, label %do_cp, label %done
+do_cp:
+  %sb = load i64, ptr @AOT_STATE_BYTES, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %es, ptr %st, i64 %sb, i1 false)
+  br label %done
+done:
+  ret void
+}
+
+define void @aot_print_var_hdr(ptr %name) {
+entry:
+  call void @io_write_cstr(i32 1, ptr @.msg_vhdr1)
+  call void @io_write_cstr(i32 1, ptr %name)
+  call void @io_write_cstr(i32 1, ptr @.msg_vhdr2)
+  ret void
+}
+
+define void @aot_print_bool(i64 %v) {
+entry:
+  %nz = icmp ne i64 %v, 0
+  %p = select i1 %nz, ptr @.msg_true, ptr @.msg_false
+  call void @io_write_cstr(i32 1, ptr %p)
+  ret void
+}
+
+define void @aot_print_hex(ptr %p, i64 %len) {
+entry:
+  call void @io_write_cstr(i32 1, ptr @.msg_hexp)
+  call void @io_write_i64(i32 1, i64 %len)
+  call void @io_write_cstr(i32 1, ptr @.msg_hexs)
+  %gt16 = icmp sgt i64 %len, 16
+  %lim = select i1 %gt16, i64 16, i64 %len
+  %b2 = alloca [3 x i8], align 1
+  %b2_2 = getelementptr inbounds [3 x i8], ptr %b2, i64 0, i64 2
+  store i8 0, ptr %b2_2, align 1
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %body ]
+  %d = icmp sge i64 %i, %lim
+  br i1 %d, label %after_loop, label %body
+body:
+  %bp = getelementptr inbounds i8, ptr %p, i64 %i
+  %bv = load i8, ptr %bp, align 1
+  %b64 = zext i8 %bv to i64
+  %hi = lshr i64 %b64, 4
+  %lo = and i64 %b64, 15
+  %hp = getelementptr inbounds [17 x i8], ptr @.msg_hexch, i64 0, i64 %hi
+  %lp = getelementptr inbounds [17 x i8], ptr @.msg_hexch, i64 0, i64 %lo
+  %hc = load i8, ptr %hp, align 1
+  %lc = load i8, ptr %lp, align 1
+  store i8 %hc, ptr %b2, align 1
+  %b2_1 = getelementptr inbounds [3 x i8], ptr %b2, i64 0, i64 1
+  store i8 %lc, ptr %b2_1, align 1
+  call void @io_write_cstr(i32 1, ptr %b2)
+  %i1 = add i64 %i, 1
+  br label %loop
+after_loop:
+  br i1 %gt16, label %print_el, label %finish
+print_el:
+  call void @io_write_cstr(i32 1, ptr @.msg_hexel)
+  br label %finish
+finish:
+  call void @io_write_cstr(i32 1, ptr @.msg_hexend)
+  ret void
+}
 @.msg_ovf     = private unnamed_addr constant [68 x i8] c"Error: State space overflow (use --compact, --fp-bits, or --spill)\0A\00"
 @.msg_st1     = private unnamed_addr constant [20 x i8] c" states generated, \00"
 @.msg_st2     = private unnamed_addr constant [25 x i8] c" distinct states found, \00"
@@ -2397,6 +2480,7 @@ inv_viol:
 store_inv:
   %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
   store atomic i32 %inv_rc, ptr %p_ei release, align 4
+  call void @aot_save_err_state(ptr %nxt_st)
   br label %cand_next
 
 push_buf:
@@ -3539,6 +3623,7 @@ inv_fail:
   br i1 %ewon, label %st_inv, label %ret_fail
 st_inv:
   store atomic i32 %inv_rc, ptr %p_ei release, align 4
+  call void @aot_save_err_state(ptr %st)
   br label %ret_fail
 
 push_fr:
@@ -4844,7 +4929,12 @@ chk_dl_hit:
   br i1 %is_dl, label %set_dl, label %state_next
 
 set_dl:
+  %dl_st = phi ptr [ %cst_w, %chk_dl_c ], [ %cur_st, %chk_dl_hit ]
   %dcas = cmpxchg ptr %p_ec, i32 0, i32 11 acq_rel monotonic, align 4
+  %dwon = extractvalue { i32, i1 } %dcas, 1
+  br i1 %dwon, label %save_dl, label %finish
+save_dl:
+  call void @aot_save_err_state(ptr %dl_st)
   br label %finish
 
 state_next:
@@ -6950,6 +7040,10 @@ oom_err:
 
 init_ctrl:
   store ptr %ctrl, ptr @g_ctrl, align 8
+  %es_sz0 = icmp ugt i64 %sb, 4096
+  %es_sz = select i1 %es_sz0, i64 %sb, i64 4096
+  %es_buf = call ptr @sys_mmap_shared(i64 %es_sz)
+  store ptr %es_buf, ptr @g_err_state, align 8
   store ptr %fpa, ptr @g_fp_a, align 8
   store ptr %fpb, ptr @g_fp_b, align 8
   store ptr %fra, ptr @g_front_a, align 8
@@ -7688,6 +7782,12 @@ chk_ec_dl:
 
 print_dl:
   call void @io_write_cstr(i32 1, ptr @.msg_dl)
+  %es_dl = load ptr, ptr @g_err_state, align 8
+  %has_es_dl = icmp ne ptr %es_dl, null
+  br i1 %has_es_dl, label %print_dl_st, label %print_stats
+print_dl_st:
+  call void @io_write_cstr(i32 1, ptr @.msg_dstate)
+  call void @aot_print_state(ptr %es_dl)
   br label %print_stats
 
 chk_ec_ovf:
@@ -7705,6 +7805,12 @@ print_inv:
   call void @io_write_cstr(i32 1, ptr @.msg_inv1)
   call void @io_write_cstr(i32 1, ptr %iname)
   call void @io_write_cstr(i32 1, ptr @.msg_inv2)
+  %es_inv = load ptr, ptr @g_err_state, align 8
+  %has_es_inv = icmp ne ptr %es_inv, null
+  br i1 %has_es_inv, label %print_inv_st, label %print_stats
+print_inv_st:
+  call void @io_write_cstr(i32 1, ptr @.msg_vstate)
+  call void @aot_print_state(ptr %es_inv)
   br label %print_stats
 
 print_stats:

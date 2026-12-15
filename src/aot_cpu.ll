@@ -6689,6 +6689,26 @@ ag_dyn:
 ; Part 6: Hash + Symmetry Canonicalizer, Invariants, Init States, & Top-Level
 ; =============================================================================
 @.s_decl_dm = private unnamed_addr constant [44 x i8]  c"declare void @aot_set_dirty_mask(ptr, i64)\0A\00"
+@.s_decl_pr1= private unnamed_addr constant [107 x i8] c"declare void @io_write_cstr(i32, ptr)\0Adeclare void @io_write_i64(i32, i64)\0Adeclare void @io_write_nl(i32)\0A\00"
+@.s_decl_pr2= private unnamed_addr constant [110 x i8] c"declare void @aot_print_var_hdr(ptr)\0Adeclare void @aot_print_bool(i64)\0Adeclare void @aot_print_hex(ptr, i64)\0A\00"
+@.s_mod_g1  = private unnamed_addr constant [12 x i8]  c"@AOT_MOD_N_\00"
+@.s_mod_unk = private unnamed_addr constant [50 x i8]  c"@AOT_MOD_UNK = private constant [2 x i8] c\22?\5C00\22\0A\00"
+@.s_mod_fn1 = private unnamed_addr constant [55 x i8]  c"define internal ptr @aot_model_name(i64 %id) {\0Aentry:\0A\00"
+@.s_mod_sw1 = private unnamed_addr constant [32 x i8]  c"  switch i64 %id, label %unk [\0A\00"
+@.s_mod_sw2 = private unnamed_addr constant [9 x i8]   c"    i64 \00"
+@.s_mod_sw3 = private unnamed_addr constant [12 x i8]  c", label %mn\00"
+@.s_mod_sw4 = private unnamed_addr constant [33 x i8]  c"  ]\0Aunk:\0A  ret ptr @AOT_MOD_UNK\0A\00"
+@.s_mod_ret1= private unnamed_addr constant [3 x i8]   c"mn\00"
+@.s_mod_ret2= private unnamed_addr constant [24 x i8]  c":\0A  ret ptr @AOT_MOD_N_\00"
+@.s_var_g1  = private unnamed_addr constant [12 x i8]  c"@AOT_VAR_N_\00"
+@.s_pst_fn1 = private unnamed_addr constant [49 x i8]  c"define void @aot_print_state(ptr %cur) {\0Aentry:\0A\00"
+@.s_pst_vh  = private unnamed_addr constant [47 x i8]  c"  call void @aot_print_var_hdr(ptr @AOT_VAR_N_\00"
+@.s_pst_i64 = private unnamed_addr constant [38 x i8]  c"  call void @io_write_i64(i32 1, i64 \00"
+@.s_pst_bl  = private unnamed_addr constant [33 x i8]  c"  call void @aot_print_bool(i64 \00"
+@.s_pst_mn1 = private unnamed_addr constant [33 x i8]  c" = call ptr @aot_model_name(i64 \00"
+@.s_pst_cs  = private unnamed_addr constant [39 x i8]  c"  call void @io_write_cstr(i32 1, ptr \00"
+@.s_pst_hx1 = private unnamed_addr constant [32 x i8]  c"  call void @aot_print_hex(ptr \00"
+@.s_pst_nl  = private unnamed_addr constant [33 x i8]  c"  call void @io_write_nl(i32 1)\0A\00"
 @.s_mod_hdr = private unnamed_addr constant [280 x i8] c"; IronTLA AOT-Compiled Native CPU Model Checker\0A\0Adeclare void @aot_bfs_emit(ptr, ptr)\0Adeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\0Adeclare i64 @llvm.ctpop.i64(i64)\0Adeclare i64 @llvm.cttz.i64(i64, i1)\0Adeclare i64 @llvm.ctlz.i64(i64, i1)\0A\0A@AOT_STATE_BYTES = constant i64 \00"
 @.s_chk_dl  = private unnamed_addr constant [37 x i8]  c"\0A@AOT_CHECK_DEADLOCK = constant i32 \00"
 @.s_has_sym = private unnamed_addr constant [35 x i8]  c"\0A@AOT_HAS_SYMMETRY = constant i32 \00"
@@ -7472,6 +7492,8 @@ schema_done:
 
   ; 3. Emit module header, @AOT_STATE_BYTES, @AOT_CHECK_DEADLOCK
   call void @ac_cstr(ptr %cg, ptr @.s_decl_dm)
+  call void @ac_cstr(ptr %cg, ptr @.s_decl_pr1)
+  call void @ac_cstr(ptr %cg, ptr @.s_decl_pr2)
   call void @ac_cstr(ptr %cg, ptr @.s_mod_hdr)
   call void @ac_i64(ptr %cg, i64 %state_bytes)
   call void @ac_cstr(ptr %cg, ptr @.s_chk_dl)
@@ -7923,6 +7945,169 @@ irc_body:
 irc_done:
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
 
+  ; 6b. Emit @aot_model_name + @aot_print_state(ptr %cur) for TLC-formatted violating/deadlocked state output
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_unk)
+  %ps_nmp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 12
+  %ps_nm32 = load i32, ptr %ps_nmp, align 4
+  %ps_nm = sext i32 %ps_nm32 to i64
+  %ps_msp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 11
+  %ps_ms = load ptr, ptr %ps_msp, align 8
+  br label %mg_loop
+mg_loop:
+  %mgi = phi i64 [ 0, %irc_done ], [ %mgi1, %mg_body ]
+  %mgd = icmp sge i64 %mgi, %ps_nm
+  br i1 %mgd, label %emit_mod_name_fn, label %mg_body
+mg_body:
+  %mgsp = getelementptr inbounds i32, ptr %ps_ms, i64 %mgi
+  %mgsym = load i32, ptr %mgsp, align 4
+  %mgstr = call ptr @intern_get_str(i32 %mgsym, ptr %in_len_p)
+  %mglen = load i64, ptr %in_len_p, align 8
+  %mglen1 = add i64 %mglen, 1
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_g1)
+  call void @ac_i64(ptr %cg, i64 %mgi)
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g2)
+  call void @ac_i64(ptr %cg, i64 %mglen1)
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g3)
+  call void @ac_put(ptr %cg, ptr %mgstr, i64 %mglen)
+  call void @ac_cstr(ptr %cg, ptr @.s_inv_g2)
+  %mgi1 = add i64 %mgi, 1
+  br label %mg_loop
+
+emit_mod_name_fn:
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_fn1)
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_sw1)
+  br label %msw_loop
+msw_loop:
+  %mswi = phi i64 [ 0, %emit_mod_name_fn ], [ %mswi1, %msw_body ]
+  %mswd = icmp sge i64 %mswi, %ps_nm
+  br i1 %mswd, label %msw_cases, label %msw_body
+msw_body:
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_sw2)
+  call void @ac_i64(ptr %cg, i64 %mswi)
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_sw3)
+  call void @ac_i64(ptr %cg, i64 %mswi)
+  call void @ac_nl(ptr %cg)
+  %mswi1 = add i64 %mswi, 1
+  br label %msw_loop
+msw_cases:
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_sw4)
+  br label %mrc_loop
+mrc_loop:
+  %mrci = phi i64 [ 0, %msw_cases ], [ %mrci1, %mrc_body ]
+  %mrcd = icmp sge i64 %mrci, %ps_nm
+  br i1 %mrcd, label %mrc_done, label %mrc_body
+mrc_body:
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_ret1)
+  call void @ac_i64(ptr %cg, i64 %mrci)
+  call void @ac_cstr(ptr %cg, ptr @.s_mod_ret2)
+  call void @ac_i64(ptr %cg, i64 %mrci)
+  call void @ac_nl(ptr %cg)
+  %mrci1 = add i64 %mrci, 1
+  br label %mrc_loop
+mrc_done:
+  call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
+
+  ; Emit variable name globals @AOT_VAR_N_0..nv-1
+  %mv_p = getelementptr inbounds %Module, ptr %mod, i32 0, i32 2
+  %mv_arr = load ptr, ptr %mv_p, align 8
+  br label %vg_loop
+vg_loop:
+  %vgi = phi i64 [ 0, %mrc_done ], [ %vgi1, %vg_body ]
+  %vgd = icmp sge i64 %vgi, %nv64
+  br i1 %vgd, label %emit_pst_fn, label %vg_body
+vg_body:
+  %vgsp = getelementptr inbounds i32, ptr %mv_arr, i64 %vgi
+  %vgsym = load i32, ptr %vgsp, align 4
+  %vgstr = call ptr @intern_get_str(i32 %vgsym, ptr %in_len_p)
+  %vglen = load i64, ptr %in_len_p, align 8
+  %vglen1 = add i64 %vglen, 1
+  call void @ac_cstr(ptr %cg, ptr @.s_var_g1)
+  call void @ac_i64(ptr %cg, i64 %vgi)
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g2)
+  call void @ac_i64(ptr %cg, i64 %vglen1)
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g3)
+  call void @ac_put(ptr %cg, ptr %vgstr, i64 %vglen)
+  call void @ac_cstr(ptr %cg, ptr @.s_inv_g2)
+  %vgi1 = add i64 %vgi, 1
+  br label %vg_loop
+
+emit_pst_fn:
+  %p_nr_ps = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 4
+  store i64 1, ptr %p_nr_ps, align 8
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_fn1)
+  %pst_base = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %pst_base)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_gep_i8)
+  call void @ac_cstr(ptr %cg, ptr @.s_pct_cur)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64)
+  call void @ac_i64(ptr %cg, i64 0)
+  call void @ac_nl(ptr %cg)
+  br label %pst_loop
+pst_loop:
+  %psti = phi i64 [ 0, %emit_pst_fn ], [ %psti1, %pst_next ]
+  %pstd = icmp sge i64 %psti, %nv64
+  br i1 %pstd, label %pst_done, label %pst_body
+pst_body:
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_vh)
+  call void @ac_i64(ptr %cg, i64 %psti)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  %ps_vtp = getelementptr inbounds ptr, ptr %vt, i64 %psti
+  %ps_vty = load ptr, ptr %ps_vtp, align 8
+  %ps_vop = getelementptr inbounds i64, ptr %vo, i64 %psti
+  %ps_voff = load i64, ptr %ps_vop, align 8
+  %ps_kp = getelementptr inbounds %AotType, ptr %ps_vty, i32 0, i32 0
+  %ps_k = load i32, ptr %ps_kp, align 4
+  %ps_ptr = call i64 @ac_emit_gep_off(ptr %cg, i64 %pst_base, i64 %ps_voff)
+  %ps_is_int = icmp eq i32 %ps_k, 1
+  br i1 %ps_is_int, label %pst_int, label %pst_chk_bool
+pst_int:
+  %ps_vi = call i64 @ac_emit_load_scalar(ptr %cg, ptr %ps_vty, i64 %ps_ptr)
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_i64)
+  call void @ac_reg(ptr %cg, i64 %ps_vi)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  br label %pst_next
+pst_chk_bool:
+  %ps_is_bool = icmp eq i32 %ps_k, 2
+  br i1 %ps_is_bool, label %pst_bool, label %pst_chk_mod
+pst_bool:
+  %ps_vb = call i64 @ac_emit_load_scalar(ptr %cg, ptr %ps_vty, i64 %ps_ptr)
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_bl)
+  call void @ac_reg(ptr %cg, i64 %ps_vb)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  br label %pst_next
+pst_chk_mod:
+  %ps_is_mod = icmp eq i32 %ps_k, 3
+  br i1 %ps_is_mod, label %pst_mod, label %pst_hex
+pst_mod:
+  %ps_vm = call i64 @ac_emit_load_scalar(ptr %cg, ptr %ps_vty, i64 %ps_ptr)
+  %ps_mnr = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %ps_mnr)
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_mn1)
+  call void @ac_reg(ptr %cg, i64 %ps_vm)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_cs)
+  call void @ac_reg(ptr %cg, i64 %ps_mnr)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  br label %pst_next
+pst_hex:
+  %ps_sbp = getelementptr inbounds %AotType, ptr %ps_vty, i32 0, i32 2
+  %ps_sb = load i64, ptr %ps_sbp, align 8
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_hx1)
+  call void @ac_reg(ptr %cg, i64 %ps_ptr)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64)
+  call void @ac_i64(ptr %cg, i64 %ps_sb)
+  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
+  br label %pst_next
+pst_next:
+  call void @ac_cstr(ptr %cg, ptr @.s_pst_nl)
+  %psti1 = add i64 %psti, 1
+  br label %pst_loop
+pst_done:
+  call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
+
   ; Emit @aot_check_invariants(ptr %cur)
   %p_cr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14
   store i64 -1, ptr %p_cr, align 8
@@ -7933,7 +8118,7 @@ irc_done:
   br label %ci_loop
 
 ci_loop:
-  %cii = phi i64 [ 0, %irc_done ], [ %cii1, %ci_next ]
+  %cii = phi i64 [ 0, %pst_done ], [ %cii1, %ci_next ]
   %cid = icmp sge i64 %cii, %ninvs
   br i1 %cid, label %ci_done, label %ci_body
 
@@ -8226,7 +8411,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot7_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot8_\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"

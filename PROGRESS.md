@@ -1,6 +1,14 @@
 # IronTLA Progress
 
-Current version: `v0.17.9` (updated December 15, 2026).
+Current version: `v0.17.10` (updated December 15, 2026).
+
+## `v0.17.10` — Direction 9: TLC-Formatted Violating & Deadlocked State Reporting in Native CPU AOT (December 15, 2026)
+
+- Added TLC-style violating-state and deadlocked-state printing (`/\ var = val`) to the native CPU AOT backend in 100% pure `no_std` LLVM IR (`src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`):
+  - `src/aot_cpu.ll` emits `@aot_model_name(i64)` and `@aot_print_state(ptr %cur)` decoding `INT`, `BOOL`, `MODEL` names, and compact `<packed:NB 0x...>` summaries for compound packed fields.
+  - `runtime/aot_bfs_runtime.ll` allocates a `MAP_SHARED` `@g_err_state` buffer, atomically snapshots the winning violating (`EC=12`, both in-RAM and disk-dedup paths) or deadlocked (`EC=11`) state on `cmpxchg`, and prints `Error: The violating state is:` / `Error: The deadlocked state is:` followed by `@aot_print_state`.
+  - Bumped AOT cache prefix to `/tmp/irontla_aot8_`.
+- **Verification:** `make check-version` (`v0.17.10`), `make verify-ir` (24/24), `AtomicLog_B1` / `AtomicLog_B3` / `AtomicLog_B4` (`EC=12` with TLC state printout), `AtomicLog` deadlock (`EC=11` with deadlocked state printout), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.17.9` — Direction 8: Pre-Compiled `build/aot_runtime.o` & Piped Spec AOT Cold-Compile (`2.76×` Faster Cold Compile) (December 15, 2026)
 
