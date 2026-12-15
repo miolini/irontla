@@ -27,6 +27,8 @@
 %Config    = type { i32, i32, i32, i32, ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, i32, i32 } ; 96B
 ; === END IRON_TLA_ABI_TYPES ===
 
+declare i32 @llvm.cttz.i32(i32, i1 immarg)
+
 ; Internal lexer state
 ; 0: src (ptr)
 ; 1: len (i64)
@@ -811,6 +813,32 @@ check:
   br i1 %is_sp, label %sp, label %chk_tab
 
 sp:
+  %sp_e32 = add i64 %pos, 32
+  %sp_has32 = icmp sle i64 %sp_e32, %len
+  br i1 %sp_has32, label %sp_v32, label %sp_one
+
+sp_v32:
+  %p_src_ls = getelementptr inbounds %LexState, ptr %ls, i32 0, i32 0
+  %src_ls = load ptr, ptr %p_src_ls, align 8
+  %sp_vp = getelementptr inbounds i8, ptr %src_ls, i64 %pos
+  %sp_vec = load <32 x i8>, ptr %sp_vp, align 1
+  %sp_eq = icmp eq <32 x i8> %sp_vec, <i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32, i8 32>
+  %sp_m = bitcast <32 x i1> %sp_eq to i32
+  %sp_ne = xor i32 %sp_m, -1
+  %sp_all = icmp eq i32 %sp_ne, 0
+  br i1 %sp_all, label %sp_adv32, label %sp_advtz
+
+sp_adv32:
+  call void @lex_adv(ptr %ls, i64 32)
+  br label %loop
+
+sp_advtz:
+  %sp_tz = call i32 @llvm.cttz.i32(i32 %sp_ne, i1 true)
+  %sp_tz64 = zext i32 %sp_tz to i64
+  call void @lex_adv(ptr %ls, i64 %sp_tz64)
+  br label %loop
+
+sp_one:
   call void @lex_adv(ptr %ls, i64 1)
   br label %loop
 

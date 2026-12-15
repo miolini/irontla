@@ -246,7 +246,7 @@ entry:
 }
 
 ; Spin-wait backoff hint (RISC-V Zihintpause `pause` = 0x0100000f, NOP on base RV64GC)
-define void @sys_sched_yield() {
+define void @sys_sched_yield() alwaysinline {
 entry:
   call void asm sideeffect ".insn 0x0100000f", "~{memory}"()
   ret void

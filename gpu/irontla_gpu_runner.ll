@@ -96,6 +96,41 @@ declare i32  @llvm.cttz.i32(i32, i1)
 declare ptr  @malloc(i64)
 declare ptr  @calloc(i64, i64)
 declare void @free(ptr)
+; AVX2 256-bit (<32 x i8> x2 = 64B cache-line) host<->GPU staging copy for x86_64/arm64
+define internal void @gpu_fast_copy(ptr %dst, ptr %src, i64 %n) {
+entry:
+  %cmp0 = icmp sle i64 %n, 0
+  br i1 %cmp0, label %done, label %v64_chk
+v64_chk:
+  %i64 = phi i64 [ 0, %entry ], [ %i64_n, %v64_body ]
+  %e64 = add i64 %i64, 64
+  %ok64 = icmp sle i64 %e64, %n
+  br i1 %ok64, label %v64_body, label %tail_chk
+v64_body:
+  %s0 = getelementptr inbounds i8, ptr %src, i64 %i64
+  %d0 = getelementptr inbounds i8, ptr %dst, i64 %i64
+  %o32 = add i64 %i64, 32
+  %s1 = getelementptr inbounds i8, ptr %src, i64 %o32
+  %d1 = getelementptr inbounds i8, ptr %dst, i64 %o32
+  %w0 = load <32 x i8>, ptr %s0, align 1
+  %w1 = load <32 x i8>, ptr %s1, align 1
+  store <32 x i8> %w0, ptr %d0, align 1
+  store <32 x i8> %w1, ptr %d1, align 1
+  %i64_n = add nuw nsw i64 %i64, 64
+  br label %v64_chk
+tail_chk:
+  %rem = sub i64 %n, %i64
+  %has_rem = icmp sgt i64 %rem, 0
+  br i1 %has_rem, label %do_tail, label %done
+do_tail:
+  %st = getelementptr inbounds i8, ptr %src, i64 %i64
+  %dt = getelementptr inbounds i8, ptr %dst, i64 %i64
+  call ptr @memcpy(ptr %dt, ptr %st, i64 %rem)
+  br label %done
+done:
+  ret void
+}
+
 declare ptr  @memcpy(ptr, ptr, i64)
 declare ptr  @memset(ptr, i32, i64)
 declare i64  @strlen(ptr)
@@ -3348,7 +3383,7 @@ d_exec:
   %ipc_out = getelementptr inbounds i8, ptr %slot_base, i64 67108864
   %n_in = load i64, ptr %h_nin, align 8
   %in_bytes = mul i64 %n_in, %sb
-  call ptr @memcpy(ptr %in_ptr, ptr %ipc_in, i64 %in_bytes)
+  call void @gpu_fast_copy(ptr %in_ptr, ptr %ipc_in, i64 %in_bytes)
   %n_in32 = trunc i64 %n_in to i32
   store volatile i32 %n_in32, ptr %c0p, align 4
   store volatile i32 0, ptr %c1p, align 4
@@ -3395,7 +3430,7 @@ d_exec:
   br i1 %do_cp, label %d_copy_out, label %d_ack
 d_copy_out:
   %out_bytes = mul i64 %on64, %rec_sz
-  call ptr @memcpy(ptr %ipc_out, ptr %out_ptr, i64 %out_bytes)
+  call void @gpu_fast_copy(ptr %ipc_out, ptr %out_ptr, i64 %out_bytes)
   br label %d_ack
 d_ack:
   store i64 %on64, ptr %h_outn, align 8

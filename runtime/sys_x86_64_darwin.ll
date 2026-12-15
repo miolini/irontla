@@ -204,7 +204,7 @@ entry:
 }
 
 ; Spin-wait backoff hint (x86_64 PAUSE)
-define void @sys_sched_yield() {
+define void @sys_sched_yield() alwaysinline {
 entry:
   call void asm sideeffect "pause", "~{memory}"()
   ret void

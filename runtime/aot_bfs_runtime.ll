@@ -34,10 +34,13 @@ declare void @aot_print_state(ptr %st)
 declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
+declare <32 x i8> @llvm.umin.v32i8(<32 x i8>, <32 x i8>)
+declare <32 x i8> @llvm.umax.v32i8(<32 x i8>, <32 x i8>)
 declare <16 x i8> @llvm.umin.v16i8(<16 x i8>, <16 x i8>)
 declare <16 x i8> @llvm.umax.v16i8(<16 x i8>, <16 x i8>)
 declare <8 x i8>  @llvm.umin.v8i8(<8 x i8>, <8 x i8>)
 declare <8 x i8>  @llvm.umax.v8i8(<8 x i8>, <8 x i8>)
+declare i64 @llvm.fshl.i64(i64, i64, i64)
 
 ; Runtime syscalls & helpers
 declare ptr  @sys_mmap_shared(i64)
@@ -156,7 +159,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_err_state  = internal global ptr null, align 8
 @g_fp_a       = internal global ptr null, align 8
 @g_fp_b       = internal global ptr null, align 8
-@g_fp_shards  = internal global [64 x ptr] zeroinitializer, align 8
+@g_fp_shards  = internal global [64 x ptr] zeroinitializer, align 64
 @g_front_a    = internal global ptr null, align 8
 @g_front_b    = internal global ptr null, align 8
 @g_fr_fd_a    = internal global i32 -1, align 4
@@ -483,13 +486,17 @@ chk_full_rf:
 lock_spin:
   %lc_cur = load atomic i32, ptr %bp monotonic, align 4
   %locked = icmp slt i32 %lc_cur, 0
-  br i1 %locked, label %lock_spin, label %try_lock
+  br i1 %locked, label %lock_pause, label %try_lock
+
+lock_pause:
+  call void @sys_sched_yield()
+  br label %lock_spin
 
 try_lock:
   %lc_want = or i32 %lc_cur, -2147483648
   %lcas = cmpxchg ptr %bp, i32 %lc_cur, i32 %lc_want acquire monotonic, align 4
   %lok = extractvalue { i32, i1 } %lcas, 1
-  br i1 %lok, label %locked_scan, label %lock_spin
+  br i1 %lok, label %locked_scan, label %lock_pause
 
 locked_scan:
   %cnt_l = and i32 %lc_cur, 31
@@ -999,8 +1006,8 @@ prep:
   %sb6 = add i64 %sb4, %sb2
   %sb7 = add i64 %sb4, %sb3
   %sb8 = shl i64 %sb, 3
-  %cmin = alloca [256 x i8], align 16
-  %cmax = alloca [256 x i8], align 16
+  %cmin = alloca [256 x i8], align 32
+  %cmax = alloca [256 x i8], align 32
   %use_simd = icmp ule i64 %sb, 256
   br i1 %use_simd, label %simd_init, label %col_loop
 
@@ -1013,10 +1020,31 @@ simd_row:
   %sr_i   = phi i64 [ 1, %simd_init ], [ %sr_i1, %simd_row_next ]
   %sr_off = phi i64 [ %sb, %simd_init ], [ %sr_off1, %simd_row_next ]
   %sr_fin = icmp sge i64 %sr_i, %cnt
-  br i1 %sr_fin, label %col_loop, label %simd_v16
+  br i1 %sr_fin, label %col_loop, label %simd_v32
+
+simd_v32:
+  %vc32 = phi i64 [ 0, %simd_row ], [ %vc32_n, %simd_v32_b ]
+  %vc32_e = add i64 %vc32, 32
+  %vc32_ok = icmp sle i64 %vc32_e, %sb
+  br i1 %vc32_ok, label %simd_v32_b, label %simd_v16
+
+simd_v32_b:
+  %v32_so = add i64 %sr_off, %vc32
+  %v32_sp = getelementptr inbounds i8, ptr %src, i64 %v32_so
+  %v32_sv = load <32 x i8>, ptr %v32_sp, align 1
+  %v32_mnp = getelementptr inbounds i8, ptr %cmin, i64 %vc32
+  %v32_mxp = getelementptr inbounds i8, ptr %cmax, i64 %vc32
+  %v32_mn0 = load <32 x i8>, ptr %v32_mnp, align 32
+  %v32_mx0 = load <32 x i8>, ptr %v32_mxp, align 32
+  %v32_mn1 = call <32 x i8> @llvm.umin.v32i8(<32 x i8> %v32_mn0, <32 x i8> %v32_sv)
+  %v32_mx1 = call <32 x i8> @llvm.umax.v32i8(<32 x i8> %v32_mx0, <32 x i8> %v32_sv)
+  store <32 x i8> %v32_mn1, ptr %v32_mnp, align 32
+  store <32 x i8> %v32_mx1, ptr %v32_mxp, align 32
+  %vc32_n = add i64 %vc32, 32
+  br label %simd_v32
 
 simd_v16:
-  %vc = phi i64 [ 0, %simd_row ], [ %vc16, %simd_v16_b ]
+  %vc = phi i64 [ %vc32, %simd_v32 ], [ %vc16, %simd_v16_b ]
   %vc_e = add i64 %vc, 16
   %vc_ok = icmp sle i64 %vc_e, %sb
   br i1 %vc_ok, label %simd_v16_b, label %simd_v8
@@ -1947,6 +1975,9 @@ fl_acq:
   br i1 %fl_ok, label %fl_held, label %fl_spin
 fl_spin:
   call void @sys_sched_yield()
+  call void @sys_sched_yield()
+  call void @sys_sched_yield()
+  call void @sys_sched_yield()
   br label %fl_acq
 fl_held:
   %p_nb = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 26
@@ -2097,7 +2128,7 @@ body:
   %wv = load i64, ptr %wp, align 1
   %h0 = xor i64 %h, %wv
   %h1 = mul i64 %h0, -4658895280553007687
-  %h2 = lshr i64 %h1, 30
+  %h2 = call i64 @llvm.fshl.i64(i64 %h1, i64 %h1, i64 31)
   %h3 = xor i64 %h1, %h2
   %i1 = add i64 %i, 1
   br label %loop
@@ -2205,15 +2236,15 @@ pf_addr:
 pf_16:
   %po16 = shl i64 %pslot, 4
   %pa16 = getelementptr inbounds i8, ptr %ptbl, i64 %po16
-  call void @llvm.prefetch.p0(ptr %pa16, i32 0, i32 1, i32 1)
+  call void @llvm.prefetch.p0(ptr %pa16, i32 0, i32 3, i32 1)
   br label %pf_next
 pf_8:
   %pa8 = getelementptr inbounds i64, ptr %ptbl, i64 %pslot
-  call void @llvm.prefetch.p0(ptr %pa8, i32 0, i32 1, i32 1)
+  call void @llvm.prefetch.p0(ptr %pa8, i32 0, i32 3, i32 1)
   br label %pf_next
 pf_4:
   %pa4 = getelementptr inbounds i32, ptr %ptbl, i64 %pslot
-  call void @llvm.prefetch.p0(ptr %pa4, i32 0, i32 1, i32 1)
+  call void @llvm.prefetch.p0(ptr %pa4, i32 0, i32 3, i32 1)
   br label %pf_next
 pf_2:
   %pa2 = getelementptr inbounds i16, ptr %ptbl, i64 %pslot
@@ -2314,6 +2345,7 @@ probe128:
   %is_pub128 = icmp eq i64 %cur128_lo, 1
   br i1 %is_pub128, label %p128_spin, label %p128_chk_hit
 p128_spin:
+  call void @sys_sched_yield()
   br label %probe128
 p128_chk_hit:
   %hit128_lo = icmp eq i64 %cur128_lo, %fp_lo
@@ -4917,6 +4949,15 @@ do_chunk_madv:
 
 expand_one:
   store i32 0, ptr %c9, align 4
+  %pf_idx = add i64 %idx, 4
+  %pf_ok = icmp slt i64 %pf_idx, %end
+  br i1 %pf_ok, label %do_pf_st, label %expand_do
+do_pf_st:
+  %pf_off = mul i64 %pf_idx, %sb
+  %pf_st = getelementptr inbounds i8, ptr %cur_front, i64 %pf_off
+  call void @llvm.prefetch.p0(ptr %pf_st, i32 0, i32 3, i32 1)
+  br label %expand_do
+expand_do:
   %off = mul i64 %idx, %sb
   %cur_st = getelementptr inbounds i8, ptr %cur_front, i64 %off
   call void @aot_expand_state(ptr %cur_st, ptr %ctx)

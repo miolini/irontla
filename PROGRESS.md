@@ -1,6 +1,25 @@
 # IronTLA Progress
 
-Current version: `v0.17.11` (updated December 15, 2026).
+Current version: `v0.18.0` (updated December 15, 2026).
+
+## `v0.18.0` — Top 10 x86_64 (`x86-64-v3` AVX2/BMI1/BMI2) Optimizations in Pure LLVM IR & GPU Runner (December 15, 2026)
+
+Implemented 10 x86_64-targeted microarchitectural & SIMD optimizations across 100% pure `no_std` LLVM IR while preserving full portability across `arm64-darwin` and `riscv64-linux`:
+
+1. **AVX2 256-bit `<32 x i8>` `rt_memcpy`, `rt_memset`, `rt_memcmp`, `rt_strlen` (`runtime/mem.ll`):** Replaced scalar 1-byte loops with 64B-unrolled `vmovdqu` copy, `vpbroadcastb` fill, `vpcmpeqb`+`vpmovmskb`+`tzcnt` compare, and page-safe 32B-aligned `vpcmpeqb`+`vpmovmskb`+`tzcnt` string length.
+2. **AVX2 32-Way SwissTable (`runtime/hash.ll`):** Upgraded `swiss_ctrl_fill_empty`, `fp_set_grow`, `fp_set_insert`, `fp_set_contains`, and `fp_set_insert_batch` from 16-way `<16 x i8>` to 32-way `<32 x i8>` (`align 32`, `i32` bitmask, `@llvm.cttz.i32` → `tzcnt` + BMI1 `blsr`).
+3. **AVX2 256-bit `<32 x i8>` RLE Min/Max Column Scan (`runtime/aot_bfs_runtime.ll`):** Added `@llvm.umin.v32i8`/`@llvm.umax.v32i8` (`vpminub`/`vpmaxub ymm`, `align 32`) fast-path before `<16 x i8>`/`<8 x i8>` tail in `@aot_rle_encode_states`.
+4. **`alwaysinline` x86_64 `PAUSE` Spin-Wait Backoff (`runtime/sys_*.ll`, `runtime/aot_bfs_runtime.ll`, `src/checker.ll`):** Marked `@sys_sched_yield` (`pause` on x86_64) `alwaysinline` and wired it into `lock_spin`, `fl_spin`, `p128_spin`, and `barrier_spin` (256-iter `pause` fast-spin before backoff).
+5. **64-Byte Cache-Line Alignment (`src/checker.ll`, `runtime/aot_bfs_runtime.ll`):** Aligned `@g_par_out_buf`, `@g_par_out_cnt`, `@g_par_gen_acc`, `@g_par_fp_ins_acc`, `@g_fp_shards` to `align 64` and moved `%FpSet` to `par_ctrl + 256` to eliminate false sharing with `%ParCtrl`.
+6. **Word-Wide 64-Bit `hash_bytes` & BMI2 `rorx` (`@llvm.fshl.i64`) Mixing (`runtime/hash.ll`, `runtime/aot_bfs_runtime.ll`):** Upgraded `hash_bytes` to 8B-per-iteration mixing with `@llvm.fshl.i64`, and used `@llvm.fshl.i64` in `hash_combine` and `@aot_hash_state_hi`.
+7. **Full `x86-64-v3` + JCC Branch-Alignment Flags (`Makefile`):** Enabled `-mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp` uniformly across `x86_64-darwin`, `x86_64-linux`, and `x86_64-windows`.
+8. **L1 `prefetcht0` in AOT Probing & Frontier Expansion (`runtime/aot_bfs_runtime.ll`):** Upgraded `pf_16`/`pf_8`/`pf_4` locality `1 → 3` (`prefetcht0`) and added `cur_front[idx + 4]` L1 prefetch in `aot_worker_expand`.
+9. **AVX2 `<32 x i8>` Whitespace Scanner (`src/lexer.ll`):** Added 32-byte `vpcmpeqb`+`vpmovmskb`+`tzcnt` space-run fast-skip in `@lex_skip_ws_and_comments`.
+10. **AVX2 64B Host↔GPU Staging Copy (`gpu/irontla_gpu_runner.ll`):** Added 64-byte-unrolled `<32 x i8>` `@gpu_fast_copy` for IPC frontier transfers in `irontla-gpu-runner`.
+- **Verification:**
+  - `llvm-objdump -d build/irontla-x86_64-linux` confirmed: `vmovdqu` (3,649), `vmovdqa` (57), `vpcmpeqb` (278), `vpmovmskb` (277), `tzcntl`/`tzcntq` (274), `rorxq`/`rorxl` (61), `vpbroadcastb` (8), `blsrl`/`blsrq` (5), `prefetcht0` (6 + 8 in `aot_runtime`), `pause` (2 + 8 in `aot_runtime`), `vpminub`/`vpmaxub` (6/6 in `aot_runtime`).
+  - **Live x86_64 Execution (Rosetta 2):** `build/test_runtime-x86_64-darwin` (`ALL RUNTIME TESTS PASSED! cnt=150001`) and `build/irontla-x86_64-darwin -workers 4` on `3.1 Chandy-Lamport` (`3,500,791` gen / `604,236` distinct / depth `28`, `03s`).
+  - Full suite: `make check-version` (`v0.18.0`), `make verify-ir` (24/24), `make test-runtime` (PASS), `make all-targets` (6/6 targets, 0 libc/CRT symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.17.11` — Direction 10: Full `warpspec 0.4.0` Benchmark Refresh, Full Regression Audit & Release Sync (December 15, 2026)
 

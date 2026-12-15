@@ -347,7 +347,7 @@ entry:
   ret i64 -1
 }
 
-define void @sys_sched_yield() {
+define void @sys_sched_yield() alwaysinline {
 entry:
   call void asm sideeffect "pause", "~{memory}"()
   %rc = call i32 @SwitchToThread()

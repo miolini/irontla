@@ -6,18 +6,68 @@
 declare ptr @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset)
 declare i32 @sys_munmap(ptr %addr, i64 %len)
 declare ptr @sys_get_envp()
+declare i32 @llvm.cttz.i32(i32, i1 immarg)
 
 ; ---------------------------------------------------------------------------
-; no_std Memory & String Routines (marked nobuiltin so -O2 never emits libc)
+; no_std Memory & String Routines (AVX2 256-bit <32 x i8> vectorized; #0 nobuiltin)
 ; ---------------------------------------------------------------------------
 
 define ptr @rt_memcpy(ptr %dst, ptr %src, i64 %n) #0 {
 entry:
   %cmp0 = icmp sle i64 %n, 0
-  br i1 %cmp0, label %done, label %loop
+  br i1 %cmp0, label %done, label %v64_chk
+
+v64_chk:
+  %i64 = phi i64 [ 0, %entry ], [ %i64_n, %v64_body ]
+  %e64 = add i64 %i64, 64
+  %ok64 = icmp sle i64 %e64, %n
+  br i1 %ok64, label %v64_body, label %v32_chk
+
+v64_body:
+  %s0 = getelementptr inbounds i8, ptr %src, i64 %i64
+  %d0 = getelementptr inbounds i8, ptr %dst, i64 %i64
+  %i32o = add i64 %i64, 32
+  %s1 = getelementptr inbounds i8, ptr %src, i64 %i32o
+  %d1 = getelementptr inbounds i8, ptr %dst, i64 %i32o
+  %w0 = load <32 x i8>, ptr %s0, align 1
+  %w1 = load <32 x i8>, ptr %s1, align 1
+  store <32 x i8> %w0, ptr %d0, align 1
+  store <32 x i8> %w1, ptr %d1, align 1
+  %i64_n = add nuw nsw i64 %i64, 64
+  br label %v64_chk
+
+v32_chk:
+  %e32 = add i64 %i64, 32
+  %ok32 = icmp sle i64 %e32, %n
+  br i1 %ok32, label %v32_body, label %w8_loop
+
+v32_body:
+  %s32 = getelementptr inbounds i8, ptr %src, i64 %i64
+  %d32 = getelementptr inbounds i8, ptr %dst, i64 %i64
+  %v32 = load <32 x i8>, ptr %s32, align 1
+  store <32 x i8> %v32, ptr %d32, align 1
+  br label %w8_loop
+
+w8_loop:
+  %i8 = phi i64 [ %i64, %v32_chk ], [ %e32, %v32_body ], [ %i8_n, %w8_body ]
+  %e8 = add i64 %i8, 8
+  %ok8 = icmp sle i64 %e8, %n
+  br i1 %ok8, label %w8_body, label %tail_chk
+
+w8_body:
+  %s8 = getelementptr inbounds i8, ptr %src, i64 %i8
+  %d8 = getelementptr inbounds i8, ptr %dst, i64 %i8
+  %q8 = load i64, ptr %s8, align 1
+  store i64 %q8, ptr %d8, align 1
+  %i8_n = add nuw nsw i64 %i8, 8
+  br label %w8_loop
+
+tail_chk:
+  %has_tail = icmp slt i64 %i8, %n
+  br i1 %has_tail, label %loop, label %done
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %i = phi i64 [ %i8, %tail_chk ], [ %next, %loop ]
   %sp = getelementptr inbounds i8, ptr %src, i64 %i
   %b = load i8, ptr %sp, align 1
   %dp = getelementptr inbounds i8, ptr %dst, i64 %i
@@ -33,10 +83,62 @@ done:
 define ptr @rt_memset(ptr %dst, i8 %val, i64 %n) #0 {
 entry:
   %cmp0 = icmp sle i64 %n, 0
-  br i1 %cmp0, label %done, label %loop
+  br i1 %cmp0, label %done, label %prep_vec
+
+prep_vec:
+  %ins = insertelement <32 x i8> poison, i8 %val, i32 0
+  %vec = shufflevector <32 x i8> %ins, <32 x i8> poison, <32 x i32> zeroinitializer
+  br label %v64_chk
+
+v64_chk:
+  %i64 = phi i64 [ 0, %prep_vec ], [ %i64_n, %v64_body ]
+  %e64 = add i64 %i64, 64
+  %ok64 = icmp sle i64 %e64, %n
+  br i1 %ok64, label %v64_body, label %v32_chk
+
+v64_body:
+  %d0 = getelementptr inbounds i8, ptr %dst, i64 %i64
+  %i32o = add i64 %i64, 32
+  %d1 = getelementptr inbounds i8, ptr %dst, i64 %i32o
+  store <32 x i8> %vec, ptr %d0, align 1
+  store <32 x i8> %vec, ptr %d1, align 1
+  %i64_n = add nuw nsw i64 %i64, 64
+  br label %v64_chk
+
+v32_chk:
+  %e32 = add i64 %i64, 32
+  %ok32 = icmp sle i64 %e32, %n
+  br i1 %ok32, label %v32_body, label %w8_prep
+
+v32_body:
+  %d32 = getelementptr inbounds i8, ptr %dst, i64 %i64
+  store <32 x i8> %vec, ptr %d32, align 1
+  br label %w8_prep
+
+w8_prep:
+  %i8_0 = phi i64 [ %i64, %v32_chk ], [ %e32, %v32_body ]
+  %vz = zext i8 %val to i64
+  %vrep = mul i64 %vz, 72340172838076673
+  br label %w8_loop
+
+w8_loop:
+  %i8 = phi i64 [ %i8_0, %w8_prep ], [ %i8_n, %w8_body ]
+  %e8 = add i64 %i8, 8
+  %ok8 = icmp sle i64 %e8, %n
+  br i1 %ok8, label %w8_body, label %tail_chk
+
+w8_body:
+  %d8 = getelementptr inbounds i8, ptr %dst, i64 %i8
+  store i64 %vrep, ptr %d8, align 1
+  %i8_n = add nuw nsw i64 %i8, 8
+  br label %w8_loop
+
+tail_chk:
+  %has_tail = icmp slt i64 %i8, %n
+  br i1 %has_tail, label %loop, label %done
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %i = phi i64 [ %i8, %tail_chk ], [ %next, %loop ]
   %dp = getelementptr inbounds i8, ptr %dst, i64 %i
   store i8 %val, ptr %dp, align 1
   %next = add nuw nsw i64 %i, 1
@@ -50,10 +152,48 @@ done:
 define i32 @rt_memcmp(ptr %a, ptr %b, i64 %n) #0 {
 entry:
   %cmp0 = icmp sle i64 %n, 0
-  br i1 %cmp0, label %eq, label %loop
+  br i1 %cmp0, label %eq, label %v32_loop
+
+v32_loop:
+  %vi = phi i64 [ 0, %entry ], [ %vi_n, %v32_cont ]
+  %ve = add i64 %vi, 32
+  %vok = icmp sle i64 %ve, %n
+  br i1 %vok, label %v32_body, label %tail_chk
+
+v32_body:
+  %vap = getelementptr inbounds i8, ptr %a, i64 %vi
+  %vbp = getelementptr inbounds i8, ptr %b, i64 %vi
+  %va = load <32 x i8>, ptr %vap, align 1
+  %vb = load <32 x i8>, ptr %vbp, align 1
+  %veq = icmp eq <32 x i8> %va, %vb
+  %vmask = bitcast <32 x i1> %veq to i32
+  %vdiff = xor i32 %vmask, -1
+  %has_diff = icmp ne i32 %vdiff, 0
+  br i1 %has_diff, label %v32_diff, label %v32_cont
+
+v32_diff:
+  %tz = call i32 @llvm.cttz.i32(i32 %vdiff, i1 true)
+  %tz64 = zext i32 %tz to i64
+  %di = add i64 %vi, %tz64
+  %dap = getelementptr inbounds i8, ptr %a, i64 %di
+  %dbp = getelementptr inbounds i8, ptr %b, i64 %di
+  %dav = load i8, ptr %dap, align 1
+  %dbv = load i8, ptr %dbp, align 1
+  %daz = zext i8 %dav to i32
+  %dbz = zext i8 %dbv to i32
+  %dd = sub nsw i32 %daz, %dbz
+  ret i32 %dd
+
+v32_cont:
+  %vi_n = add nuw nsw i64 %vi, 32
+  br label %v32_loop
+
+tail_chk:
+  %has_tail = icmp slt i64 %vi, %n
+  br i1 %has_tail, label %loop, label %eq
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %cont ]
+  %i = phi i64 [ %vi, %tail_chk ], [ %next, %cont ]
   %ap = getelementptr inbounds i8, ptr %a, i64 %i
   %bp = getelementptr inbounds i8, ptr %b, i64 %i
   %av = load i8, ptr %ap, align 1
@@ -78,21 +218,46 @@ eq:
 
 define i64 @rt_strlen(ptr %s) #0 {
 entry:
-  br label %loop
+  br label %align_loop
 
-loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %loop_cont ]
-  %p = getelementptr inbounds i8, ptr %s, i64 %i
-  %c = load i8, ptr %p, align 1
-  %is_nul = icmp eq i8 %c, 0
-  br i1 %is_nul, label %done, label %loop_cont
+align_loop:
+  %ai = phi i64 [ 0, %entry ], [ %ai_n, %align_step ]
+  %ap = getelementptr inbounds i8, ptr %s, i64 %ai
+  %addr = ptrtoint ptr %ap to i64
+  %mis = and i64 %addr, 31
+  %aligned = icmp eq i64 %mis, 0
+  br i1 %aligned, label %v32_loop, label %align_chk
 
-loop_cont:
-  %next = add nuw nsw i64 %i, 1
-  br label %loop
+align_chk:
+  %ac = load i8, ptr %ap, align 1
+  %a_nul = icmp eq i8 %ac, 0
+  br i1 %a_nul, label %ret_align, label %align_step
 
-done:
-  ret i64 %i
+align_step:
+  %ai_n = add nuw nsw i64 %ai, 1
+  br label %align_loop
+
+ret_align:
+  ret i64 %ai
+
+v32_loop:
+  %vi = phi i64 [ %ai, %align_loop ], [ %vi_n, %v32_next ]
+  %vp = getelementptr inbounds i8, ptr %s, i64 %vi
+  %vv = load <32 x i8>, ptr %vp, align 32
+  %vz = icmp eq <32 x i8> %vv, zeroinitializer
+  %zm = bitcast <32 x i1> %vz to i32
+  %found = icmp ne i32 %zm, 0
+  br i1 %found, label %v32_done, label %v32_next
+
+v32_next:
+  %vi_n = add nuw nsw i64 %vi, 32
+  br label %v32_loop
+
+v32_done:
+  %tz = call i32 @llvm.cttz.i32(i32 %zm, i1 true)
+  %tz64 = zext i32 %tz to i64
+  %res = add i64 %vi, %tz64
+  ret i64 %res
 }
 
 define i1 @rt_streq(ptr %a, i64 %alen, ptr %b, i64 %blen) #0 {

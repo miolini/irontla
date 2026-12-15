@@ -203,7 +203,7 @@ entry:
 }
 
 ; Spin-wait backoff hint (arm64 yield instruction)
-define void @sys_sched_yield() {
+define void @sys_sched_yield() alwaysinline {
 entry:
   call void asm sideeffect "yield", "~{memory}"()
   ret void

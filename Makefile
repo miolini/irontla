@@ -38,14 +38,14 @@ ifeq ($(TARGET),arm64-darwin)
   NM_CMD     := nm -u
 else ifeq ($(TARGET),x86_64-darwin)
   SYS_SRC    := runtime/sys_x86_64_darwin.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mattr=+avx2,+sse4.2,+popcnt,+bmi2 -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-darwin
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-darwin
   LINK_CMD    = $(CLANG) -arch x86_64 -nostdlib -lSystem -e _start
   NM_CMD     := nm -u
 else ifeq ($(TARGET),x86_64-linux)
   SYS_SRC    := runtime/sys_x86_64_linux.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj -relocation-model=static
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-linux
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-linux
   LINK_CMD    = $(LD_LLD) -static -nostdlib -e _start
@@ -66,7 +66,7 @@ else ifeq ($(TARGET),riscv64-linux-gc)
   NM_CMD     := $(LLVM_NM) -u
 else ifeq ($(TARGET),x86_64-windows)
   SYS_SRC    := runtime/sys_x86_64_windows.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-windows.obj
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-windows.obj
   LINK_CMD    = cp

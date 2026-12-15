@@ -57,10 +57,10 @@
 %FairSpec  = type { i32, i32, ptr, ptr } ; { kind (10=WF,11=SF), pad, action_ast, vars_ast }
 
 @g_workers       = internal global i32 1, align 4
-@g_par_out_buf   = internal global [256 x ptr] zeroinitializer, align 8
-@g_par_out_cnt   = internal global i64 0, align 8
-@g_par_gen_acc   = internal global i64 0, align 8
-@g_par_fp_ins_acc = internal global i64 0, align 8
+@g_par_out_buf   = internal global [256 x ptr] zeroinitializer, align 64
+@g_par_out_cnt   = internal global i64 0, align 64
+@g_par_gen_acc   = internal global i64 0, align 64
+@g_par_fp_ins_acc = internal global i64 0, align 64
 
 define internal i32 @checker_par_flush_out(ptr %ctrl, ptr %out_states) {
 entry:
@@ -7348,7 +7348,7 @@ init_par_mem:
 
 alloc_par_fp:
   store ptr %pctrl, ptr %par_ctrl_p, align 8
-  %shared_fpset = getelementptr inbounds i8, ptr %pctrl, i64 128
+  %shared_fpset = getelementptr inbounds i8, ptr %pctrl, i64 256
   store ptr %shared_fpset, ptr %fpset_p, align 8
   %fp_rc_par = call i32 @fp_set_init_shared(ptr %shared_fpset, i64 2097152)
   %fp_err_par = icmp slt i32 %fp_rc_par, 0
@@ -8106,9 +8106,19 @@ par_publish_copy:
   br label %barrier_spin
 
 barrier_spin:
+  %bspins = phi i32 [ 0, %par_publish_copy ], [ %bspins_n, %barrier_pause ], [ 0, %barrier_yield ]
   %cur_done = load atomic i64, ptr %pc_dcnt acquire, align 8
   %all_done = icmp sge i64 %cur_done, %need_done
-  br i1 %all_done, label %par_collect, label %barrier_yield
+  br i1 %all_done, label %par_collect, label %barrier_chk_spin
+
+barrier_chk_spin:
+  %b_many = icmp sge i32 %bspins, 256
+  br i1 %b_many, label %barrier_yield, label %barrier_pause
+
+barrier_pause:
+  call void @sys_sched_yield()
+  %bspins_n = add i32 %bspins, 1
+  br label %barrier_spin
 
 barrier_yield:
   call void @sys_sched_yield()

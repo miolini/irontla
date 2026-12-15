@@ -17,7 +17,8 @@ declare ptr  @arena_alloc(ptr %arena, i64 %size)
 declare ptr  @rt_memcpy(ptr %dst, ptr %src, i64 %n)
 declare i1   @rt_streq(ptr %a, i64 %alen, ptr %b, i64 %blen)
 declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)
-declare i16  @llvm.cttz.i16(i16, i1 immarg)
+declare i32  @llvm.cttz.i32(i32, i1 immarg)
+declare i64  @llvm.fshl.i64(i64, i64, i64)
 
 ; ---------------------------------------------------------------------------
 ; 64-bit Hashing: FNV-1a, SplitMix64 Finalizer, Combined Byte Hash
@@ -64,28 +65,62 @@ entry:
   ret i64 %x5
 }
 
+; Word-at-a-time 64-bit hash_bytes using hardware rotate (@llvm.fshl.i64 -> x86_64 rorx/rolq)
 define i64 @hash_bytes(ptr %data, i64 %len) {
 entry:
-  %h = call i64 @fnv1a_64(ptr %data, i64 %len)
-  %m = call i64 @hash_mix64(i64 %h)
+  %h0 = xor i64 %len, -3750763034362895579
+  br label %w8_loop
+
+w8_loop:
+  %i = phi i64 [ 0, %entry ], [ %i_n, %w8_body ]
+  %h = phi i64 [ %h0, %entry ], [ %h_n, %w8_body ]
+  %e8 = add i64 %i, 8
+  %ok8 = icmp sle i64 %e8, %len
+  br i1 %ok8, label %w8_body, label %tail_loop
+
+w8_body:
+  %wp = getelementptr inbounds i8, ptr %data, i64 %i
+  %w = load i64, ptr %wp, align 1
+  %wm = mul i64 %w, -7046029254386353131
+  %wr = call i64 @llvm.fshl.i64(i64 %wm, i64 %wm, i64 31)
+  %hx = xor i64 %h, %wr
+  %hr = call i64 @llvm.fshl.i64(i64 %hx, i64 %hx, i64 27)
+  %h_n = mul i64 %hr, -4658895280553007687
+  %i_n = add nuw nsw i64 %i, 8
+  br label %w8_loop
+
+tail_loop:
+  %ti = phi i64 [ %i, %w8_loop ], [ %ti_n, %tail_body ]
+  %th = phi i64 [ %h, %w8_loop ], [ %th_n, %tail_body ]
+  %tok = icmp slt i64 %ti, %len
+  br i1 %tok, label %tail_body, label %done
+
+tail_body:
+  %tp = getelementptr inbounds i8, ptr %data, i64 %ti
+  %tb = load i8, ptr %tp, align 1
+  %tb64 = zext i8 %tb to i64
+  %th1 = xor i64 %th, %tb64
+  %th_n = mul i64 %th1, 1099511628211
+  %ti_n = add nuw nsw i64 %ti, 1
+  br label %tail_loop
+
+done:
+  %m = call i64 @hash_mix64(i64 %th)
   ret i64 %m
 }
 
 define i64 @hash_combine(i64 %h1, i64 %h2) {
 entry:
-  ; golden ratio constant 0x9e3779b97f4a7c15 = -7046029254386353131
+  ; Hardware rotate (@llvm.fshl.i64 -> x86_64 BMI2 rorx / rolq) + golden ratio mixer
+  %r1 = call i64 @llvm.fshl.i64(i64 %h1, i64 %h1, i64 27)
   %t1 = add i64 %h2, -7046029254386353131
-  %shl = shl i64 %h1, 6
-  %shr = lshr i64 %h1, 2
-  %t2 = add i64 %t1, %shl
-  %t3 = add i64 %t2, %shr
-  %x = xor i64 %h1, %t3
+  %x = xor i64 %r1, %t1
   %m = call i64 @hash_mix64(i64 %x)
   ret i64 %m
 }
 
 ; ---------------------------------------------------------------------------
-; NEON 16-way SwissTable 64-bit Fingerprint Hash Set (%FpSet, 87.5% load)
+; AVX2 32-way SwissTable 64-bit Fingerprint Hash Set (%FpSet, 87.5% load)
 ; Layout of mmap'd table: [cap x i64 keys] followed by [cap x i8 ctrl tags].
 ; Control tag: 0x80 (-128) = empty; 0x00..0x7F = 7-bit H2 hash tag (h >> 57).
 ; Offset 25 of %FpSet (tail padding) stores i8 is_swiss: 1=SwissTable, 0=atomic.
@@ -98,8 +133,8 @@ entry:
 loop:
   %i = phi i64 [ 0, %entry ], [ %next_i, %loop ]
   %p = getelementptr inbounds i8, ptr %ctrl, i64 %i
-  store <16 x i8> <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>, ptr %p, align 16
-  %next_i = add nuw nsw i64 %i, 16
+  store <32 x i8> <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>, ptr %p, align 32
+  %next_i = add nuw nsw i64 %i, 32
   %more = icmp slt i64 %next_i, %cap
   br i1 %more, label %loop, label %done
 
@@ -221,7 +256,7 @@ entry:
 rehash_init:
   %new_ctrl = getelementptr inbounds i8, ptr %new_tbl, i64 %new_keys_bytes
   call void @swiss_ctrl_fill_empty(ptr %new_ctrl, i64 %new_cap)
-  %num_groups = lshr i64 %new_cap, 4
+  %num_groups = lshr i64 %new_cap, 5
   %gmask = sub i64 %num_groups, 1
   br label %outer
 
@@ -244,12 +279,12 @@ probe_init:
 probe_group:
   %g = phi i64 [ %g0, %probe_init ], [ %g_next, %next_group ]
   %step = phi i64 [ 0, %probe_init ], [ %step_next, %next_group ]
-  %base = shl i64 %g, 4
+  %base = shl i64 %g, 5
   %gp = getelementptr inbounds i8, ptr %new_ctrl, i64 %base
-  %cvec = load <16 x i8>, ptr %gp, align 16
-  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
-  %emask = bitcast <16 x i1> %empty_vec to i16
-  %has_empty = icmp ne i16 %emask, 0
+  %cvec = load <32 x i8>, ptr %gp, align 32
+  %empty_vec = icmp slt <32 x i8> %cvec, zeroinitializer
+  %emask = bitcast <32 x i1> %empty_vec to i32
+  %has_empty = icmp ne i32 %emask, 0
   br i1 %has_empty, label %place, label %next_group
 
 next_group:
@@ -259,8 +294,8 @@ next_group:
   br label %probe_group
 
 place:
-  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
-  %ez64 = zext i16 %ez to i64
+  %ez = call i32 @llvm.cttz.i32(i32 %emask, i1 true)
+  %ez64 = zext i32 %ez to i64
   %eslot = or i64 %base, %ez64
   %nkp = getelementptr inbounds i64, ptr %new_tbl, i64 %eslot
   %ncp = getelementptr inbounds i8, ptr %new_ctrl, i64 %eslot
@@ -325,31 +360,31 @@ probe_start:
   %cap = load i64, ptr %p_cap, align 8
   %keys_bytes = shl i64 %cap, 3
   %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
-  %num_groups = lshr i64 %cap, 4
+  %num_groups = lshr i64 %cap, 5
   %gmask = sub i64 %num_groups, 1
   %h = call i64 @hash_mix64(i64 %fp)
   %h2_64 = lshr i64 %h, 57
   %h2 = trunc i64 %h2_64 to i8
-  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
-  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %h2_ins = insertelement <32 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <32 x i8> %h2_ins, <32 x i8> poison, <32 x i32> zeroinitializer
   %g0 = and i64 %h, %gmask
   br label %probe_group
 
 probe_group:
   %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
   %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
-  %base = shl i64 %g, 4
+  %base = shl i64 %g, 5
   %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
-  %cvec = load <16 x i8>, ptr %gp, align 16
-  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
-  %mmask0 = bitcast <16 x i1> %eq_vec to i16
-  %has_match = icmp ne i16 %mmask0, 0
+  %cvec = load <32 x i8>, ptr %gp, align 32
+  %eq_vec = icmp eq <32 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <32 x i1> %eq_vec to i32
+  %has_match = icmp ne i32 %mmask0, 0
   br i1 %has_match, label %match_loop, label %check_empty
 
 match_loop:
-  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
-  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
-  %tz64 = zext i16 %tz to i64
+  %mmask = phi i32 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i32 @llvm.cttz.i32(i32 %mmask, i1 true)
+  %tz64 = zext i32 %tz to i64
   %slot = or i64 %base, %tz64
   %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
   %cur = load i64, ptr %kp, align 8
@@ -357,15 +392,15 @@ match_loop:
   br i1 %eq, label %ret_dup, label %match_next
 
 match_next:
-  %mm1 = sub i16 %mmask, 1
-  %mmask_next = and i16 %mmask, %mm1
-  %more_m = icmp ne i16 %mmask_next, 0
+  %mm1 = sub i32 %mmask, 1
+  %mmask_next = and i32 %mmask, %mm1
+  %more_m = icmp ne i32 %mmask_next, 0
   br i1 %more_m, label %match_loop, label %check_empty
 
 check_empty:
-  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
-  %emask = bitcast <16 x i1> %empty_vec to i16
-  %has_empty = icmp ne i16 %emask, 0
+  %empty_vec = icmp slt <32 x i8> %cvec, zeroinitializer
+  %emask = bitcast <32 x i1> %empty_vec to i32
+  %has_empty = icmp ne i32 %emask, 0
   br i1 %has_empty, label %insert_new, label %next_group
 
 next_group:
@@ -375,8 +410,8 @@ next_group:
   br label %probe_group
 
 insert_new:
-  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
-  %ez64 = zext i16 %ez to i64
+  %ez = call i32 @llvm.cttz.i32(i32 %emask, i1 true)
+  %ez64 = zext i32 %ez to i64
   %eslot = or i64 %base, %ez64
   %ekp = getelementptr inbounds i64, ptr %tbl, i64 %eslot
   %ecp = getelementptr inbounds i8, ptr %ctrl, i64 %eslot
@@ -413,31 +448,31 @@ probe_start:
   %cap = load i64, ptr %p_cap, align 8
   %keys_bytes = shl i64 %cap, 3
   %ctrl = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
-  %num_groups = lshr i64 %cap, 4
+  %num_groups = lshr i64 %cap, 5
   %gmask = sub i64 %num_groups, 1
   %h = call i64 @hash_mix64(i64 %fp)
   %h2_64 = lshr i64 %h, 57
   %h2 = trunc i64 %h2_64 to i8
-  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
-  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %h2_ins = insertelement <32 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <32 x i8> %h2_ins, <32 x i8> poison, <32 x i32> zeroinitializer
   %g0 = and i64 %h, %gmask
   br label %probe_group
 
 probe_group:
   %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
   %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
-  %base = shl i64 %g, 4
+  %base = shl i64 %g, 5
   %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
-  %cvec = load <16 x i8>, ptr %gp, align 16
-  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
-  %mmask0 = bitcast <16 x i1> %eq_vec to i16
-  %has_match = icmp ne i16 %mmask0, 0
+  %cvec = load <32 x i8>, ptr %gp, align 32
+  %eq_vec = icmp eq <32 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <32 x i1> %eq_vec to i32
+  %has_match = icmp ne i32 %mmask0, 0
   br i1 %has_match, label %match_loop, label %check_empty
 
 match_loop:
-  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
-  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
-  %tz64 = zext i16 %tz to i64
+  %mmask = phi i32 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i32 @llvm.cttz.i32(i32 %mmask, i1 true)
+  %tz64 = zext i32 %tz to i64
   %slot = or i64 %base, %tz64
   %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
   %cur = load i64, ptr %kp, align 8
@@ -445,15 +480,15 @@ match_loop:
   br i1 %eq, label %found, label %match_next
 
 match_next:
-  %mm1 = sub i16 %mmask, 1
-  %mmask_next = and i16 %mmask, %mm1
-  %more_m = icmp ne i16 %mmask_next, 0
+  %mm1 = sub i32 %mmask, 1
+  %mmask_next = and i32 %mmask, %mm1
+  %more_m = icmp ne i32 %mmask_next, 0
   br i1 %more_m, label %match_loop, label %check_empty
 
 check_empty:
-  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
-  %emask = bitcast <16 x i1> %empty_vec to i16
-  %has_empty = icmp ne i16 %emask, 0
+  %empty_vec = icmp slt <32 x i8> %cvec, zeroinitializer
+  %emask = bitcast <32 x i1> %empty_vec to i32
+  %has_empty = icmp ne i32 %emask, 0
   br i1 %has_empty, label %not_found, label %next_group
 
 next_group:
@@ -854,7 +889,7 @@ loop_init:
   %cap        = load i64, ptr %p_cap, align 8
   %keys_bytes = shl i64 %cap, 3
   %ctrl       = getelementptr inbounds i8, ptr %tbl, i64 %keys_bytes
-  %num_groups = lshr i64 %cap, 4
+  %num_groups = lshr i64 %cap, 5
   %gmask      = sub i64 %num_groups, 1
   br label %loop
 
@@ -869,7 +904,7 @@ do_prefetch:
   %afp = load i64, ptr %ap, align 8
   %ah = call i64 @hash_mix64(i64 %afp)
   %ag = and i64 %ah, %gmask
-  %abase = shl i64 %ag, 4
+  %abase = shl i64 %ag, 5
   %actrl = getelementptr inbounds i8, ptr %ctrl, i64 %abase
   %aslot = getelementptr inbounds i64, ptr %tbl, i64 %abase
   call void @llvm.prefetch.p0(ptr %actrl, i32 1, i32 3, i32 1)
@@ -897,26 +932,26 @@ probe_start:
   %h = call i64 @hash_mix64(i64 %fp)
   %h2_64 = lshr i64 %h, 57
   %h2 = trunc i64 %h2_64 to i8
-  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
-  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
+  %h2_ins = insertelement <32 x i8> poison, i8 %h2, i32 0
+  %h2_vec = shufflevector <32 x i8> %h2_ins, <32 x i8> poison, <32 x i32> zeroinitializer
   %g0 = and i64 %h, %gmask
   br label %probe_group
 
 probe_group:
   %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
   %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
-  %base = shl i64 %g, 4
+  %base = shl i64 %g, 5
   %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
-  %cvec = load <16 x i8>, ptr %gp, align 16
-  %eq_vec = icmp eq <16 x i8> %cvec, %h2_vec
-  %mmask0 = bitcast <16 x i1> %eq_vec to i16
-  %has_match = icmp ne i16 %mmask0, 0
+  %cvec = load <32 x i8>, ptr %gp, align 32
+  %eq_vec = icmp eq <32 x i8> %cvec, %h2_vec
+  %mmask0 = bitcast <32 x i1> %eq_vec to i32
+  %has_match = icmp ne i32 %mmask0, 0
   br i1 %has_match, label %match_loop, label %check_empty
 
 match_loop:
-  %mmask = phi i16 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
-  %tz = call i16 @llvm.cttz.i16(i16 %mmask, i1 true)
-  %tz64 = zext i16 %tz to i64
+  %mmask = phi i32 [ %mmask0, %probe_group ], [ %mmask_next, %match_next ]
+  %tz = call i32 @llvm.cttz.i32(i32 %mmask, i1 true)
+  %tz64 = zext i32 %tz to i64
   %slot = or i64 %base, %tz64
   %kp = getelementptr inbounds i64, ptr %tbl, i64 %slot
   %cur = load i64, ptr %kp, align 8
@@ -924,15 +959,15 @@ match_loop:
   br i1 %eq, label %loop_next, label %match_next
 
 match_next:
-  %mm1 = sub i16 %mmask, 1
-  %mmask_next = and i16 %mmask, %mm1
-  %more_m = icmp ne i16 %mmask_next, 0
+  %mm1 = sub i32 %mmask, 1
+  %mmask_next = and i32 %mmask, %mm1
+  %more_m = icmp ne i32 %mmask_next, 0
   br i1 %more_m, label %match_loop, label %check_empty
 
 check_empty:
-  %empty_vec = icmp slt <16 x i8> %cvec, zeroinitializer
-  %emask = bitcast <16 x i1> %empty_vec to i16
-  %has_empty = icmp ne i16 %emask, 0
+  %empty_vec = icmp slt <32 x i8> %cvec, zeroinitializer
+  %emask = bitcast <32 x i1> %empty_vec to i32
+  %has_empty = icmp ne i32 %emask, 0
   br i1 %has_empty, label %insert_new, label %next_group
 
 next_group:
@@ -942,8 +977,8 @@ next_group:
   br label %probe_group
 
 insert_new:
-  %ez = call i16 @llvm.cttz.i16(i16 %emask, i1 true)
-  %ez64 = zext i16 %ez to i64
+  %ez = call i32 @llvm.cttz.i32(i32 %emask, i1 true)
+  %ez64 = zext i32 %ez to i64
   %eslot = or i64 %base, %ez64
   %ekp = getelementptr inbounds i64, ptr %tbl, i64 %eslot
   %ecp = getelementptr inbounds i8, ptr %ctrl, i64 %eslot
