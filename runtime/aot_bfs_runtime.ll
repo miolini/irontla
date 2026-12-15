@@ -17,6 +17,7 @@
 ; Spec-provided externals
 @AOT_STATE_BYTES    = external constant i64
 @AOT_CHECK_DEADLOCK = external constant i32
+@AOT_HAS_SYMMETRY   = external constant i32
 declare void @aot_emit_init(ptr %ctx)
 declare void @aot_expand_state(ptr %cur, ptr %ctx)
 declare i64  @aot_hash_state(ptr %st)
@@ -1979,6 +1980,46 @@ done:
   ret void
 }
 
+; Independent second 64-bit hash for --fp128 (fp_mode=5, 128-bit collision-free fingerprints):
+; Uses orthogonal SplitMix64/XXH3 primes over state bytes (or deterministic fp_lo mix under SYMMETRY).
+define internal i64 @aot_hash_state_hi(ptr %st, i64 %sb, i64 %fp_lo) alwaysinline {
+entry:
+  %hsym = load i32, ptr @AOT_HAS_SYMMETRY, align 4
+  %is_sym = icmp ne i32 %hsym, 0
+  br i1 %is_sym, label %sym_mix, label %raw_init
+sym_mix:
+  %sx0 = xor i64 %fp_lo, -7046029254386353131
+  %sx1 = mul i64 %sx0, -4658895280553007687
+  %sx2 = lshr i64 %sx1, 27
+  %sx3 = xor i64 %sx1, %sx2
+  %sx4 = mul i64 %sx3, -7723592293110705685
+  %sx5 = lshr i64 %sx4, 31
+  %sres = xor i64 %sx4, %sx5
+  ret i64 %sres
+raw_init:
+  %nw = lshr i64 %sb, 3
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %raw_init ], [ %i1, %body ]
+  %h = phi i64 [ -6682652639759202337, %raw_init ], [ %h3, %body ]
+  %d = icmp sge i64 %i, %nw
+  br i1 %d, label %fin, label %body
+body:
+  %wp = getelementptr inbounds i64, ptr %st, i64 %i
+  %wv = load i64, ptr %wp, align 1
+  %h0 = xor i64 %h, %wv
+  %h1 = mul i64 %h0, -4658895280553007687
+  %h2 = lshr i64 %h1, 30
+  %h3 = xor i64 %h1, %h2
+  %i1 = add i64 %i, 1
+  br label %loop
+fin:
+  %f0 = mul i64 %h, -7723592293110705685
+  %f1 = lshr i64 %f0, 31
+  %f2 = xor i64 %f0, %f1
+  ret i64 %f2
+}
+
 ; -----------------------------------------------------------------------------
 ; @aot_bfs_drain_cands(ptr %ctx):
 ; 2-Pass Software-Prefetched Batched Probing (Item #5 MLP) over up to 32 L1
@@ -2070,7 +2111,13 @@ pf_addr:
     i32 1, label %pf_4
     i32 2, label %pf_2
     i32 3, label %pf_64
+    i32 5, label %pf_16
   ]
+pf_16:
+  %po16 = shl i64 %pslot, 4
+  %pa16 = getelementptr inbounds i8, ptr %ptbl, i64 %po16
+  call void @llvm.prefetch.p0(ptr %pa16, i32 0, i32 1, i32 1)
+  br label %pf_next
 pf_8:
   %pa8 = getelementptr inbounds i64, ptr %ptbl, i64 %pslot
   call void @llvm.prefetch.p0(ptr %pa8, i32 0, i32 1, i32 1)
@@ -2136,7 +2183,60 @@ mode_disp:
     i32 1, label %cprobe32_init
     i32 2, label %cprobe16_init
     i32 3, label %cprobe24_call
+    i32 5, label %probe128_init
   ]
+
+; Lock-free 128-bit open-addressing probe (fp_mode=5, 16 B/slot = {i64 lo, i64 hi}):
+; Protocol uses only 64-bit atomics (0 libatomic across all 6 targets!):
+;   lo == 0: empty, lo == 1: claimed/publishing, lo >= 2: published (hi visible before release store).
+probe128_init:
+  %fp_lo_bad = icmp ule i64 %fp, 1
+  %fp_lo = select i1 %fp_lo_bad, i64 2, i64 %fp
+  %fp_hi128 = call i64 @aot_hash_state_hi(ptr %nxt_st, i64 %sb, i64 %fp)
+  br label %probe128
+
+probe128:
+  %s128 = phi i64 [ %slot0, %probe128_init ], [ %s128, %p128_spin ], [ %s128, %p128_retry ], [ %s128_next, %p128_step ]
+  %pr128 = phi i32 [ 0, %probe128_init ], [ %pr128, %p128_spin ], [ %pr128, %p128_retry ], [ %pr128_1, %p128_step ]
+  %s128_idx = shl i64 %s128, 1
+  %sp128_lo = getelementptr inbounds i64, ptr %tbl, i64 %s128_idx
+  %cur128_lo = load atomic i64, ptr %sp128_lo acquire, align 8
+  %is_pub128 = icmp eq i64 %cur128_lo, 1
+  br i1 %is_pub128, label %p128_spin, label %p128_chk_hit
+p128_spin:
+  br label %probe128
+p128_chk_hit:
+  %hit128_lo = icmp eq i64 %cur128_lo, %fp_lo
+  br i1 %hit128_lo, label %p128_chk_hi, label %p128_chk_emp
+p128_chk_hi:
+  %s128_hi_i = or i64 %s128_idx, 1
+  %sp128_hi = getelementptr inbounds i64, ptr %tbl, i64 %s128_hi_i
+  %cur128_hi = load i64, ptr %sp128_hi, align 8
+  %hit128 = icmp eq i64 %cur128_hi, %fp_hi128
+  br i1 %hit128, label %cand_next, label %p128_next
+p128_chk_emp:
+  %is_emp128 = icmp eq i64 %cur128_lo, 0
+  br i1 %is_emp128, label %p128_cas, label %p128_next
+p128_cas:
+  %r128 = cmpxchg ptr %sp128_lo, i64 0, i64 1 acq_rel acquire, align 8
+  %ok128 = extractvalue { i64, i1 } %r128, 1
+  br i1 %ok128, label %p128_publish, label %p128_retry
+p128_retry:
+  br label %probe128
+p128_publish:
+  %s128_hi_w = or i64 %s128_idx, 1
+  %sp128_hi_w = getelementptr inbounds i64, ptr %tbl, i64 %s128_hi_w
+  store i64 %fp_hi128, ptr %sp128_hi_w, align 8
+  store atomic i64 %fp_lo, ptr %sp128_lo release, align 8
+  br label %is_new
+p128_next:
+  %pr128_1 = add i32 %pr128, 1
+  %ovf128 = icmp uge i32 %pr128_1, 65536
+  br i1 %ovf128, label %fp_ovf, label %p128_step
+p128_step:
+  %s128_a = add i64 %s128, 1
+  %s128_next = and i64 %s128_a, %mask
+  br label %probe128
 
 cprobe24_call:
   %rc24 = call i32 @aot_probe_24bit(ptr %tbl, i64 %mask, i64 %fp)
@@ -6431,8 +6531,9 @@ args_done:
   %spill_dir = select i1 %has_spc1, ptr %sp_c1, ptr %rcv_dir
   %keep_ex = zext i1 %has_rcv to i32
 
-  ; Resolve fp_mode: 4=disk-dedup, 3=24-bit bucket, 2=16-bit, 1=32-bit, 0=64-bit
+  ; Resolve fp_mode: 5=128-bit, 4=disk-dedup, 3=24-bit bucket, 2=16-bit, 1=32-bit, 0=64-bit
   %is_dd_mode = icmp ne ptr %dd_dir, null
+  %is_128 = icmp eq i32 %cb_raw, 128
   %is_24 = icmp eq i32 %cb_raw, 24
   %is_16 = icmp eq i32 %cb_raw, 16
   %is_32 = icmp eq i32 %cb_raw, 32
@@ -6441,13 +6542,16 @@ args_done:
   %fm_b = select i1 %is_32, i32 1, i32 %fm_a
   %fm_c = select i1 %is_16, i32 2, i32 %fm_b
   %fm_d = select i1 %is_24, i32 3, i32 %fm_c
-  %fp_mode = select i1 %is_dd_mode, i32 4, i32 %fm_d
+  %fm_e = select i1 %is_128, i32 5, i32 %fm_d
+  %fp_mode = select i1 %is_dd_mode, i32 4, i32 %fm_e
 
   ; Determine slot size in bytes for auto-adaptive fp_bits calculation
   %ssz_a = select i1 %is_16, i64 2, i64 8
   %ssz_b = select i1 %is_24, i64 4, i64 %ssz_a
   %is_fm1 = icmp eq i32 %fp_mode, 1
-  %slot_sz_est = select i1 %is_fm1, i64 4, i64 %ssz_b
+  %ssz_c = select i1 %is_fm1, i64 4, i64 %ssz_b
+  %is_fm5 = icmp eq i32 %fp_mode, 5
+  %slot_sz_est = select i1 %is_fm5, i64 16, i64 %ssz_c
 
   ; Auto-compute largest fp_bits (20..35) fitting within 50% of host RAM when --fp-bits omitted
   %fpb_set = icmp sgt i32 %fpb_raw, 0
@@ -6580,6 +6684,7 @@ chk_alloc_fixed:
 alloc_fixed_fp:
   %fcap_tot = shl i64 1, %fpb_u64
   ; For 24-bit cache-line bucketed mode (fp_mode=3): 20 slots per 64B bucket -> num_buckets = fcap_tot / 16 (power of 2!)
+  %is_m5 = icmp eq i32 %fp_mode, 5
   %is_m3 = icmp eq i32 %fp_mode, 3
   %is_m2 = icmp eq i32 %fp_mode, 2
   %is_m1 = icmp eq i32 %fp_mode, 1
@@ -6588,7 +6693,8 @@ alloc_fixed_fp:
   %eff_cap_sh = udiv i64 %eff_cap_tot, %nsh64
   %es1 = select i1 %is_m1, i64 4, i64 8
   %es2 = select i1 %is_m2, i64 2, i64 %es1
-  %entry_bytes = select i1 %is_m3, i64 64, i64 %es2
+  %es3 = select i1 %is_m5, i64 16, i64 %es2
+  %entry_bytes = select i1 %is_m3, i64 64, i64 %es3
   %shard_bytes = mul i64 %eff_cap_sh, %entry_bytes
   %is_multi_sh = icmp sgt i32 %num_shards, 1
   br i1 %is_multi_sh, label %alloc_shards, label %alloc_single_fix

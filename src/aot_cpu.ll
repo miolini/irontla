@@ -6691,6 +6691,7 @@ ag_dyn:
 @.s_decl_dm = private unnamed_addr constant [44 x i8]  c"declare void @aot_set_dirty_mask(ptr, i64)\0A\00"
 @.s_mod_hdr = private unnamed_addr constant [280 x i8] c"; IronTLA AOT-Compiled Native CPU Model Checker\0A\0Adeclare void @aot_bfs_emit(ptr, ptr)\0Adeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\0Adeclare i64 @llvm.ctpop.i64(i64)\0Adeclare i64 @llvm.cttz.i64(i64, i1)\0Adeclare i64 @llvm.ctlz.i64(i64, i1)\0A\0A@AOT_STATE_BYTES = constant i64 \00"
 @.s_chk_dl  = private unnamed_addr constant [37 x i8]  c"\0A@AOT_CHECK_DEADLOCK = constant i32 \00"
+@.s_has_sym = private unnamed_addr constant [35 x i8]  c"\0A@AOT_HAS_SYMMETRY = constant i32 \00"
 @.s_init_g1 = private unnamed_addr constant [17 x i8]  c"@AOT_INIT_STATE_\00"
 @.s_init_g2 = private unnamed_addr constant [22 x i8]  c" = private constant [\00"
 @.s_init_g3 = private unnamed_addr constant [10 x i8]  c" x i8] c\22\00"
@@ -7463,6 +7464,10 @@ schema_done:
   %cdl = load i32, ptr %cdl_p, align 4
   %cdl64 = sext i32 %cdl to i64
   call void @ac_i64(ptr %cg, i64 %cdl64)
+  call void @ac_cstr(ptr %cg, ptr @.s_has_sym)
+  %hs_b = icmp sgt i64 %num_perms, 1
+  %hs_v = select i1 %hs_b, i64 1, i64 0
+  call void @ac_i64(ptr %cg, i64 %hs_v)
   call void @ac_nl(ptr %cg)
   call void @ac_nl(ptr %cg)
 
@@ -8068,7 +8073,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot4_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot5_\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"

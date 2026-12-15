@@ -1,6 +1,14 @@
 # IronTLA Progress
 
-Current version: `v0.17.3` (updated December 15, 2026).
+Current version: `v0.17.4` (updated December 15, 2026).
+
+## `v0.17.4` — Direction 3: 128-Bit Collision-Free Fingerprinting Mode (`--fp128`) (December 15, 2026)
+
+- Added `--fp128` (`fp_mode = 5`, 16 bytes/slot `{i64 lo, i64 hi}`) in 100% pure `no_std` LLVM IR (`src/main.ll`, `src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`):
+  - Emits `@AOT_HAS_SYMMETRY` in spec AOT IR and computes an independent second 64-bit hash `@aot_hash_state_hi` using orthogonal SplitMix64/XXH3 primes (with deterministic symmetry-preserving fallback when `SYMMETRY` is active).
+  - Implements a portable 2-word lock-free open-addressing protocol (`lo == 0` empty, `lo == 1` claimed/publishing, `lo >= 2` published via `release`/`acquire` 64-bit atomics — zero `libatomic` dependency across all 6 targets including RISC-V64 and Win64!), supporting auto-RAM slot sizing and multi-shard tables.
+  - Bumped AOT cache prefix to `/tmp/irontla_aot5_`.
+- **Verification:** `make check-version` (`v0.17.4`), `make verify-ir` (24/24), `make all-targets` (6/6 targets, 0 libc/libatomic symbols), `AtomicLog` `Singleton` `--fp128` (`1,554,534` distinct, exact parity), `AtomicLog` `Quorum65M` `--fp128` (`65,606,927` distinct, exact parity), `tests/verify.sh` (12/12).
 
 ## `v0.17.3` — Direction 2: Smart Auto-GPU Small-Spec Threshold (`2^20` Static State-Space Cutoff) (December 15, 2026)
 
