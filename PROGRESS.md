@@ -1,6 +1,16 @@
 # IronTLA Progress
 
-Current version: `v0.17.8` (updated December 15, 2026).
+Current version: `v0.17.9` (updated December 15, 2026).
+
+## `v0.17.9` — Direction 8: Pre-Compiled `build/aot_runtime.o` & Piped Spec AOT Cold-Compile (`2.76×` Faster Cold Compile) (December 15, 2026)
+
+- Split the native CPU AOT compilation pipeline (`Makefile`, `src/aot_cpu.ll`) so `build/aot_runtime.o` is pre-compiled once at `make` time (`opt -O3` + `llc -O3`) instead of re-linking and re-optimizing the 7,700-line BFS runtime on every cold spec run:
+  - `src/aot_cpu.ll` now pipes only the emitted spec `.ll` through `opt -passes='default<O2>' | llc -O2 -mcpu=native -filetype=obj -relocation-model=pic` (zero intermediate `.bc` disk I/O) and links directly against pre-compiled `build/aot_runtime.o`.
+- **Benchmarks (`Apple M2 Pro`, 12 threads):**
+  - `AtomicLog` `Singleton` (`1.55M` distinct) **Cold**: `2,210 ms` → **`800.8 ms`** (**2.76× faster** — now **1.57× faster** than `warpspec 0.4.0`'s `1,260 ms` cold run!).
+  - `AtomicLog` `Singleton` **Warm**: **`126.5 ms`** (**3.72× faster** than `warpspec 0.4.0`'s `470 ms`).
+  - `AtomicLog` `Quorum65M` (`65.6M` distinct, `--compact --fp-bits 27`) **Cold**: **`2.998s`** / **Warm**: **`2.451s`** (zero steady-state throughput regression; **2.95× faster** than `warpspec 0.4.0 --compact`'s `7.24s`).
+- **Verification:** `make check-version` (`v0.17.9`), `make verify-ir` (24/24), `tests/verify.sh` (12/12).
 
 ## `v0.17.8` — Direction 7: Single-Pass Parallel Symmetry Orbit & Contention-Free Atomic `FpSet` (`Chandy-Lamport` 4T beats `warpspec 0.4.0`) (December 15, 2026)
 

@@ -8249,19 +8249,12 @@ entry:
 @.s_fl_ckp   = private unnamed_addr constant [17 x i8] c"--checkpoint-dir\00"
 @.s_fl_rcv   = private unnamed_addr constant [14 x i8] c"--recover-dir\00"
 
-; Compile command fragments:
-; PATH="/opt/homebrew/opt/llvm/bin:$PATH" llvm-link <ll> build/aot_runtime.bc -o <base>.bc && opt -passes='default<O3>' <base>.bc -o <base>.opt.bc && llc -O3 -mcpu=native -filetype=obj -relocation-model=pic <base>.opt.bc -o <base>.o && clang -nostdlib -lSystem -e _start <base>.o -o <bin>
-@.s_cmd1 = private unnamed_addr constant [49 x i8] c"PATH=/opt/homebrew/opt/llvm/bin:$PATH llvm-link \00"
-@.s_cmd2 = private unnamed_addr constant [26 x i8] c" build/aot_runtime.bc -o \00"
-@.s_cmd3 = private unnamed_addr constant [62 x i8] c".bc && PATH=/opt/homebrew/opt/llvm/bin:$PATH opt -passes='def\00"
-@.s_cmd4b= private unnamed_addr constant [11 x i8] c"ault<O3>' \00"
-@.s_cmd5b= private unnamed_addr constant [8 x i8]  c".bc -o \00"
-@.s_cmd6 = private unnamed_addr constant [98 x i8] c".opt.bc && PATH=/opt/homebrew/opt/llvm/bin:$PATH llc -O3 -mcpu=native -filetype=obj -relocation-m\00"
-@.s_cmd7 = private unnamed_addr constant [10 x i8] c"odel=pic \00"
-@.s_cmd8 = private unnamed_addr constant [12 x i8] c".opt.bc -o \00"
-@.s_cmd9 = private unnamed_addr constant [11 x i8] c".o && { O=\00"
-@.s_cmd10= private unnamed_addr constant [7 x i8]  c".o; B=\00"
-@.s_cmd11= private unnamed_addr constant [219 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 -o \22$B\22; else ld.lld -e start \22$O\22 -o \22$B\22 || clang -nostdlib -static -e start \22$O\22 -o \22$B\22 || ld -e start \22$O\22 -o \22$B\22; fi; } 2>/dev/null\00"
+; Fast separate-compilation AOT pipeline: pre-compiled build/aot_runtime.o (O3) + piped spec opt -O2 | llc -O2
+@.s_cmd1 = private unnamed_addr constant [65 x i8]  c"PATH=/opt/homebrew/opt/llvm/bin:$PATH opt -passes='default<O2>' \00"
+@.s_cmd2 = private unnamed_addr constant [102 x i8] c" | PATH=/opt/homebrew/opt/llvm/bin:$PATH llc -O2 -mcpu=native -filetype=obj -relocation-model=pic -o \00"
+@.s_cmd9 = private unnamed_addr constant [11 x i8]  c".o && { O=\00"
+@.s_cmd10= private unnamed_addr constant [7 x i8]   c".o; B=\00"
+@.s_cmd11= private unnamed_addr constant [299 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 build/aot_runtime.o -o \22$B\22; else ld.lld -e start \22$O\22 build/aot_runtime.o -o \22$B\22 || clang -nostdlib -static -e start \22$O\22 build/aot_runtime.o -o \22$B\22 || ld -e start \22$O\22 build/aot_runtime.o -o \22$B\22; fi; } 2>/dev/null\00"
 
 define internal i64 @ac_fnv1a_bytes(ptr %data, i64 %len) {
 entry:
@@ -8414,25 +8407,15 @@ do_compile:
   ; Build shell compile command in %Buf
   %cbuf = alloca %Buf, align 8
   call i32 @buf_init(ptr %cbuf, i64 1024)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd1, i64 48)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd1, i64 64)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %tmp_ll, i64 21)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd2, i64 25)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd3, i64 61)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd4b, i64 10)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd5b, i64 7)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd6, i64 97)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd7, i64 9)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd8, i64 11)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd2, i64 101)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd9, i64 10)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 6)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %binp, i64 37)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 219) ; includes NUL
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 299) ; includes NUL
 
   %cmd_p = load ptr, ptr %cbuf, align 8
   %envp = call ptr @sys_get_envp()
