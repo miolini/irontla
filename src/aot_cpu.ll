@@ -6696,9 +6696,9 @@ ag_dyn:
 @.s_didx1   = private unnamed_addr constant [61 x i8]  c"define i64 @aot_dense_index(ptr %cur) alwaysinline {\0Aentry:\0A\00"
 @.s_didx_m1 = private unnamed_addr constant [17 x i8]  c"  ret i64 -1\0A}\0A\0A\00"
 @.s_didx_oob = private unnamed_addr constant [25 x i8] c"dense_oob:\0A  ret i64 -1\0A\00"
-@.s_didx_cmp = private unnamed_addr constant [15 x i8] c"icmp uge i64 %\00"
-@.s_didx_br1 = private unnamed_addr constant [11 x i8] c"  br i1 %r\00"
-@.s_didx_br2 = private unnamed_addr constant [29 x i8] c", label %dense_oob, label %d_\00"
+@.s_didx_cmp = private unnamed_addr constant [14 x i8] c"icmp uge i64 \00"
+@.s_didx_br1 = private unnamed_addr constant [9 x i8]  c"  br i1 \00"
+@.s_didx_br2 = private unnamed_addr constant [30 x i8] c", label %dense_oob, label %d_\00"
 @.s_didx_lbl = private unnamed_addr constant [3 x i8]  c"d_\00"
 @.s_colon_nl = private unnamed_addr constant [3 x i8]  c":\0A\00"
 @.s_init_g1 = private unnamed_addr constant [17 x i8]  c"@AOT_INIT_STATE_\00"
@@ -7524,7 +7524,7 @@ dc_step:
 dc_zero:
   br label %dc_done
 dc_done:
-  %dense_cap = phi i64 [ %dc_prod, %dc_loop ], [ 0, %schema_done ], [ 0, %dc_zero ]
+  %dense_cap = phi i64 [ %dc_prod, %dc_loop ], [ 0, %dc_zero ]
   call void @ac_cstr(ptr %cg, ptr @.s_dcap)
   call void @ac_i64(ptr %cg, i64 %dense_cap)
   call void @ac_nl(ptr %cg)
@@ -7535,7 +7535,7 @@ dc_done:
   br label %is_loop
 
 is_loop:
-  %isi = phi i64 [ 0, %schema_done ], [ %isi1, %is_next ]
+  %isi = phi i64 [ 0, %dc_done ], [ %isi1, %is_next ]
   %isd = icmp sge i64 %isi, %il_len
   br i1 %isd, label %emit_init_fn, label %is_body
 
@@ -7695,7 +7695,7 @@ hs_ret_only:
   call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
   call void @ac_reg(ptr %cg, i64 %r_min0)
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
-  br label %emit_invs
+  br label %emit_dense_idx
 
 emit_sym_perms:
   %r_ptmp = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %state_bytes)
@@ -7774,8 +7774,9 @@ sp_pdone:
   call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
   call void @ac_reg(ptr %cg, i64 %r_min)
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
-  br label %emit_invs
+  br label %emit_dense_idx
 
+emit_dense_idx:
   ; 6. Emit @aot_dense_index(ptr %cur) -> i64 (bijective mixed-radix rank, or -1 if OOB / disabled)
   call void @ac_cstr(ptr %cg, ptr @.s_didx1)
   %di_en = icmp sgt i64 %dense_cap, 0
@@ -7821,13 +7822,12 @@ di_body:
   call void @ac_reg(ptr %cg, i64 %r_oob)
   call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
   call void @ac_cstr(ptr %cg, ptr @.s_didx_cmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_r_pfx)
-  call void @ac_i64(ptr %cg, i64 %r_dd)
+  call void @ac_reg(ptr %cg, i64 %r_dd)
   call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
   call void @ac_i64(ptr %cg, i64 %di_sp)
   call void @ac_nl(ptr %cg)
   call void @ac_cstr(ptr %cg, ptr @.s_didx_br1)
-  call void @ac_i64(ptr %cg, i64 %r_oob)
+  call void @ac_reg(ptr %cg, i64 %r_oob)
   call void @ac_cstr(ptr %cg, ptr @.s_didx_br2)
   call void @ac_i64(ptr %cg, i64 %dii)
   call void @ac_nl(ptr %cg)
@@ -7848,6 +7848,7 @@ di_ret:
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
   br label %di_end
 di_end:
+  br label %emit_invs
 
 emit_invs:
   ; 6. Emit invariant name globals + @aot_inv_name + @aot_check_invariants
@@ -9140,79 +9141,6 @@ sym_ret:
 
   ; 3. Emit @aot_check_invs_gpu(%scratch, %cur: i64) -> i64 (if ninvs > 0)
   br i1 %has_inv_b, label %emit_invs, label %emit_emit_fn
-
-  ; 6. Emit @aot_dense_index(ptr %cur) -> i64 (bijective mixed-radix rank, or -1 if OOB / disabled)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx1)
-  %di_en = icmp sgt i64 %dense_cap, 0
-  br i1 %di_en, label %di_init, label %di_disabled
-di_disabled:
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_m1)
-  br label %di_end
-di_init:
-  %r_dacc0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
-  br label %di_loop
-di_loop:
-  %dii = phi i64 [ 0, %di_init ], [ %dii1, %di_step ]
-  %r_dacc = phi i64 [ %r_dacc0, %di_init ], [ %r_dacc1, %di_step ]
-  %did = icmp sge i64 %dii, %nv64
-  br i1 %did, label %di_ret, label %di_body
-di_body:
-  %di_vtp = getelementptr inbounds ptr, ptr %vt, i64 %dii
-  %di_vty = load ptr, ptr %di_vtp, align 8
-  %di_vop = getelementptr inbounds i64, ptr %vo, i64 %dii
-  %di_off = load i64, ptr %di_vop, align 8
-  %di_kp  = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 0
-  %di_k   = load i32, ptr %di_kp, align 4
-  %di_is2 = icmp eq i32 %di_k, 2
-  %di_is3 = icmp eq i32 %di_k, 3
-  %di_lop = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 3
-  %di_hip = getelementptr inbounds %AotType, ptr %di_vty, i32 0, i32 4
-  %di_lo0 = load i64, ptr %di_lop, align 8
-  %di_hi0 = load i64, ptr %di_hip, align 8
-  %di_nmp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 12
-  %di_nm32 = load i32, ptr %di_nmp, align 4
-  %di_nm = sext i32 %di_nm32 to i64
-  %di_lo_a = select i1 %di_is2, i64 0, i64 %di_lo0
-  %di_lo   = select i1 %di_is3, i64 0, i64 %di_lo_a
-  %di_s1   = sub i64 %di_hi0, %di_lo0
-  %di_sp1  = add i64 %di_s1, 1
-  %di_sp_a = select i1 %di_is2, i64 2, i64 %di_sp1
-  %di_sp   = select i1 %di_is3, i64 %di_nm, i64 %di_sp_a
-  %r_dp = call i64 @ac_emit_gep_off(ptr %cg, i64 -1, i64 %di_off)
-  %r_dv = call i64 @ac_emit_load_scalar(ptr %cg, ptr %di_vty, i64 %r_dp)
-  %r_dd = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_sub, i64 %r_dv, i64 %di_lo)
-  %r_oob = call i64 @ac_new_reg(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
-  call void @ac_reg(ptr %cg, i64 %r_oob)
-  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_cmp)
-  call void @ac_cstr(ptr %cg, ptr @.s_r_pfx)
-  call void @ac_i64(ptr %cg, i64 %r_dd)
-  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
-  call void @ac_i64(ptr %cg, i64 %di_sp)
-  call void @ac_nl(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_br1)
-  call void @ac_i64(ptr %cg, i64 %r_oob)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_br2)
-  call void @ac_i64(ptr %cg, i64 %dii)
-  call void @ac_nl(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_lbl)
-  call void @ac_i64(ptr %cg, i64 %dii)
-  call void @ac_cstr(ptr %cg, ptr @.s_colon_nl)
-  %r_dmul = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %r_dacc, i64 %di_sp)
-  %r_dacc1 = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %r_dmul, i64 %r_dd)
-  br label %di_step
-di_step:
-  %dii1 = add i64 %dii, 1
-  br label %di_loop
-di_ret:
-  call void @ac_cstr(ptr %cg, ptr @.s_h_ret)
-  call void @ac_reg(ptr %cg, i64 %r_dacc)
-  call void @ac_nl(ptr %cg)
-  call void @ac_cstr(ptr %cg, ptr @.s_didx_oob)
-  call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
-  br label %di_end
-di_end:
 
 emit_invs:
   %p_cr = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 14

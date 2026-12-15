@@ -6530,7 +6530,7 @@ arg_skip:
   br label %arg_cont
 
 arg_cont:
-  %ai_next = phi i32 [ %ai_w1, %w_auto ], [ %ai_w2, %w_num ], [ %ai_dl, %do_dl ], [ %ai_d, %read_d ], [ %ai_cmp, %do_cmp ], [ %ai_fpb, %read_fpb ], [ %ai_spl, %read_spl ], [ %ai_cb, %read_cb ], [ %ai_shd, %read_shd ], [ %ai_cmb, %read_cmb ], [ %ai_dd, %read_dd ], [ %ai_ckp, %read_ckp ], [ %ai_rcv, %read_rcv ], [ %ai_mram, %read_mram ], [ %ai_cfr, %do_cfr ], [ %ai_gexp, %read_gexp ], [ %ai_sk, %arg_skip ]
+  %ai_next = phi i32 [ %ai_w1, %w_auto ], [ %ai_w2, %w_num ], [ %ai_dl, %do_dl ], [ %ai_d, %read_d ], [ %ai_cmp, %do_cmp ], [ %ai_ndb, %do_ndb ], [ %ai_fpb, %read_fpb ], [ %ai_spl, %read_spl ], [ %ai_cb, %read_cb ], [ %ai_shd, %read_shd ], [ %ai_cmb, %read_cmb ], [ %ai_dd, %read_dd ], [ %ai_ckp, %read_ckp ], [ %ai_rcv, %read_rcv ], [ %ai_mram, %read_mram ], [ %ai_cfr, %do_cfr ], [ %ai_gexp, %read_gexp ], [ %ai_sk, %arg_skip ]
   br label %arg_loop
 
 args_done:
