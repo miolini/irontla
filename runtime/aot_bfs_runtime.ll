@@ -19,6 +19,8 @@
 @AOT_CHECK_DEADLOCK = external constant i32
 @AOT_HAS_SYMMETRY   = external constant i32
 @AOT_DENSE_CAP      = external constant i64
+@AOT_INIT_COUNT     = external constant i64
+@AOT_INIT_STATES    = external constant [0 x i8]
 declare void @aot_emit_init(ptr %ctx)
 declare void @aot_expand_state(ptr %cur, ptr %ctx)
 declare i64  @aot_hash_state(ptr %st)
@@ -5032,6 +5034,110 @@ ret_end:
 }
 
 ; -----------------------------------------------------------------------------
+; @aot_worker_init(ptr %ctrl, ptr %lbuf): parallel initial-state emission (cmd=9)
+; Steals 256-state chunks from @AOT_INIT_STATES via p_rcur, emits each via
+; @aot_bfs_emit (checking invariants, deduping, buffering into frontier A),
+; flushes, and atomically accumulates total_gen / total_dist.
+; -----------------------------------------------------------------------------
+define internal void @aot_worker_init(ptr %ctrl, ptr %lbuf) {
+entry:
+  %sb = load i64, ptr @AOT_STATE_BYTES, align 8
+  %ninit = load i64, ptr @AOT_INIT_COUNT, align 8
+  %p_fmsk = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
+  %fmsk = load i64, ptr %p_fmsk, align 8
+  %p_fm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 18
+  %fm = load i32, ptr %p_fm, align 4
+  %p_shm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 19
+  %shm = load i32, ptr %p_shm, align 4
+  %fpa = load ptr, ptr @g_fp_a, align 8
+  %fra = load ptr, ptr @g_front_a, align 8
+
+  %cfps = alloca [64 x i64], align 16
+  %cdms = alloca [64 x i64], align 16
+  %csts_b = mul i64 64, %sb
+  %csts = alloca i8, i64 %csts_b, align 16
+  %ctx = alloca %AotCtx, align 8
+  %c0 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
+  store ptr %ctrl, ptr %c0, align 8
+  %c1 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 1
+  store ptr %fpa, ptr %c1, align 8
+  %c2 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 2
+  store i64 %fmsk, ptr %c2, align 8
+  %c3 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 3
+  store ptr %fra, ptr %c3, align 8
+  %c4 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 4
+  store ptr %lbuf, ptr %c4, align 8
+  %c5 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 5
+  store i64 0, ptr %c5, align 8
+  %c6 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 6
+  store i64 0, ptr %c6, align 8
+  %c7 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 7
+  store i64 0, ptr %c7, align 8
+  %c8 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 8
+  store i64 %sb, ptr %c8, align 8
+  %c10 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 10
+  store i32 %fm, ptr %c10, align 4
+  %c11 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 11
+  store ptr %cfps, ptr %c11, align 8
+  %c12 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 12
+  store ptr %cdms, ptr %c12, align 8
+  %c13 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 13
+  store ptr %csts, ptr %c13, align 8
+  %c14 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 14
+  store i64 0, ptr %c14, align 8
+  %c15 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 15
+  store i64 -1, ptr %c15, align 8
+  %c16 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 16
+  store i32 %shm, ptr %c16, align 4
+  %c18 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 18
+  store ptr null, ptr %c18, align 8
+  %c19 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 19
+  store ptr null, ptr %c19, align 8
+
+  %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
+  br label %steal
+
+steal:
+  %ec = load atomic i32, ptr %p_ec monotonic, align 4
+  %has_err = icmp ne i32 %ec, 0
+  br i1 %has_err, label %done, label %take_chunk
+
+take_chunk:
+  %start = atomicrmw add ptr %p_rcur, i64 256 monotonic, align 8
+  %at_end = icmp sge i64 %start, %ninit
+  br i1 %at_end, label %done, label %calc_end
+
+calc_end:
+  %end_raw = add i64 %start, 256
+  %ovf = icmp sgt i64 %end_raw, %ninit
+  %end = select i1 %ovf, i64 %ninit, i64 %end_raw
+  br label %loop
+
+loop:
+  %i = phi i64 [ %start, %calc_end ], [ %i1, %body ]
+  %ldone = icmp sge i64 %i, %end
+  br i1 %ldone, label %steal, label %body
+
+body:
+  %off = mul i64 %i, %sb
+  %sp = getelementptr inbounds i8, ptr @AOT_INIT_STATES, i64 %off
+  call void @aot_bfs_emit(ptr %ctx, ptr %sp)
+  %i1 = add i64 %i, 1
+  br label %loop
+
+done:
+  call void @aot_bfs_flush(ptr %ctx)
+  %lg = load i64, ptr %c6, align 8
+  %ld = load i64, ptr %c7, align 8
+  %p_tg = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 7
+  %p_td = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 8
+  atomicrmw add ptr %p_tg, i64 %lg monotonic, align 8
+  atomicrmw add ptr %p_td, i64 %ld monotonic, align 8
+  ret void
+}
+
+; -----------------------------------------------------------------------------
 ; @aot_child_loop(ptr %ctrl, ptr %lbuf, i32 %wid): persistent forked worker loop
 ; -----------------------------------------------------------------------------
 define internal void @aot_child_loop(ptr %ctrl, ptr %lbuf, i32 %wid) noreturn {
@@ -5128,7 +5234,7 @@ run_ging:
 
 chk_ovl:
   %is_ovl = icmp eq i32 %cmd, 8
-  br i1 %is_ovl, label %run_ovl, label %do_exit
+  br i1 %is_ovl, label %run_ovl, label %chk_init
 
 run_ovl:
   ; Overlapped Pipelined Wave:
@@ -5143,6 +5249,14 @@ ovl_ghelp:
 ovl_merge:
   call void @aot_worker_dd_merge(ptr %ctrl)
   call void @aot_worker_expand(ptr %ctrl, ptr %lbuf)
+  br label %signal_done
+
+chk_init:
+  %is_init_cmd = icmp eq i32 %cmd, 9
+  br i1 %is_init_cmd, label %run_init, label %do_exit
+
+run_init:
+  call void @aot_worker_init(ptr %ctrl, ptr %lbuf)
   br label %signal_done
 
 signal_done:
@@ -5180,6 +5294,7 @@ single_run:
     i32 5, label %s_creh
     i32 6, label %s_bsort
     i32 7, label %s_ging
+    i32 9, label %s_init
   ]
 s_exp:
   %sp_fm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 18
@@ -5214,6 +5329,9 @@ s_bsort:
 s_ging:
   call void @aot_worker_gpu_ingest(ptr %ctrl)
   ret void
+s_init:
+  call void @aot_worker_init(ptr %ctrl, ptr %lbuf)
+  ret void
 
 par_start:
   %p_ep   = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 9
@@ -5238,6 +5356,7 @@ par_start:
     i32 6, label %p_bsort
     i32 7, label %p_ging
     i32 8, label %p_ovl
+    i32 9, label %p_init
   ]
 p_exp:
   ; Heterogeneous 9-CPU + (3-core ingest + 19-core GPU) simultaneous co-execution!
@@ -5278,6 +5397,9 @@ p_ovl:
   ; then immediately helps finish any remaining merge partitions of cand[mslot]!
   call void @aot_worker_gpu_feeder(ptr %ctrl, ptr %lbuf)
   call void @aot_worker_dd_merge(ptr %ctrl)
+  br label %p_barrier
+p_init:
+  call void @aot_worker_init(ptr %ctrl, ptr %lbuf)
   br label %p_barrier
 
 p_barrier:
@@ -6883,13 +7005,51 @@ after_cfr_init:
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
   %start_depth_p = alloca i64, align 8
   store i64 1, ptr %start_depth_p, align 8
+  %pids = alloca [128 x i32], align 4
+  %w_spawned_p = alloca i1, align 1
+  store i1 false, ptr %w_spawned_p, align 1
 
   ; If --recover-dir is set, try restoring checkpoint metadata & skip @aot_emit_init!
-  br i1 %has_rcv, label %try_recover, label %do_init_states
+  br i1 %has_rcv, label %try_recover, label %chk_par_init
 
 try_recover:
   %rcv_ok = call i1 @aot_ckpt_load(ptr %rcv_dir, ptr %ctrl, ptr %start_depth_p, i64 %sb)
-  br i1 %rcv_ok, label %spawn_workers, label %do_init_states
+  br i1 %rcv_ok, label %spawn_workers, label %chk_par_init
+
+chk_par_init:
+  ; Parallel multi-core Init when !is_dd_mode, nw > 1, AOT_INIT_COUNT >= 512, and table fits 2x init states
+  %ninit_chk = load i64, ptr @AOT_INIT_COUNT, align 8
+  %pi_not_dd = xor i1 %is_dd_mode, true
+  %pi_multi = icmp sgt i32 %nw, 1
+  %pi_big = icmp sge i64 %ninit_chk, 512
+  %pi_is_dense = icmp eq i32 %fp_mode, 6
+  %pi_n2 = shl i64 %ninit_chk, 1
+  %pi_fits_cap = icmp ult i64 %pi_n2, %init_cap
+  %pi_fits = or i1 %pi_is_dense, %pi_fits_cap
+  %pi_c1 = and i1 %pi_not_dd, %pi_multi
+  %pi_c2 = and i1 %pi_big, %pi_fits
+  %use_par_init = and i1 %pi_c1, %pi_c2
+  br i1 %use_par_init, label %par_init_states, label %do_init_states
+
+par_init_states:
+  %p_fc_pi = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 23
+  %fc_pi = load i32, ptr %p_fc_pi, align 4
+  %fc_pi_on = icmp ne i32 %fc_pi, 0
+  br i1 %fc_pi_on, label %set_afr_pi1, label %run_par_init
+set_afr_pi1:
+  store i32 1, ptr %p_afr, align 4
+  br label %run_par_init
+run_par_init:
+  %p_rcur_pi = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
+  store i64 0, ptr %p_rcur_pi, align 8
+  store i64 0, ptr %p_tgen, align 8
+  store i64 0, ptr %p_tdist, align 8
+  store i64 0, ptr %p_nlen, align 8
+  call void @aot_spawn_workers(ptr %ctrl, ptr %lbuf, ptr %pids, i32 %nw)
+  store i1 true, ptr %w_spawned_p, align 1
+  call void @aot_dispatch_epoch(ptr %ctrl, i32 9, ptr %lbuf)
+  store i32 0, ptr %p_afr, align 4
+  br label %init_finish
 
 do_init_states:
   %icfps = alloca [64 x i64], align 16
@@ -6980,17 +7140,28 @@ init_finish:
   ; Check if initial state violated invariant
   %ec0 = load i32, ptr %p_ec, align 4
   %err0 = icmp ne i32 %ec0, 0
-  br i1 %err0, label %report_only, label %spawn_workers
+  br i1 %err0, label %init_err_stop, label %spawn_workers
+
+init_err_stop:
+  %ws_err = load i1, ptr %w_spawned_p, align 1
+  br i1 %ws_err, label %init_err_kill, label %report_only
+init_err_kill:
+  call void @aot_stop_workers(ptr %ctrl, ptr %pids, i32 %nw)
+  br label %report_only
 
 spawn_workers:
+  %ws_already = load i1, ptr %w_spawned_p, align 1
+  br i1 %ws_already, label %bfs_start, label %spawn_workers_new
+
+spawn_workers_new:
   br i1 %is_dd_mode, label %start_gexp_init, label %do_spawn_w
 start_gexp_init:
   %gm_init = load ptr, ptr @g_gpu_mlir, align 8
   call void @aot_gpu_daemon_start(ptr %gm_init)
   br label %do_spawn_w
 do_spawn_w:
-  %pids = alloca [128 x i32], align 4
   call void @aot_spawn_workers(ptr %ctrl, ptr %lbuf, ptr %pids, i32 %nw)
+  store i1 true, ptr %w_spawned_p, align 1
   br label %bfs_start
 
 bfs_start:

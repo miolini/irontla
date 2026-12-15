@@ -1,6 +1,14 @@
 # IronTLA Progress
 
-Current version: `v0.17.6` (updated December 15, 2026).
+Current version: `v0.17.7` (updated December 15, 2026).
+
+## `v0.17.7` — Direction 6: Contiguous Initial-State Table & Parallel Multi-Core `Init` Generation (December 15, 2026)
+
+- Upgraded native CPU AOT initial-state emission in 100% pure `no_std` LLVM IR (`src/aot_cpu.ll`, `runtime/aot_bfs_runtime.ll`):
+  - Replaced `K` separate `@AOT_INIT_STATE_0..K` globals and `K` unrolled `@aot_bfs_emit` calls in `src/aot_cpu.ll` with a single `@AOT_INIT_COUNT`, a single contiguous packed `@AOT_INIT_STATES` byte array, and a compact loop in `@aot_emit_init`, keeping emitted spec IR small even for specs with tens of thousands of initial states.
+  - Added `@aot_worker_init` (`cmd = 9`) to `runtime/aot_bfs_runtime.ll`: when `nw > 1`, `!is_dd_mode`, and `@AOT_INIT_COUNT >= 512`, IronTLA spawns the worker pool up front and parallelizes initial-state invariant checking, deduplication, and frontier insertion in lock-free 256-state work-stealing chunks across all cores (reusing the same worker pool for BFS without re-forking, and cleanly stopping workers on initial-state invariant violations).
+  - Bumped AOT cache prefix to `/tmp/irontla_aot7_`.
+- **Verification:** `make check-version` (`v0.17.7`), `make verify-ir` (24/24), `make all-targets` (6/6 targets, 0 libc symbols), exact 1T vs 12T parity on a 10,000-initial-state `--aot-cpu` spec (`20,000` gen / `10,000` distinct; plus `EC=12` initial-state violation check), `AtomicLog` `Singleton` (`1,554,534` distinct in `107 ms`), and `tests/verify.sh` (12/12).
 
 ## `v0.17.6` — Direction 5: Packed-State AOT-GPU Reporting in `--gpu-report` & `--gpu-report --json` (December 15, 2026)
 

@@ -6701,6 +6701,12 @@ ag_dyn:
 @.s_didx_br2 = private unnamed_addr constant [30 x i8] c", label %dense_oob, label %d_\00"
 @.s_didx_lbl = private unnamed_addr constant [3 x i8]  c"d_\00"
 @.s_colon_nl = private unnamed_addr constant [3 x i8]  c":\0A\00"
+@.s_icnt    = private unnamed_addr constant [32 x i8]  c"@AOT_INIT_COUNT = constant i64 \00"
+@.s_ists1   = private unnamed_addr constant [30 x i8]  c"@AOT_INIT_STATES = constant [\00"
+@.s_ists_z  = private unnamed_addr constant [54 x i8]  c"@AOT_INIT_STATES = constant [0 x i8] zeroinitializer\0A\00"
+@.s_eib1    = private unnamed_addr constant [95 x i8]  c"  %n = load i64, ptr @AOT_INIT_COUNT, align 8\0A  %sb = load i64, ptr @AOT_STATE_BYTES, align 8\0A\00"
+@.s_eib2    = private unnamed_addr constant [118 x i8] c"  br label %l\0Al:\0A  %i = phi i64 [ 0, %entry ], [ %i1, %b ]\0A  %d = icmp sge i64 %i, %n\0A  br i1 %d, label %e, label %b\0A\00"
+@.s_eib3    = private unnamed_addr constant [173 x i8] c"b:\0A  %o = mul i64 %i, %sb\0A  %p = getelementptr inbounds i8, ptr @AOT_INIT_STATES, i64 %o\0A  call void @aot_bfs_emit(ptr %ctx, ptr %p)\0A  %i1 = add i64 %i, 1\0A  br label %l\0Ae:\0A\00"
 @.s_init_g1 = private unnamed_addr constant [17 x i8]  c"@AOT_INIT_STATE_\00"
 @.s_init_g2 = private unnamed_addr constant [22 x i8]  c" = private constant [\00"
 @.s_init_g3 = private unnamed_addr constant [10 x i8]  c" x i8] c\22\00"
@@ -7530,14 +7536,29 @@ dc_done:
   call void @ac_nl(ptr %cg)
   call void @ac_nl(ptr %cg)
 
-  ; 4. Emit packed initial states @AOT_INIT_STATE_0..K + @aot_emit_init
+  ; 4. Emit packed initial states @AOT_INIT_COUNT + contiguous @AOT_INIT_STATES + compact @aot_emit_init
+  call void @ac_cstr(ptr %cg, ptr @.s_icnt)
+  call void @ac_i64(ptr %cg, i64 %il_len)
+  call void @ac_nl(ptr %cg)
+  %has_inits = icmp sgt i64 %il_len, 0
+  br i1 %has_inits, label %init_hdr_nonempty, label %init_hdr_empty
+
+init_hdr_empty:
+  call void @ac_cstr(ptr %cg, ptr @.s_ists_z)
+  br label %emit_init_fn
+
+init_hdr_nonempty:
+  %tot_init_bytes = mul i64 %il_len, %state_bytes
+  call void @ac_cstr(ptr %cg, ptr @.s_ists1)
+  call void @ac_i64(ptr %cg, i64 %tot_init_bytes)
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g3)
   %raw_st = call ptr @arena_alloc(ptr %perm_arena, i64 %state_bytes)
   br label %is_loop
 
 is_loop:
-  %isi = phi i64 [ 0, %dc_done ], [ %isi1, %is_next ]
+  %isi = phi i64 [ 0, %init_hdr_nonempty ], [ %isi1, %is_next ]
   %isd = icmp sge i64 %isi, %il_len
-  br i1 %isd, label %emit_init_fn, label %is_body
+  br i1 %isd, label %is_close_lit, label %is_body
 
 is_body:
   call ptr @rt_memset(ptr %raw_st, i8 0, i64 %state_bytes)
@@ -7573,11 +7594,6 @@ pk_next:
   br label %pk_loop
 
 emit_st_lit:
-  call void @ac_cstr(ptr %cg, ptr @.s_init_g1)
-  call void @ac_i64(ptr %cg, i64 %isi)
-  call void @ac_cstr(ptr %cg, ptr @.s_init_g2)
-  call void @ac_i64(ptr %cg, i64 %state_bytes)
-  call void @ac_cstr(ptr %cg, ptr @.s_init_g3)
   br label %hb_loop
 
 hb_loop:
@@ -7593,25 +7609,22 @@ hb_body:
   br label %hb_loop
 
 is_next:
-  call void @ac_cstr(ptr %cg, ptr @.s_init_g4)
   %isi1 = add i64 %isi, 1
   br label %is_loop
 
+is_close_lit:
+  call void @ac_cstr(ptr %cg, ptr @.s_init_g4)
+  br label %emit_init_fn
+
 emit_init_fn:
   call void @ac_cstr(ptr %cg, ptr @.s_emit_in1)
-  br label %eif_loop
-eif_loop:
-  %eifi = phi i64 [ 0, %emit_init_fn ], [ %eifi1, %eif_body ]
-  %eifd = icmp sge i64 %eifi, %il_len
-  br i1 %eifd, label %eif_done, label %eif_body
-eif_body:
-  call void @ac_cstr(ptr %cg, ptr @.s_emit_in2)
-  call void @ac_i64(ptr %cg, i64 %eifi)
-  call void @ac_cstr(ptr %cg, ptr @.s_rp_nl)
-  %eifi1 = add i64 %eifi, 1
-  br label %eif_loop
-eif_done:
+  call void @ac_cstr(ptr %cg, ptr @.s_eib1)
+  call void @ac_cstr(ptr %cg, ptr @.s_eib2)
+  call void @ac_cstr(ptr %cg, ptr @.s_eib3)
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
+  br label %eif_done
+
+eif_done:
 
   ; 5. Emit @aot_hash_raw(ptr %st) + @aot_hash_state(ptr %cur) (4-way ILP parallel mixer + symmetry!)
   call void @ac_cstr(ptr %cg, ptr @.s_hraw1)
@@ -8213,7 +8226,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot6_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot7_\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
