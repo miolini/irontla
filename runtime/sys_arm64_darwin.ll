@@ -371,6 +371,43 @@ do_punch:
   ret i32 %rc32
 }
 
+; Disable OS page-cache caching for sequential spill fds via Darwin SYS_fcntl = 92, F_NOCACHE = 48
+define i32 @sys_set_nocache(i32 %fd) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #92\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},~{x16},~{cc},~{memory}"
+    (i64 %fd64, i64 48, i64 1)
+  %rc64 = extractvalue { i64, i64 } %res, 0
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
+; SYS_pread = 153
+define i64 @sys_pread(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #153\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},~{x16},~{cc},~{memory}"
+    (i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  %ret = extractvalue { i64, i64 } %res, 0
+  ret i64 %ret
+}
+
+; SYS_pwrite = 154
+define i64 @sys_pwrite(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #154\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},~{x16},~{cc},~{memory}"
+    (i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  %ret = extractvalue { i64, i64 } %res, 0
+  ret i64 %ret
+}
+
 ; Monotonic wall-clock time in milliseconds via ARM64 generic timer (cntvct_el0 / cntfrq_el0)
 define i64 @sys_time_ms() {
 entry:

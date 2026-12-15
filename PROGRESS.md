@@ -1,6 +1,16 @@
 # IronTLA Progress
 
-Current version: `v0.17.1` (updated December 10, 2026).
+Current version: `v0.17.2` (updated December 15, 2026).
+
+## `v0.17.2` — Direction 1: 2-Level LSM Disk-Dedup, NEON/SIMD RLE Encoder, Lock-Free `pwrite` & 3-Core Parallel GPU Ingest/Decode (December 15, 2026)
+
+Major out-of-core (OOC) storage & throughput upgrade in 100% pure `no_std` LLVM IR (`runtime/aot_bfs_runtime.ll`, `runtime/sys_*.ll`, `src/aot_cpu.ll`):
+
+1. **OS Syscalls Across All 5 Targets (`runtime/sys_{arm64_darwin,x86_64_darwin,x86_64_linux,riscv64_linux,x86_64_windows}.ll`):** Added `@sys_set_nocache` (`F_NOCACHE=48` on Darwin, `POSIX_FADV_DONTNEED` on Linux, no-op on Win64), `@sys_pread`, and `@sys_pwrite`.
+2. **2-Level LSM (`L0` + `L1`) Partitioned Fingerprint Store + 16K-Hash `L1` Skip-Index (`runtime/aot_bfs_runtime.ll`):** Added `fpL0_pXX.bin`/`fpL0B_pXX.bin` + `32 MiB` `L1` skip-index (`@g_dd_l1idx`), `1 MiB` `F_NOCACHE` streaming I/O buffers, read-only `L1` fast-path avoiding ~97% of full `L1` rewrites, and 11-bit `524K`-bucket radix sort + register-only `16 B` insertion sort.
+3. **NEON/SIMD `<16 x i8>`/`<8 x i8>` RLE Encoder + Lock-Free `pwrite` Candidate & Frontier Writes (`runtime/aot_bfs_runtime.ll`):** Replaced strided scalar min/max scan in `@aot_rle_encode_states` with a single row-major `@llvm.umin`/`@llvm.umax` vector pass + straight-line unrolled `Mode 1/2/4` packers, replaced per-partition spinlock+`write()` with lock-free `atomicrmw add` + `@aot_pwrite_all`, and switched disk-spilled frontiers to `256 KiB` stack buffer + `@aot_pwrite_all`.
+4. **Overlapped Pipelined GPU-Expand + 3-Core Parallel GPU Input Decode & Output Ingest (`runtime/aot_bfs_runtime.ll`, `src/aot_cpu.ll`):** Double-buffered `candA`/`candB` (`epoch = 8`), fixed `fp_mode` field offset (`i32 18`), and added Workers `1..2` parallel GPU input block decode and output candidate ingest.
+5. **Verification:** `make check-version` (`v0.17.2`), `make verify-ir` (24/24), `make test-runtime` (`cnt=150001`), `make all-targets` (6/6 targets, 0 libc symbols), `make test-gpu-corpus` (24/24 GPU==CPU), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19), `AtomicLog_65M --max-ram 512M` (`295,764,044` gen / `65,606,927` distinct / depth `29` in `4.37s`), `AtomicLog_13B -depth 14 --gpu-expand` (`26,730,329` gen / `5,402,478` distinct / `3,024,079` left).
 
 ## `v0.17.1` — Swap-Free CPU Hot-Cache Tuning (`ram_budget / 2`) Alongside `1 GiB` GPU Hot-Cache & Full `13.66B`-State `AtomicLog_13B` Verification Milestone (December 10, 2026)
 

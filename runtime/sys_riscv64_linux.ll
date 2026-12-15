@@ -372,6 +372,40 @@ do_punch:
   ret i32 %rc32
 }
 
+; Advise kernel not to keep sequential spill pages in page cache via Linux riscv64 SYS_fadvise64 = 223 (POSIX_FADV_DONTNEED = 4)
+define i32 @sys_set_nocache(i32 %fd) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},{x13},~{memory}"
+    (i64 223, i64 %fd64, i64 0, i64 0, i64 4)
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
+; SYS_pread64 = 67
+define i64 @sys_pread(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},{x13},~{memory}"
+    (i64 67, i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  ret i64 %rc64
+}
+
+; SYS_pwrite64 = 68
+define i64 @sys_pwrite(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},{x13},~{memory}"
+    (i64 68, i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  ret i64 %rc64
+}
+
 ; Monotonic time in milliseconds via SYS_clock_gettime = 113 (CLOCK_MONOTONIC = 1)
 define i64 @sys_time_ms() {
 entry:

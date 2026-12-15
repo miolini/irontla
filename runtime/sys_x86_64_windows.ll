@@ -317,6 +317,21 @@ entry:
   ret i32 0
 }
 
+define i32 @sys_set_nocache(i32 %fd) {
+entry:
+  ret i32 0
+}
+
+define i64 @sys_pread(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  ret i64 -1
+}
+
+define i64 @sys_pwrite(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  ret i64 -1
+}
+
 define i32 @sys_wait4(i32 %pid, ptr %status) {
 entry:
   ret i32 -1

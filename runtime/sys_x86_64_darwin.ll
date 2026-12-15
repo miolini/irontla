@@ -362,6 +362,40 @@ do_punch:
   ret i32 %rc32
 }
 
+; Disable OS page-cache caching for sequential spill fds via Darwin x86_64 SYS_fcntl (0x200005c), F_NOCACHE = 48
+define i32 @sys_set_nocache(i32 %fd) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554524, i64 %fd64, i64 48, i64 1)
+  %rc32 = trunc i64 %rc64 to i32
+  ret i32 %rc32
+}
+
+; SYS_pread = 0x2000099 (33554585)
+define i64 @sys_pread(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554585, i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  ret i64 %rc64
+}
+
+; SYS_pwrite = 0x200009a (33554586)
+define i64 @sys_pwrite(i32 %fd, ptr %buf, i64 %len, i64 %off) {
+entry:
+  %fd64 = sext i32 %fd to i64
+  %rc64 = call i64 asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554586, i64 %fd64, ptr %buf, i64 %len, i64 %off)
+  ret i64 %rc64
+}
+
 ; Wall-clock time in milliseconds via Darwin SYS_gettimeofday (0x2000074 = 33554548)
 ; Darwin x86_64 gettimeofday(&tv, NULL, NULL) returns tv_sec in rax, tv_usec in rdx (and writes tv).
 define i64 @sys_time_ms() {
