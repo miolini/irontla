@@ -69,6 +69,7 @@ declare i1   @rt_streq(ptr, i64, ptr, i64)
 declare i1   @rt_cstreq(ptr, ptr)
 
 declare void @io_write_cstr(i32, ptr)
+declare void @io_write_i64(i32, i64)
 declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_nl(i32)
 declare void @io_flush_all()
@@ -134,7 +135,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.5 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.17.6 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -208,6 +209,10 @@ declare void @gpu_set_ooc_mode(i32)
 @.str_def_next     = private unnamed_addr constant [5 x i8] c"Next\00"
 @.str_gpu_def_be   = private unnamed_addr constant [7 x i8] c"vulkan\00"
 @.str_gpu_tmp_mlir = private unnamed_addr constant [27 x i8] c"/tmp/irontla_gpu_spec.mlir\00"
+@.s_gr_aot_json1   = private unnamed_addr constant [55 x i8] c"{\22eligible\22:true,\22backend\22:\22aot_packed\22,\22state_bytes\22:\00"
+@.s_gr_aot_json2   = private unnamed_addr constant [44 x i8] c",\22dedup\22:\22hash64\22,\22ooc_hybrid_ready\22:true}\0A\00"
+@.s_gr_aot_txt1    = private unnamed_addr constant [59 x i8] c"GPU eligible: YES (packed-state AOT-MLIR GPU, state_bytes=\00"
+@.s_gr_aot_txt2    = private unnamed_addr constant [35 x i8] c", exact 64-bit hash + OOC hybrid)\0A\00"
 @.str_gpu_tmp_vis  = private unnamed_addr constant [25 x i8] c"/tmp/irontla_gpu_vis.bin\00"
 @.str_arg_expv     = private unnamed_addr constant [17 x i8] c"--export-visited\00"
 @.str_arg_dev      = private unnamed_addr constant [9 x i8]  c"--device\00"
@@ -3241,8 +3246,36 @@ do_gpu_report:
   %gr_rc = call i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
   call void @gpu_mlir_set_report_mode(i32 0)
   %gr_ok = icmp eq i32 %gr_rc, 0
-  %gr_elig = select i1 %gr_ok, i32 1, i32 0
   %gr_json = load i32, ptr %gpu_rep_json_p, align 4
+  br i1 %gr_ok, label %do_gpu_report_flat, label %do_gpu_report_try_aot
+
+do_gpu_report_try_aot:
+  %gr_arc = call i32 @checker_aot_gpu_emit_mlir(ptr %perm_arena, ptr %mod, ptr %cfg, ptr @.str_gpu_tmp_mlir)
+  %gr_aok = icmp eq i32 %gr_arc, 0
+  br i1 %gr_aok, label %do_gpu_report_aot, label %do_gpu_report_flat
+
+do_gpu_report_aot:
+  %gr_sb = call i64 @aot_gpu_last_state_bytes()
+  %gr_isj = icmp ne i32 %gr_json, 0
+  br i1 %gr_isj, label %gr_aot_j, label %gr_aot_t
+gr_aot_j:
+  call void @io_write_cstr(i32 1, ptr @.s_gr_aot_json1)
+  call void @io_write_i64(i32 1, i64 %gr_sb)
+  call void @io_write_cstr(i32 1, ptr @.s_gr_aot_json2)
+  br label %gr_aot_done
+gr_aot_t:
+  call void @io_write_cstr(i32 1, ptr @.s_gr_aot_txt1)
+  call void @io_write_i64(i32 1, i64 %gr_sb)
+  call void @io_write_cstr(i32 1, ptr @.s_gr_aot_txt2)
+  br label %gr_aot_done
+gr_aot_done:
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  call void @io_flush_all()
+  ret i32 0
+
+do_gpu_report_flat:
+  %gr_elig = select i1 %gr_ok, i32 1, i32 0
   call void @gpu_mlir_print_report(i32 %gr_elig, i32 %gr_json)
   call void @arena_destroy(ptr %state_arena)
   call void @arena_destroy(ptr %perm_arena)

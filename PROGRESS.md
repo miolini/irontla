@@ -1,6 +1,11 @@
 # IronTLA Progress
 
-Current version: `v0.17.5` (updated December 15, 2026).
+Current version: `v0.17.6` (updated December 15, 2026).
+
+## `v0.17.6` — Direction 5: Packed-State AOT-GPU Reporting in `--gpu-report` & `--gpu-report --json` (December 15, 2026)
+
+- Fixed `do_gpu_report` in `src/main.ll` so `--gpu-report` and `--gpu-report --json` also check the packed-state AOT-MLIR GPU backend (`@checker_aot_gpu_emit_mlir`) when the flat-state MLIR path declines a nested spec (such as `AtomicLog.tla`), emitting structured JSON `{"eligible":true,"backend":"aot_packed","state_bytes":N,"dedup":"hash64","ooc_hybrid_ready":true}` (and exit `0`) instead of falsely reporting `"eligible":false`.
+- **Verification:** `make check-version` (`v0.17.6`), `make verify-ir` (24/24), `python3 -m json.tool` validation on both `AtomicLog.tla` (`eligible: true, backend: aot_packed`) and `tests/gpu_corpus/HashDedup.tla`, plus `make test-gpu-corpus` (24/24).
 
 ## `v0.17.5` — Direction 4: Dense Bitset Deduplication (`1 bit/state`) in Native CPU AOT (`--no-dense-bitmap`) (December 15, 2026)
 
