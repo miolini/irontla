@@ -54,18 +54,19 @@ make gpu
 
 Measured on **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM)** comparing **IronTLA `v0.18.0`** against **`warpspec 0.4.0`** (latest) and **Java TLC `v1.7.4`**, with 100% exact distinct state parity.
 
-| Benchmark | Distinct States | Mode | **IronTLA `v0.18.0`** | `warpspec 0.4.0` | **Speedup** |
-| :--- | ---: | :--- | ---: | ---: | ---: |
-| **Golden 12 specs** (total, 1T) | 6 – 3,864 | 1T Warm | **125.5 ms** (`2.5–7.3 MB`) | 359.0 ms (`14–93 MB`) | **2.86×** (12/12 wins) |
-| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 1T / 4T | **5.25 s** / **2.55 s** | 6.73 s / 3.13 s | **1.28×** / **1.23×** |
-| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Cold / Warm | **617 ms** / **118 ms** | 772 ms / 440 ms | **1.25×** / **3.74×** |
-| **`AtomicLog` `Singleton`** | 1,554,534 | Metal GPU | **168 ms** (`rc=0`) | Fails (`rc=1`) | **Runs natively** |
-| **`AtomicLog` `Quorum65M`** (64-bit) | 65,606,927 | 12T Warm | **2.36 s** (`1.52 GB`) | 6.30 s (`1.19 GB`) | **2.67×** |
-| **`AtomicLog` `Quorum65M`** (`--compact`) | 65,606,927 | 12T Warm | **2.11 s** (`999 MB`) | 7.27 s (`8.31 GB`) | **3.45×** (`8.3×` less RAM) |
-| **`AtomicLog` `Quorum65M`** (`--fp128`) | 65,606,927 | 12T Warm | **2.74 s** (`2.53 GB`) | 5.59 s (`2.22 GB`) | **2.04×** |
-| **`Grid1B`** | 1,000,000,000 | 12T `--compact` | **24.13 s** (`8.03 GB`) | 416.78 s (`10.89 GB`) | **17.27×** |
-| **`AtomicLog_13B`** (depth 40, `82.6B` gen) | 13,657,895,013 | 0-flag Auto GPU+CPU+SSD | **3h 00m** (32 GB RAM, exact 64b) | — | **Fits 32 GB RAM, 0 flags** |
-| **`Jump3DWide_150`** (`798M` gen) | 3,375,000 | MLIR GPU vs Java TLC | **78.0 ms** (`10.23B st/s`) | 1,463 s (Java TLC) | **18,751×** vs TLC |
+| Benchmark | Distinct States | Mode | Java TLC `v1.7.4` | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **Speedup (vs TLC / vs WS)** |
+| :--- | ---: | :--- | ---: | ---: | ---: | :---: |
+| **Golden 12 specs** (total) | 6 – 3,864 | 1T Warm | 8,602 ms | 359.0 ms | **125.5 ms** (`2.5–7.3 MB`) | **68.5×** / **2.86×** (12/12) |
+| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 1T | 191.7 s | 6.73 s | **5.25 s** (`356 MB`) | **36.5×** / **1.28×** |
+| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 4T | 81.0 s | 3.13 s | **2.55 s** (`359 MB`) | **31.8×** / **1.23×** |
+| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Cold / Warm | — | 772 ms / 440 ms | **617 ms** / **118 ms** | — / **1.25×** – **3.74×** |
+| **`AtomicLog` `Singleton`** | 1,554,534 | Metal GPU | — | Fails (`rc=1`) | **168 ms** (`rc=0`) | **Runs natively on Metal** |
+| **`AtomicLog` `Quorum65M`** (64-bit) | 65,606,927 | 12T Warm | — | 6.30 s (`1.19 GB`) | **2.36 s** (`1.52 GB`) | — / **2.67×** |
+| **`AtomicLog` `Quorum65M`** (`--compact`) | 65,606,927 | 12T Warm | — | 7.27 s (`8.31 GB`) | **2.11 s** (`999 MB`) | — / **3.45×** (`8.3×` less RAM) |
+| **`AtomicLog` `Quorum65M`** (`--fp128`) | 65,606,927 | 12T Warm | — | 5.59 s (`2.22 GB`) | **2.74 s** (`2.53 GB`) | — / **2.04×** |
+| **`Grid1B`** | 1,000,000,000 | 12T `--compact` | — | 416.8 s (`10.89 GB`) | **24.13 s** (`8.03 GB`) | — / **17.27×** |
+| **`AtomicLog_13B`** (depth 40, `82.6B` gen) | 13,657,895,013 | 0-flag Auto GPU+CPU+SSD | — | — | **3h 00m** (32 GB RAM, exact 64b) | **Fits 32 GB RAM, 0 flags** |
+| **`Jump3DWide_150`** (`798M` gen) | 3,375,000 | MLIR GPU | 1,463 s (`24m 23s`) | — | **78.0 ms** (`10.23B st/s`) | **18,751×** vs TLC |
 
 Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &bull; [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).
 

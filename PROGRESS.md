@@ -26,7 +26,7 @@ Implemented 10 x86_64-targeted microarchitectural & SIMD optimizations across 10
   - **`AtomicLog` `Singleton` (`1.55M` distinct, 12T):** Cold **`616.8 ms`** (`67.7 MB`) vs `771.5 ms` (`266.3 MB`) (**1.25×**); Warm **`117.7 ms`** vs `440.0 ms` (**3.74×**); Metal GPU **`167.7 ms`** (`rc=0`, `warpspec 0.4.0 --gpu` fails `rc=1`).
   - **`AtomicLog` `Quorum65M` (`65.6M` distinct, 12T Warm):** 64-bit **`2.36s`** vs `6.30s` (**2.67×**); `--compact` **`2.11s`** (`998.9 MB`) vs `7.27s` (`8.31 GB`) (**3.45×**, 8.3× less RAM); `--fp128` **`2.74s`** vs `5.59s` (**2.04×**).
   - **`Grid1B` (`1.00B` distinct, 12T `--compact`):** **`24.13s`** (`8.03 GB` RSS) vs `416.78s` (`10.89 GB` RSS) (**17.27× faster**).
-- **Documentation & Visual Refresh:** Redesigned `docs/assets/banner.png` (1344×483 minimalist dark geometric prism banner), redrew `docs/assets/speed_banner.jpg` with verified `v0.18.0` vs `warpspec 0.4.0` & Java TLC benchmark bars (`17.3×` Grid1B, `3.45×` Quorum65M, `2.86×` Golden 12, `18,751×` MLIR GPU), and condensed `README.md` from 578 lines to ~143 lines.
+- **Documentation & Visual Refresh:** Redesigned `docs/assets/banner.png` (1344×483 minimalist dark geometric prism banner), redrew `docs/assets/speed_banner.jpg` as a 3-way comparison (`Java TLC` vs `warpspec 0.4.0` vs `IronTLA v0.18.0`: `68.5×` CPU vs TLC, `17.3×` vs `warpspec 0.4.0`, `18,751×` MLIR GPU vs TLC), and updated `README.md` with the full 3-way benchmark table.
 
 ## `v0.17.11` — Direction 10: Full `warpspec 0.4.0` Benchmark Refresh, Full Regression Audit & Release Sync (December 15, 2026)
 
