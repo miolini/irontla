@@ -121,9 +121,11 @@ All targets build with **0 undefined libc/CRT symbols**:
 | :--- | :--- | :--- |
 | `arm64-darwin` | `build/irontla` | Apple Silicon Mach-O, NEON, raw `svc #0x80` |
 | `x86_64-darwin` | `build/irontla-x86_64-darwin` | macOS x86-64-v3 (AVX2/BMI2), raw `syscall` |
+| `arm64-linux` | `build/irontla-arm64-linux` | Static ELF AArch64 (NEON/LSE), raw `svc #0` |
 | `x86_64-linux` | `build/irontla-x86_64-linux` | Static ELF x86-64-v3 (AVX2/BMI2), raw `syscall` |
 | `riscv64-linux` | `build/irontla-riscv64-linux` | Static ELF RV64GC + Zba/Zbb/RVV, raw `ecall` |
-| `x86_64-windows` | `build/irontla-x86_64-windows.obj` | Win64 COFF x86-64-v3 (`kernel32.dll` only, 0 CRT) |
+| `x86_64-windows` | `build/irontla-x86_64-windows.exe` | PE32+ Win64 x86-64-v3 (`kernel32.dll` only, 0 CRT) |
+| `arm64-windows` | `build/irontla-arm64-windows.exe` | PE32+ Windows ARM64 NEON (`kernel32.dll` only, 0 CRT) |
 | `gpu` (`make gpu`) | `build/irontla-gpu-runner` | MLIR → SPIR-V (Vulkan/Metal), NVPTX (CUDA), ROCDL (ROCm) |
 
 ---

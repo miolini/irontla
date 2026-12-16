@@ -1,0 +1,25 @@
+LIBRARY KERNEL32.dll
+EXPORTS
+  CloseHandle
+  CreateEventA
+  CreateFileA
+  CreateFileMappingA
+  CreateThread
+  ExitProcess
+  GetCommandLineA
+  GetFileSizeEx
+  GetStdHandle
+  GetSystemInfo
+  GetTickCount64
+  GlobalMemoryStatusEx
+  MapViewOfFile
+  ReadFile
+  ResetEvent
+  SetEndOfFile
+  SetEvent
+  SetFilePointerEx
+  SwitchToThread
+  VirtualAlloc
+  VirtualFree
+  WaitForSingleObject
+  WriteFile
