@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v0.18.2` (updated December 17, 2026).
+Current version: `v0.18.3` (updated December 17, 2026).
+
+## `v0.18.3` — Cached Symbol Hashing & Inlined Leaf Permuted-Model Hashing (`arc-swap_2` **5.46×** vs. TLC, `Chandy-Lamport` `2.15 s`) (December 17, 2026)
+
+Profiled `arc-swap_2` (4T, `SYMMETRY` + `VIEW`, `9.22M` gen / `2.02M` distinct) with macOS `sample`, finding `val_hash_permuted_models` (`28.0%`), `val_hash` (`8.5%`), and `hash_bytes` (`3.4%`) totaled `40%` of 4T CPU time (`73%` at 1T). Optimized in 100% pure `no_std` LLVM IR ([src/value.ll](file:///Users/mio/work/irontla/src/value.ll)):
+
+- **Per-Worker Interned Symbol Hash Caches (`@g_str_hash_cache`, `@g_model_hash_cache`, `[4096 x i64]`):** Added `alwaysinline @sym_hash_cached` (safe private COW copy per forked worker, zero atomics) to skip repeated `intern_get_str` + `hash_bytes` + `alloca` on strings and model values in `@val_hash` (`h_str`, `h_model`) and `@val_hash_permuted_models` (`hm_model_hash`).
+- **Inlined Leaf Permuted-Model Hasher (`alwaysinline @val_hash_perm_leaf`):** Bypasses recursive calls to `@val_hash_permuted_models` for null pointers, cached no-model values (`fl & 7 == 3`), permuted `VAL_MODEL` leaves (1 LUT load + 1 cache load), and cached primitives (`BOOL`/`INT`/`STR`) across sets, sequences, records, functions, and `@state_fp_permuted_models`.
+- **Inlined Record-Key Cache Check:** Checks `rk->flags & 1` directly in `hm_rec_body` before calling `@val_hash(ptr %rk)`.
+- **Benchmarks (Apple M2 Pro, 4T):**
+  - `arc-swap/case-studies-arc-swap_2` (`9,220,915` gen / `2,017,751` distinct, exact parity with TLC): `26.33–30.02 s` → **`21.03–21.77 s`** (`~2.0 GB` RSS; **5.46× faster** than Java TLC's `114.91 s`, **2.0× less RAM**).
+  - `3.1 Chandy-Lamport` (`3,500,791` gen / `604,236` distinct, `SYMMETRY` + liveness): **`2.15 s`** (down from `2.55 s` idle / `3.20 s` loaded).
+- **Verification:** `make check-version` (`v0.18.3`), `make verify-ir` (26/26), `make test-runtime`, `make all-targets` (8/8, 0 CRT/libc symbols), `tests/test_stability.sh` (19/19), `tests/verify.sh` (12/12 golden), exact parity on `arc-swap_2` and `3.1 Chandy-Lamport`.
 
 ## `v0.18.2` — No-Space Set Difference Lexing & Exact Deterministic `SYMMETRY` + `VIEW` Reduction (December 17, 2026)
 

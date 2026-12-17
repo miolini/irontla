@@ -43,6 +43,38 @@ declare i32  @rt_strcmp(ptr, i64, ptr, i64)
 declare i64  @hash_mix64(i64)
 declare i64  @hash_bytes(ptr, i64)
 declare i64  @hash_combine(i64, i64)
+@g_str_hash_cache   = internal global [4096 x i64] zeroinitializer, align 64
+@g_model_hash_cache = internal global [4096 x i64] zeroinitializer, align 64
+
+define internal i64 @sym_hash_cached(i32 %sym, i64 %tag_seed, ptr %cache) alwaysinline {
+entry:
+  %u = icmp ult i32 %sym, 4096
+  br i1 %u, label %hit_chk, label %compute
+hit_chk:
+  %idx = zext i32 %sym to i64
+  %slot = getelementptr inbounds [4096 x i64], ptr %cache, i64 0, i64 %idx
+  %cv = load i64, ptr %slot, align 8
+  %ok = icmp ne i64 %cv, 0
+  br i1 %ok, label %ret_c, label %compute_store
+ret_c:
+  ret i64 %cv
+compute_store:
+  %lp1 = alloca i64, align 8
+  %p1 = call ptr @intern_get_str(i32 %sym, ptr %lp1)
+  %l1 = load i64, ptr %lp1, align 8
+  %hb1 = call i64 @hash_bytes(ptr %p1, i64 %l1)
+  %h1 = call i64 @hash_combine(i64 %tag_seed, i64 %hb1)
+  store i64 %h1, ptr %slot, align 8
+  ret i64 %h1
+compute:
+  %lp2 = alloca i64, align 8
+  %p2 = call ptr @intern_get_str(i32 %sym, ptr %lp2)
+  %l2 = load i64, ptr %lp2, align 8
+  %hb2 = call i64 @hash_bytes(ptr %p2, i64 %l2)
+  %h2 = call i64 @hash_combine(i64 %tag_seed, i64 %hb2)
+  ret i64 %h2
+}
+
 declare ptr  @intern_get_str(i32, ptr)
 declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_cstr(i32, ptr)
@@ -1228,22 +1260,14 @@ h_str:
   %p_sa = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %sa64 = load i64, ptr %p_sa, align 8
   %sa32 = trunc i64 %sa64 to i32
-  %slen_p = alloca i64, align 8
-  %sptr = call ptr @intern_get_str(i32 %sa32, ptr %slen_p)
-  %slen = load i64, ptr %slen_p, align 8
-  %shb = call i64 @hash_bytes(ptr %sptr, i64 %slen)
-  %hs0 = call i64 @hash_combine(i64 3000017, i64 %shb)
+  %hs0 = call i64 @sym_hash_cached(i32 %sa32, i64 3000017, ptr @g_str_hash_cache)
   br label %store_hash
 
 h_model:
   %p_ma = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %ma64 = load i64, ptr %p_ma, align 8
   %ma32 = trunc i64 %ma64 to i32
-  %mlen_p = alloca i64, align 8
-  %mptr = call ptr @intern_get_str(i32 %ma32, ptr %mlen_p)
-  %mlen = load i64, ptr %mlen_p, align 8
-  %mhb = call i64 @hash_bytes(ptr %mptr, i64 %mlen)
-  %hm0 = call i64 @hash_combine(i64 4000037, i64 %mhb)
+  %hm0 = call i64 @sym_hash_cached(i32 %ma32, i64 4000037, ptr @g_model_hash_cache)
   br label %store_hash
 
 ; Both VAL_SET and VAL_INTERVAL hash commutatively:
@@ -4563,6 +4587,57 @@ done:
 ; returns v->hash in O(1), skipping all model-free subtrees (ints, strings,
 ; bools, intervals, P1a messages, etc.).
 
+define internal i64 @val_hash_perm_leaf(ptr %v, ptr %lut, i32 %lut_len) alwaysinline {
+entry:
+  %is_null = icmp eq ptr %v, null
+  br i1 %is_null, label %ret0, label %chk
+ret0:
+  ret i64 0
+chk:
+  %pf = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %fl = load i32, ptr %pf, align 4
+  %fl3 = and i32 %fl, 7
+  %nmc = icmp eq i32 %fl3, 3
+  br i1 %nmc, label %ret_c, label %chk_tag
+ret_c:
+  %ph = getelementptr inbounds %Val, ptr %v, i32 0, i32 2
+  %hc = load i64, ptr %ph, align 8
+  ret i64 %hc
+chk_tag:
+  %pt = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  %tg = load i32, ptr %pt, align 4
+  %is_m = icmp eq i32 %tg, 3
+  br i1 %is_m, label %do_m, label %chk_prim
+do_m:
+  %pm = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %m64 = load i64, ptr %pm, align 8
+  %m32 = trunc i64 %m64 to i32
+  %in_b = icmp ult i32 %m32, %lut_len
+  br i1 %in_b, label %m_lut, label %chk_hc
+m_lut:
+  %mi = zext i32 %m32 to i64
+  %mp = getelementptr inbounds i32, ptr %lut, i64 %mi
+  %mm = load i32, ptr %mp, align 4
+  %is_id = icmp eq i32 %mm, 0
+  br i1 %is_id, label %chk_hc, label %m_h
+m_h:
+  %mh = call i64 @sym_hash_cached(i32 %mm, i64 4000037, ptr @g_model_hash_cache)
+  ret i64 %mh
+chk_prim:
+  %is_p = icmp ule i32 %tg, 2
+  br i1 %is_p, label %chk_hc, label %rec
+chk_hc:
+  %f1 = and i32 %fl, 1
+  %has_c = icmp ne i32 %f1, 0
+  br i1 %has_c, label %ret_c, label %call_vh
+call_vh:
+  %vh = call i64 @val_hash(ptr %v)
+  ret i64 %vh
+rec:
+  %rh = call i64 @val_hash_permuted_models(ptr %v, ptr %lut, i32 %lut_len)
+  ret i64 %rh
+}
+
 define i64 @val_hash_permuted_models(ptr %v, ptr %lut, i32 %lut_len) {
 entry:
   %is_null = icmp eq ptr %v, null
@@ -4615,11 +4690,7 @@ hm_model_lut:
   br i1 %m_is_id, label %use_cached, label %hm_model_hash
 
 hm_model_hash:
-  %mlen_p = alloca i64, align 8
-  %mptr = call ptr @intern_get_str(i32 %m_mapped, ptr %mlen_p)
-  %mlen = load i64, ptr %mlen_p, align 8
-  %mhb = call i64 @hash_bytes(ptr %mptr, i64 %mlen)
-  %hm0 = call i64 @hash_combine(i64 4000037, i64 %mhb)
+  %hm0 = call i64 @sym_hash_cached(i32 %m_mapped, i64 4000037, ptr @g_model_hash_cache)
   ret i64 %hm0
 
 hm_set:
@@ -4638,7 +4709,7 @@ hm_set_loop:
 hm_set_body:
   %p_sel = getelementptr inbounds ptr, ptr %set_data, i64 %si
   %sel = load ptr, ptr %p_sel, align 8
-  %eh = call i64 @val_hash_permuted_models(ptr %sel, ptr %lut, i32 %lut_len)
+  %eh = call i64 @val_hash_perm_leaf(ptr %sel, ptr %lut, i32 %lut_len)
   %emh = call i64 @hash_mix64(i64 %eh)
   %ssum2 = add i64 %ssum, %emh
   %si_n = add i64 %si, 1
@@ -4668,7 +4739,7 @@ hm_seq_body:
   %k_h = call i64 @hash_combine(i64 2000003, i64 %k_m)
   %p_qel = getelementptr inbounds ptr, ptr %qdata, i64 %qi
   %qel = load ptr, ptr %p_qel, align 8
-  %qv_h = call i64 @val_hash_permuted_models(ptr %qel, ptr %lut, i32 %lut_len)
+  %qv_h = call i64 @val_hash_perm_leaf(ptr %qel, ptr %lut, i32 %lut_len)
   %qpair = call i64 @hash_combine(i64 %k_h, i64 %qv_h)
   %qph = call i64 @hash_mix64(i64 %qpair)
   %qsum2 = add i64 %qsum, %qph
@@ -4688,8 +4759,8 @@ hm_rec:
   br label %hm_rec_loop
 
 hm_rec_loop:
-  %ri = phi i64 [ 0, %hm_rec ], [ %ri_n, %hm_rec_body ]
-  %rsum = phi i64 [ 0, %hm_rec ], [ %rsum2, %hm_rec_body ]
+  %ri = phi i64 [ 0, %hm_rec ], [ %ri_n, %rk_done ]
+  %rsum = phi i64 [ 0, %hm_rec ], [ %rsum2, %rk_done ]
   %rmore = icmp slt i64 %ri, %rlen
   br i1 %rmore, label %hm_rec_body, label %hm_rec_fin
 
@@ -4699,8 +4770,21 @@ hm_rec_body:
   %rk = load ptr, ptr %p_rk, align 8
   %rv = load ptr, ptr %p_rv, align 8
   ; Record keys are always VAL_STR (cached in rk->hash after @val_hash)
-  %rk_h = call i64 @val_hash(ptr %rk)
-  %rv_h = call i64 @val_hash_permuted_models(ptr %rv, ptr %lut, i32 %lut_len)
+  %rk_pf = getelementptr inbounds %Val, ptr %rk, i32 0, i32 1
+  %rk_fl = load i32, ptr %rk_pf, align 4
+  %rk_c = and i32 %rk_fl, 1
+  %rk_isc = icmp ne i32 %rk_c, 0
+  br i1 %rk_isc, label %rk_hit, label %rk_miss
+rk_hit:
+  %rk_ph = getelementptr inbounds %Val, ptr %rk, i32 0, i32 2
+  %rk_h1 = load i64, ptr %rk_ph, align 8
+  br label %rk_done
+rk_miss:
+  %rk_h2 = call i64 @val_hash(ptr %rk)
+  br label %rk_done
+rk_done:
+  %rk_h = phi i64 [ %rk_h1, %rk_hit ], [ %rk_h2, %rk_miss ]
+  %rv_h = call i64 @val_hash_perm_leaf(ptr %rv, ptr %lut, i32 %lut_len)
   %rpair = call i64 @hash_combine(i64 %rk_h, i64 %rv_h)
   %rph = call i64 @hash_mix64(i64 %rpair)
   %rsum2 = add i64 %rsum, %rph
@@ -4730,8 +4814,8 @@ hm_func_body:
   %p_fv = getelementptr inbounds %KVEntry, ptr %fdata, i64 %fi, i32 1
   %fk = load ptr, ptr %p_fk, align 8
   %fv = load ptr, ptr %p_fv, align 8
-  %fk_h = call i64 @val_hash_permuted_models(ptr %fk, ptr %lut, i32 %lut_len)
-  %fv_h = call i64 @val_hash_permuted_models(ptr %fv, ptr %lut, i32 %lut_len)
+  %fk_h = call i64 @val_hash_perm_leaf(ptr %fk, ptr %lut, i32 %lut_len)
+  %fv_h = call i64 @val_hash_perm_leaf(ptr %fv, ptr %lut, i32 %lut_len)
   %fpair = call i64 @hash_combine(i64 %fk_h, i64 %fv_h)
   %fph = call i64 @hash_mix64(i64 %fpair)
   %fsum2 = add i64 %fsum, %fph
@@ -4763,7 +4847,7 @@ loop:
 body:
   %p_v = getelementptr inbounds ptr, ptr %vals, i64 %i
   %v = load ptr, ptr %p_v, align 8
-  %vh = call i64 @val_hash_permuted_models(ptr %v, ptr %lut, i32 %lut_len)
+  %vh = call i64 @val_hash_perm_leaf(ptr %v, ptr %lut, i32 %lut_len)
   %acc2 = call i64 @hash_combine(i64 %acc, i64 %vh)
   %i_n = add i64 %i, 1
   br label %loop
