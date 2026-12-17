@@ -466,6 +466,148 @@ entry:
   ret ptr %e
 }
 
+define i32 @sys_os_id() {
+entry:
+  ret i32 1
+}
+
+; libSystem dynamic loader (lazy Vulkan/MoltenVK loading only when GPU is used)
+declare ptr @dlopen(ptr, i32)
+declare ptr @dlsym(ptr, ptr)
+declare i32 @dlclose(ptr)
+
+define ptr @sys_dlopen(ptr %path) {
+entry:
+  ; RTLD_LAZY (1) | RTLD_LOCAL (4) = 5
+  %h = call ptr @dlopen(ptr %path, i32 5)
+  ret ptr %h
+}
+
+define ptr @sys_dlsym(ptr %handle, ptr %sym) {
+entry:
+  %p = call ptr @dlsym(ptr %handle, ptr %sym)
+  ret ptr %p
+}
+
+define i32 @sys_dlclose(ptr %handle) {
+entry:
+  %r = call i32 @dlclose(ptr %handle)
+  ret i32 %r
+}
+
+; SYS_mkdir = 136
+define i32 @sys_mkdir(ptr %path) {
+entry:
+  %ret = call i64 asm sideeffect
+    "mov x16, #136\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},{x0},{x1},~{x16},~{cc},~{memory}"
+    (ptr %path, i64 493)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; SYS_unlink = 10
+define i32 @sys_unlink(ptr %path) {
+entry:
+  %ret = call i64 asm sideeffect
+    "mov x16, #10\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},{x0},~{x16},~{cc},~{memory}"
+    (ptr %path)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; SYS_rename = 128
+define i32 @sys_rename(ptr %oldp, ptr %newp) {
+entry:
+  %ret = call i64 asm sideeffect
+    "mov x16, #128\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},{x0},{x1},~{x16},~{cc},~{memory}"
+    (ptr %oldp, ptr %newp)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; Sleep microseconds via __ulock_wait(UL_COMPARE_AND_WAIT=1, &dummy, 0, us)
+define void @sys_sleep_us(i32 %us) {
+entry:
+  %ok = icmp ugt i32 %us, 0
+  br i1 %ok, label %do_wait, label %done
+do_wait:
+  %dummy = alloca i32, align 4
+  store i32 0, ptr %dummy, align 4
+  %us64 = zext i32 %us to i64
+  %res = call { i64, i64 } asm sideeffect
+    "mov x16, #515\0Asvc #0x80\0Ab.cc 1f\0Aneg x0, x0\0A1:",
+    "={x0},={x1},{x0},{x1},{x2},{x3},~{x16},~{cc},~{memory}"
+    (i64 1, ptr %dummy, i64 0, i64 %us64)
+  br label %done
+done:
+  ret void
+}
+
+define i64 @sys_time_us() {
+entry:
+  %ticks = call i64 asm sideeffect "mrs $0, cntvct_el0", "=r"()
+  %freq = call i64 asm sideeffect "mrs $0, cntfrq_el0", "=r"()
+  %ok = icmp ugt i64 %freq, 0
+  br i1 %ok, label %calc, label %zero
+calc:
+  %sec = udiv i64 %ticks, %freq
+  %rem = urem i64 %ticks, %freq
+  %sec_us = mul i64 %sec, 1000000
+  %rem_us = mul i64 %rem, 1000000
+  %sub_us = udiv i64 %rem_us, %freq
+  %us = add i64 %sec_us, %sub_us
+  ret i64 %us
+zero:
+  ret i64 0
+}
+
+@g_sh_path = internal constant [8 x i8] c"/bin/sh\00"
+@g_sh_c    = internal constant [3 x i8] c"-c\00"
+
+define i32 @sys_system(ptr %cmd) {
+entry:
+  %pid = call i32 @sys_fork()
+  %is_child = icmp eq i32 %pid, 0
+  br i1 %is_child, label %child, label %parent
+child:
+  %argv = alloca [4 x ptr], align 8
+  %a0 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 0
+  %a1 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 1
+  %a2 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 2
+  %a3 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 3
+  store ptr @g_sh_path, ptr %a0, align 8
+  store ptr @g_sh_c, ptr %a1, align 8
+  store ptr %cmd, ptr %a2, align 8
+  store ptr null, ptr %a3, align 8
+  %envp = call ptr @sys_get_envp()
+  call i64 @sys_execve(ptr @g_sh_path, ptr %argv, ptr %envp)
+  call void @sys_exit(i32 127)
+  unreachable
+parent:
+  %err = icmp slt i32 %pid, 0
+  br i1 %err, label %fail, label %wait
+wait:
+  %st = alloca i32, align 4
+  store i32 0, ptr %st, align 4
+  call i32 @sys_wait4(i32 %pid, ptr %st)
+  %sv = load i32, ptr %st, align 4
+  %ec0 = lshr i32 %sv, 8
+  %ec = and i32 %ec0, 255
+  ret i32 %ec
+fail:
+  ret i32 -1
+}
+
+@g_tmp_dir = internal constant [5 x i8] c"/tmp\00"
+
+define ptr @sys_temp_dir(ptr %buf, i64 %cap) {
+entry:
+  ret ptr @g_tmp_dir
+}
+
 ; Mach-O entry point (_start). dyld passes x0 = argc, x1 = argv (envp = argv + argc + 1).
 define void @start(i32 %argc, ptr %argv) noreturn {
 entry:

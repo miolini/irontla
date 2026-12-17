@@ -44,6 +44,9 @@ declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
 declare i32  @gpu_mlir_emit_file(ptr, ptr, ptr)
+declare i32  @gpu_vk_available()
+declare i32  @gpu_runner_main(i32, ptr)
+declare ptr  @sys_temp_dir(ptr, i64)
 declare i32  @checker_aot_gpu_emit_mlir(ptr, ptr, ptr, ptr)
 declare ptr  @gpu_mlir_last_reason()
 declare i64  @gpu_mlir_last_bitset()
@@ -135,7 +138,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.19.1 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.20.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -224,7 +227,7 @@ declare void @gpu_set_ooc_mode(i32)
 @.err_mlir_unsup   = private unnamed_addr constant [72 x i8] c"Error: Spec cannot be lowered to MLIR GPU kernel (unsupported syntax).\0A\00"
 @.msg_gpu_fb       = private unnamed_addr constant [45 x i8] c"Error: Spec not eligible for GPU execution (\00"
 @.msg_gpu_fb2      = private unnamed_addr constant [4 x i8]  c").\0A\00"
-@.msg_gpu_norun    = private unnamed_addr constant [62 x i8] c"Error: irontla-gpu-runner not found (build with 'make gpu').\0A\00"
+@.msg_gpu_norun    = private unnamed_addr constant [106 x i8] c"Error: Vulkan GPU runtime not available (install Vulkan/MoltenVK, or build irontla-gpu-runner on Linux).\0A\00"
 @.msg_gpu_ooc_fb   = private unnamed_addr constant [76 x i8] c"[IronTLA] Handing off to Hybrid GPU-Expand + CPU + disk-dedup out-of-core.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
@@ -3361,6 +3364,12 @@ chk_auto_gpu:
   br i1 %ag_c6, label %probe_auto_gpu, label %do_run_checker
 
 probe_auto_gpu:
+  ; First check built-in dynamic Vulkan GPU runtime (macOS/Windows single-binary)
+  %ag_inproc = call i32 @gpu_vk_available()
+  %ag_has_inproc = icmp ne i32 %ag_inproc, 0
+  br i1 %ag_has_inproc, label %probe_auto_gpu_elig, label %probe_auto_gpu_ext
+
+probe_auto_gpu_ext:
   ; Check <exe_dir>/irontla-gpu-runner first, then fallback ./build/irontla-gpu-runner
   %ag_e0 = load ptr, ptr %argv, align 8
   %ag_e0l = call i64 @rt_strlen(ptr %ag_e0)
@@ -3498,6 +3507,18 @@ g_term_argv:
   %gpend = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gend
   store ptr null, ptr %gpend, align 8
   call void @io_flush_all()
+  ; Prefer built-in in-process dynamic Vulkan runner when available (zero fork/exec)
+  %g_avail = call i32 @gpu_vk_available()
+  %g_use_inproc = icmp ne i32 %g_avail, 0
+  br i1 %g_use_inproc, label %gpu_inproc, label %gpu_spawn
+
+gpu_inproc:
+  %g_argc32 = trunc i64 %gend to i32
+  %g_inproc_ec = call i32 @gpu_runner_main(i32 %g_argc32, ptr %c_argv)
+  call void @io_flush_all()
+  br label %gpu_chk_ooc_fb
+
+gpu_spawn:
   %gpid = call i32 @sys_fork()
   %g_is_child = icmp eq i32 %gpid, 0
   br i1 %g_is_child, label %gpu_child, label %gpu_parent
@@ -3519,13 +3540,15 @@ gpu_wait:
   %gwstat_p = alloca i32, align 4
   store i32 0, ptr %gwstat_p, align 4
   call i32 @sys_wait4(i32 %gpid, ptr %gwstat_p)
-  %gwstat = load i32, ptr %gwstat_p, align 4
-  %g_sh = lshr i32 %gwstat, 8
-  %g_ec = and i32 %g_sh, 255
-  %g_missing = icmp eq i32 %g_ec, 127
+  %gwstat_w = load i32, ptr %gwstat_p, align 4
+  %g_sh = lshr i32 %gwstat_w, 8
+  %g_wait_ec = and i32 %g_sh, 255
+  %g_missing = icmp eq i32 %g_wait_ec, 127
   br i1 %g_missing, label %gpu_fallback_norun, label %gpu_chk_ooc_fb
 
 gpu_chk_ooc_fb:
+  %gwstat = phi i32 [ 0, %gpu_inproc ], [ %gwstat_w, %gpu_wait ]
+  %g_ec = phi i32 [ %g_inproc_ec, %gpu_inproc ], [ %g_wait_ec, %gpu_wait ]
   %g_ovf = icmp eq i32 %g_ec, 152
   %g_ooc_on = icmp ne i32 %gooc, 0
   %g_ooc_fb = and i1 %g_ovf, %g_ooc_on

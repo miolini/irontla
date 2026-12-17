@@ -1,23 +1,35 @@
 LIBRARY KERNEL32.dll
 EXPORTS
   CloseHandle
+  CreateDirectoryA
   CreateEventA
   CreateFileA
   CreateFileMappingA
+  CreateProcessA
   CreateThread
+  DeleteFileA
   ExitProcess
+  FreeLibrary
   GetCommandLineA
+  GetExitCodeProcess
   GetFileSizeEx
+  GetProcAddress
   GetStdHandle
   GetSystemInfo
+  GetTempPathA
   GetTickCount64
   GlobalMemoryStatusEx
+  LoadLibraryA
   MapViewOfFile
+  MoveFileExA
+  QueryPerformanceCounter
+  QueryPerformanceFrequency
   ReadFile
   ResetEvent
   SetEndOfFile
   SetEvent
   SetFilePointerEx
+  Sleep
   SwitchToThread
   VirtualAlloc
   VirtualFree

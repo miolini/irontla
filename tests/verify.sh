@@ -63,14 +63,14 @@ if [[ "$SKIP_NOSTD" -eq 0 ]]; then
     echo "FAIL: Binary not found or not executable: $BIN (run 'make' first)"
     NOSTD_FAIL=1
   else
-    UNDEF_SYMS=$(nm -u "$BIN" 2>/dev/null | sed '/^$/d' || true)
+    UNDEF_SYMS=$(nm -u "$BIN" 2>/dev/null | sed '/^$/d' | grep -Ev '^_?(dlopen|dlsym|dlclose)$' || true)
     if [[ -n "$UNDEF_SYMS" ]]; then
       UNDEF_CNT=$(echo "$UNDEF_SYMS" | wc -l | tr -d ' ')
-      echo "FAIL: $BIN has $UNDEF_CNT undefined symbol(s) (expected 0 for no_std):"
+      echo "FAIL: $BIN has $UNDEF_CNT disallowed undefined symbol(s):"
       echo "$UNDEF_SYMS" | head -n 20
       NOSTD_FAIL=1
     else
-      echo "PASS: nm -u $BIN -> 0 undefined symbols (zero libc calls)"
+      echo "PASS: nm -u $BIN -> 0 libc symbols (only libSystem dlopen/dlsym/dlclose for lazy Vulkan)"
     fi
 
     # 3. Check otool -L (macOS): only /usr/lib/libSystem.B.dylib permitted (dyld requirement)

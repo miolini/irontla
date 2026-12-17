@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.19.1-0ea5e9?style=flat-square" alt="Version v0.19.1" />
+  <img src="https://img.shields.io/badge/version-v0.20.0-0ea5e9?style=flat-square" alt="Version v0.20.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -143,7 +143,7 @@ All targets build with **0 undefined libc/CRT symbols**:
 | `riscv64-linux` | `build/irontla-riscv64-linux` | Static ELF RV64GC + Zba/Zbb/RVV, raw `ecall` |
 | `x86_64-windows` | `build/irontla-x86_64-windows.exe` | PE32+ Win64 x86-64-v3 (`kernel32.dll` only, 0 CRT) |
 | `arm64-windows` | `build/irontla-arm64-windows.exe` | PE32+ Windows ARM64 NEON (`kernel32.dll` only, 0 CRT) |
-| `gpu` (`make gpu`) | `build/irontla-gpu-runner` | MLIR → SPIR-V (Vulkan/Metal), NVPTX (CUDA), ROCDL (ROCm) |
+| `gpu` / `gpu-linux` | Built into `irontla` (macOS/Windows); companion `irontla-gpu-runner` (Linux) | Dynamic Vulkan 1.1+ (`vkGetInstanceProcAddr`, no `-lvulkan` at link time); MLIR → SPIR-V / NVPTX / ROCDL |
 
 ---
 

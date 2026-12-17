@@ -26,7 +26,7 @@ LLD_LINK   ?= /opt/homebrew/bin/lld-link
 LLVM_DLLTOOL ?= $(LLVM_BIN)/llvm-dlltool
 LLVM_NM    ?= $(LLVM_BIN)/llvm-nm
 
-OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>'
+OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk,_fltused -passes='internalize,default<O3>'
 LLVM_FLAGS := -O2 -fno-builtin -Wno-override-module
 
 BUILD_DIR  := build
@@ -98,6 +98,18 @@ else
 endif
 
 RT_SRCS    := $(SYS_SRC) $(RT_COMMON)
+GPU_INPROC := gpu/irontla_gpu_runner.ll gpu/gpu_runtime.ll gpu/gpu_vk_loader.ll
+ifeq ($(TARGET),arm64-darwin)
+  GPU_SRCS := $(GPU_INPROC)
+else ifeq ($(TARGET),x86_64-darwin)
+  GPU_SRCS := $(GPU_INPROC)
+else ifeq ($(TARGET),x86_64-windows)
+  GPU_SRCS := $(GPU_INPROC)
+else ifeq ($(TARGET),arm64-windows)
+  GPU_SRCS := $(GPU_INPROC)
+else
+  GPU_SRCS := gpu/gpu_stub.ll
+endif
 ALL_LL     := $(wildcard runtime/*.ll) $(SRC_SRCS) $(wildcard gpu/*.ll)
 T_PREFIX   := $(BUILD_DIR)/$(TARGET)
 
@@ -123,9 +135,9 @@ $(BUILD_DIR)/src/%.o: src/%.ll
 	$(CLANG) $(LLVM_FLAGS) -c $< -o $@
 
 # Whole-program LLVM IR LTO build for $(TARGET_BIN)
-$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS)
+$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS)
 	@mkdir -p $(BUILD_DIR)
-	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) -o $@
+	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) -o $@
 
 $(T_PREFIX).opt.bc: $(T_PREFIX).bc
 	$(OPT) $(OPT_FLAGS) $< -o $@
@@ -165,13 +177,21 @@ verify-ir:
 
 check-nostd: $(TARGET_BIN)
 	@if [ "$(TARGET)" = "x86_64-windows" ] || [ "$(TARGET)" = "arm64-windows" ]; then \
-	  BAD=$$($(NM_CMD) $(T_PREFIX).o | awk '{print $$NF}' | grep -Ev '^(__imp_)?(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx)$$' || true); \
+	  BAD=$$($(NM_CMD) $(T_PREFIX).o | awk '{print $$NF}' | grep -Ev '^(__imp_)?(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA)$$' || true); \
 	  if [ -n "$$BAD" ]; then \
 	    echo "Disallowed CRT/libc symbols in $(T_PREFIX).o:"; \
 	    echo "$$BAD"; \
 	    exit 1; \
 	  fi; \
-	  echo "Verified $(TARGET_BIN): 0 CRT/libc symbols (Win32 kernel32-only)"; \
+	  echo "Verified $(TARGET_BIN): 0 CRT/libc symbols (Win32 kernel32-only + lazy vulkan-1.dll)"; \
+	elif [ "$(TARGET)" = "arm64-darwin" ] || [ "$(TARGET)" = "x86_64-darwin" ]; then \
+	  BAD=$$($(NM_CMD) $(TARGET_BIN) | sed '/^$$/d' | grep -Ev '^_?(dlopen|dlsym|dlclose)$$' || true); \
+	  if [ -n "$$BAD" ]; then \
+	    echo "Disallowed undefined symbols in $(TARGET_BIN):"; \
+	    echo "$$BAD"; \
+	    exit 1; \
+	  fi; \
+	  echo "Verified $(TARGET_BIN): 0 libc symbols (libSystem dlopen/dlsym/dlclose only for lazy Vulkan)"; \
 	else \
 	  UNDEF=$$($(NM_CMD) $(TARGET_BIN) | wc -l | tr -d ' '); \
 	  echo "Undefined symbols in $(TARGET_BIN): $$UNDEF"; \
@@ -200,20 +220,52 @@ all-targets: verify-ir
 	$(MAKE) TARGET=x86_64-windows   check-nostd
 	$(MAKE) TARGET=arm64-windows    check-nostd
 
-# Optional Vulkan/MLIR GPU runner in pure LLVM IR (keeps build/irontla 100% no_std with 0 libc symbols)
+# Standalone Vulkan/MLIR GPU runner (dynamic vkGetInstanceProcAddr, zero -lvulkan at link time).
+# Note: macOS & Windows `irontla` binaries already embed GPU support directly; this target builds
+# the companion dynamic binary for Linux (where `irontla` stays -static -nostdlib) and native use.
 GPU_RUNNER := $(BUILD_DIR)/irontla-gpu-runner
 UNAME_S    := $(shell uname -s)
-ifeq ($(UNAME_S),Darwin)
-  VULKAN_LDFLAGS ?= -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lvulkan
-else
-  VULKAN_LDFLAGS ?= $(shell pkg-config --libs vulkan 2>/dev/null || echo -lvulkan)
-endif
 
-$(GPU_RUNNER): gpu/irontla_gpu_runner.ll
+$(GPU_RUNNER): $(SYS_SRC) $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll
 	@mkdir -p $(BUILD_DIR)
-	$(OPT) -O3 $< -o $(BUILD_DIR)/gpu_runner.opt.bc
-	$(LLC) -O3 -mcpu=native -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner.opt.bc -o $(BUILD_DIR)/gpu_runner.o
-	$(CLANG) $(BUILD_DIR)/gpu_runner.o -o $@ $(VULKAN_LDFLAGS)
+	@if [ "$(UNAME_S)" = "Darwin" ]; then \
+	  $(LLVM_LINK) $(SYS_SRC) $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner.bc && \
+	  $(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner.bc -o $(BUILD_DIR)/gpu_runner.opt.bc && \
+	  $(LLC) -O3 -mcpu=native -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner.opt.bc -o $(BUILD_DIR)/gpu_runner.o && \
+	  $(CLANG) -nostdlib -lSystem -e _start $(BUILD_DIR)/gpu_runner.o -o $@; \
+	else \
+	  $(LLVM_LINK) --override=gpu/gpu_runner_linux_dl.ll $(SYS_SRC) $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner.bc && \
+	  $(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner.bc -o $(BUILD_DIR)/gpu_runner.opt.bc && \
+	  $(LLC) -O3 -mcpu=native -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner.opt.bc -o $(BUILD_DIR)/gpu_runner.o && \
+	  $(LD_LLD) -e _start $(BUILD_DIR)/gpu_runner.o -ldl -lc -o $@; \
+	fi
+
+# Cross-compile standalone Linux dynamic Vulkan GPU runners (no Linux sysroot or Vulkan SDK required).
+# Generates a tiny synthetic libdl.so.2/libc.so.6 stub so DT_NEEDED entries are emitted for ld-linux.so.
+$(BUILD_DIR)/irontla-gpu-runner-x86_64-linux: runtime/sys_x86_64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll gpu/gpu_runner_linux_dl.ll
+	@mkdir -p $(BUILD_DIR)/stubs
+	printf 'define ptr @dlopen(ptr %%a, i32 %%b) { ret ptr null }\ndefine ptr @dlsym(ptr %%a, ptr %%b) { ret ptr null }\ndefine i32 @dlclose(ptr %%a) { ret i32 0 }\n' > $(BUILD_DIR)/stubs/dl_stub.ll
+	$(LLC) -O0 -mtriple=x86_64-unknown-linux-gnu -filetype=obj -relocation-model=pic $(BUILD_DIR)/stubs/dl_stub.ll -o $(BUILD_DIR)/stubs/dl_x86_64.o
+	$(LD_LLD) -shared -soname libc.so.6 $(BUILD_DIR)/stubs/dl_x86_64.o -o $(BUILD_DIR)/stubs/libc_x86_64.so
+	$(LD_LLD) -shared -soname libdl.so.2 $(BUILD_DIR)/stubs/dl_x86_64.o -o $(BUILD_DIR)/stubs/libdl_x86_64.so
+	$(LLVM_LINK) --override=gpu/gpu_runner_linux_dl.ll runtime/sys_x86_64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner_x86_64_linux.bc
+	$(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner_x86_64_linux.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc
+	$(LLC) -O3 -march=x86-64 -mcpu=x86-64-v3 -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.o
+	$(LD_LLD) -e _start --dynamic-linker=/lib64/ld-linux-x86-64.so.2 --no-as-needed $(BUILD_DIR)/gpu_runner_x86_64_linux.o $(BUILD_DIR)/stubs/libdl_x86_64.so $(BUILD_DIR)/stubs/libc_x86_64.so -o $@
+
+$(BUILD_DIR)/irontla-gpu-runner-arm64-linux: runtime/sys_arm64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll gpu/gpu_runner_linux_dl.ll
+	@mkdir -p $(BUILD_DIR)/stubs
+	printf 'define ptr @dlopen(ptr %%a, i32 %%b) { ret ptr null }\ndefine ptr @dlsym(ptr %%a, ptr %%b) { ret ptr null }\ndefine i32 @dlclose(ptr %%a) { ret i32 0 }\n' > $(BUILD_DIR)/stubs/dl_stub.ll
+	$(LLC) -O0 -mtriple=aarch64-unknown-linux-gnu -filetype=obj -relocation-model=pic $(BUILD_DIR)/stubs/dl_stub.ll -o $(BUILD_DIR)/stubs/dl_arm64.o
+	$(LD_LLD) -shared -soname libc.so.6 $(BUILD_DIR)/stubs/dl_arm64.o -o $(BUILD_DIR)/stubs/libc_arm64.so
+	$(LD_LLD) -shared -soname libdl.so.2 $(BUILD_DIR)/stubs/dl_arm64.o -o $(BUILD_DIR)/stubs/libdl_arm64.so
+	$(LLVM_LINK) --override=gpu/gpu_runner_linux_dl.ll runtime/sys_arm64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner_arm64_linux.bc
+	$(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner_arm64_linux.bc -o $(BUILD_DIR)/gpu_runner_arm64_linux.opt.bc
+	$(LLC) -O3 -march=aarch64 -mcpu=generic -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_arm64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_arm64_linux.o
+	$(LD_LLD) -e _start --dynamic-linker=/lib/ld-linux-aarch64.so.1 --no-as-needed $(BUILD_DIR)/gpu_runner_arm64_linux.o $(BUILD_DIR)/stubs/libdl_arm64.so $(BUILD_DIR)/stubs/libc_arm64.so -o $@
+
+.PHONY: gpu-linux
+gpu-linux: $(BUILD_DIR)/irontla-gpu-runner-x86_64-linux $(BUILD_DIR)/irontla-gpu-runner-arm64-linux
 
 gpu: $(GPU_RUNNER)
 

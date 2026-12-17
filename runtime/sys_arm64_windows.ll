@@ -30,6 +30,18 @@ declare ptr  @CreateEventA(ptr, i32, i32, ptr)
 declare i32  @SetEvent(ptr)
 declare i32  @ResetEvent(ptr)
 declare i64  @GetTickCount64()
+declare ptr  @LoadLibraryA(ptr)
+declare ptr  @GetProcAddress(ptr, ptr)
+declare i32  @FreeLibrary(ptr)
+declare i32  @CreateDirectoryA(ptr, ptr)
+declare i32  @DeleteFileA(ptr)
+declare i32  @MoveFileExA(ptr, ptr, i32)
+declare void @Sleep(i32)
+declare i32  @QueryPerformanceCounter(ptr)
+declare i32  @QueryPerformanceFrequency(ptr)
+declare i32  @CreateProcessA(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)
+declare i32  @GetExitCodeProcess(ptr, ptr)
+declare i32  @GetTempPathA(i32, ptr)
 
 ; File descriptor table mapping POSIX-style fd (3..63) -> Win32 HANDLE
 @g_win_fds = internal global [64 x ptr] zeroinitializer, align 8
@@ -38,7 +50,8 @@ declare i64  @GetTickCount64()
 ; Hash-indexed Win32 manual-reset Event handles backing @sys_ulock_wait/@sys_ulock_wake_all
 @g_win_events = internal global [64 x ptr] zeroinitializer, align 8
 
-@llvm.used = appending global [4 x ptr] [ptr @sys_thread_spawn, ptr @sys_thread_join, ptr @sys_ulock_wait, ptr @sys_ulock_wake_all], section "llvm.metadata"
+@_fltused = global i32 0, align 4
+@llvm.used = appending global [5 x ptr] [ptr @sys_thread_spawn, ptr @sys_thread_join, ptr @sys_ulock_wait, ptr @sys_ulock_wake_all, ptr @_fltused], section "llvm.metadata"
 
 define internal ptr @win_fd_to_handle(i32 %fd) {
 entry:
@@ -489,6 +502,189 @@ define void @sys_exit(i32 %code) noreturn {
 entry:
   call void @ExitProcess(i32 %code)
   unreachable
+}
+
+define i32 @sys_os_id() {
+entry:
+  ret i32 3
+}
+
+define ptr @sys_dlopen(ptr %path) {
+entry:
+  %h = call ptr @LoadLibraryA(ptr %path)
+  ret ptr %h
+}
+
+define ptr @sys_dlsym(ptr %handle, ptr %sym) {
+entry:
+  %p = call ptr @GetProcAddress(ptr %handle, ptr %sym)
+  ret ptr %p
+}
+
+define i32 @sys_dlclose(ptr %handle) {
+entry:
+  %r = call i32 @FreeLibrary(ptr %handle)
+  %ok = icmp ne i32 %r, 0
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
+}
+
+define i32 @sys_mkdir(ptr %path) {
+entry:
+  %r = call i32 @CreateDirectoryA(ptr %path, ptr null)
+  %ok = icmp ne i32 %r, 0
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
+}
+
+define i32 @sys_unlink(ptr %path) {
+entry:
+  %r = call i32 @DeleteFileA(ptr %path)
+  %ok = icmp ne i32 %r, 0
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
+}
+
+define i32 @sys_rename(ptr %oldp, ptr %newp) {
+entry:
+  ; MOVEFILE_REPLACE_EXISTING = 1
+  %r = call i32 @MoveFileExA(ptr %oldp, ptr %newp, i32 1)
+  %ok = icmp ne i32 %r, 0
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
+}
+
+define void @sys_sleep_us(i32 %us) {
+entry:
+  %ok = icmp ugt i32 %us, 0
+  br i1 %ok, label %do_sleep, label %done
+do_sleep:
+  %p1 = add i32 %us, 999
+  %ms = udiv i32 %p1, 1000
+  call void @Sleep(i32 %ms)
+  br label %done
+done:
+  ret void
+}
+
+define i64 @sys_time_us() {
+entry:
+  %cnt = alloca i64, align 8
+  %frq = alloca i64, align 8
+  store i64 0, ptr %cnt, align 8
+  store i64 0, ptr %frq, align 8
+  call i32 @QueryPerformanceCounter(ptr %cnt)
+  call i32 @QueryPerformanceFrequency(ptr %frq)
+  %c = load i64, ptr %cnt, align 8
+  %f = load i64, ptr %frq, align 8
+  %ok = icmp sgt i64 %f, 0
+  br i1 %ok, label %calc, label %zero
+calc:
+  %sec = udiv i64 %c, %f
+  %rem = urem i64 %c, %f
+  %su = mul i64 %sec, 1000000
+  %ru = mul i64 %rem, 1000000
+  %sub = udiv i64 %ru, %f
+  %us = add i64 %su, %sub
+  ret i64 %us
+zero:
+  ret i64 0
+}
+
+@g_win_cmd_pfx = internal constant [12 x i8] c"cmd.exe /c \00"
+@g_win_tmp_fb  = internal constant [2 x i8] c".\00"
+
+define i32 @sys_system(ptr %cmd) {
+entry:
+  %buf = alloca [4096 x i8], align 1
+  br label %cp_pfx
+cp_pfx:
+  %i = phi i64 [ 0, %entry ], [ %i1, %cp_pfx ]
+  %sp = getelementptr inbounds [12 x i8], ptr @g_win_cmd_pfx, i64 0, i64 %i
+  %ch = load i8, ptr %sp, align 1
+  %dp = getelementptr inbounds [4096 x i8], ptr %buf, i64 0, i64 %i
+  store i8 %ch, ptr %dp, align 1
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 11
+  br i1 %more, label %cp_pfx, label %cp_cmd
+cp_cmd:
+  %j = phi i64 [ 0, %cp_pfx ], [ %j1, %cp_cmd_n ]
+  %k = add i64 %j, 11
+  %inb = icmp ult i64 %k, 4095
+  br i1 %inb, label %cp_cmd_n, label %term
+cp_cmd_n:
+  %cp = getelementptr inbounds i8, ptr %cmd, i64 %j
+  %cc = load i8, ptr %cp, align 1
+  %dk = getelementptr inbounds [4096 x i8], ptr %buf, i64 0, i64 %k
+  store i8 %cc, ptr %dk, align 1
+  %is0 = icmp eq i8 %cc, 0
+  %j1 = add i64 %j, 1
+  br i1 %is0, label %launch, label %cp_cmd
+term:
+  %dt = getelementptr inbounds [4096 x i8], ptr %buf, i64 0, i64 4095
+  store i8 0, ptr %dt, align 1
+  br label %launch
+launch:
+  %si = alloca [104 x i8], align 8
+  %pi = alloca [24 x i8], align 8
+  br label %zsi
+zsi:
+  %zi = phi i64 [ 0, %launch ], [ %zi1, %zsi ]
+  %zp = getelementptr inbounds [104 x i8], ptr %si, i64 0, i64 %zi
+  store i8 0, ptr %zp, align 1
+  %zi1 = add i64 %zi, 1
+  %zm = icmp ult i64 %zi1, 104
+  br i1 %zm, label %zsi, label %zpi
+zpi:
+  %pi0 = phi i64 [ 0, %zsi ], [ %pi1, %zpi ]
+  %pp = getelementptr inbounds [24 x i8], ptr %pi, i64 0, i64 %pi0
+  store i8 0, ptr %pp, align 1
+  %pi1 = add i64 %pi0, 1
+  %pm = icmp ult i64 %pi1, 24
+  br i1 %pm, label %zpi, label %go
+go:
+  store i32 104, ptr %si, align 8
+  %ok = call i32 @CreateProcessA(ptr null, ptr %buf, ptr null, ptr null, i32 0, i32 0, ptr null, ptr null, ptr %si, ptr %pi)
+  %is_ok = icmp ne i32 %ok, 0
+  br i1 %is_ok, label %wait, label %fail
+wait:
+  %hp = load ptr, ptr %pi, align 8
+  %ht_p = getelementptr inbounds i8, ptr %pi, i64 8
+  %ht = load ptr, ptr %ht_p, align 8
+  call i32 @WaitForSingleObject(ptr %hp, i32 -1)
+  %ecp = alloca i32, align 4
+  store i32 0, ptr %ecp, align 4
+  call i32 @GetExitCodeProcess(ptr %hp, ptr %ecp)
+  %ec = load i32, ptr %ecp, align 4
+  call i32 @CloseHandle(ptr %ht)
+  call i32 @CloseHandle(ptr %hp)
+  ret i32 %ec
+fail:
+  ret i32 -1
+}
+
+define ptr @sys_temp_dir(ptr %buf, i64 %cap) {
+entry:
+  %c32 = trunc i64 %cap to i32
+  %n = call i32 @GetTempPathA(i32 %c32, ptr %buf)
+  %ok = icmp ugt i32 %n, 0
+  br i1 %ok, label %strip, label %fb
+strip:
+  %n64 = zext i32 %n to i64
+  %last = sub i64 %n64, 1
+  %lp = getelementptr inbounds i8, ptr %buf, i64 %last
+  %lc = load i8, ptr %lp, align 1
+  %is_bs = icmp eq i8 %lc, 92
+  %is_sl = icmp eq i8 %lc, 47
+  %is_sep = or i1 %is_bs, %is_sl
+  br i1 %is_sep, label %chop, label %ret_b
+chop:
+  store i8 0, ptr %lp, align 1
+  br label %ret_b
+ret_b:
+  ret ptr %buf
+fb:
+  ret ptr @g_win_tmp_fb
 }
 
 ; Win64 stack-probe helper (__chkstk) for stack frames >= 4096 bytes.

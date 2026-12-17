@@ -462,3 +462,150 @@ entry:
     (i64 231, i64 %c64)
   unreachable
 }
+
+define i32 @sys_os_id() {
+entry:
+  ret i32 2
+}
+
+; Weak stubs for static Linux binary (overridden by gpu_runner_linux_dl.ll in dynamic runner)
+define weak ptr @sys_dlopen(ptr %path) {
+entry:
+  ret ptr null
+}
+
+define weak ptr @sys_dlsym(ptr %handle, ptr %sym) {
+entry:
+  ret ptr null
+}
+
+define weak i32 @sys_dlclose(ptr %handle) {
+entry:
+  ret i32 0
+}
+
+; SYS_mkdir = 83
+define i32 @sys_mkdir(ptr %path) {
+entry:
+  %ret = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 83, ptr %path, i64 493)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; SYS_unlink = 87
+define i32 @sys_unlink(ptr %path) {
+entry:
+  %ret = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 87, ptr %path)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; SYS_rename = 82
+define i32 @sys_rename(ptr %oldp, ptr %newp) {
+entry:
+  %ret = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 82, ptr %oldp, ptr %newp)
+  %r32 = trunc i64 %ret to i32
+  ret i32 %r32
+}
+
+; SYS_nanosleep = 35
+define void @sys_sleep_us(i32 %us) {
+entry:
+  %ok = icmp ugt i32 %us, 0
+  br i1 %ok, label %do_sleep, label %done
+do_sleep:
+  %us64 = zext i32 %us to i64
+  %sec = udiv i64 %us64, 1000000
+  %rem = urem i64 %us64, 1000000
+  %nsec = mul i64 %rem, 1000
+  %ts = alloca [2 x i64], align 8
+  %p0 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 0
+  %p1 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 1
+  store i64 %sec, ptr %p0, align 8
+  store i64 %nsec, ptr %p1, align 8
+  %ret = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 35, ptr %ts, ptr null)
+  br label %done
+done:
+  ret void
+}
+
+; SYS_clock_gettime = 228 (CLOCK_MONOTONIC = 1)
+define i64 @sys_time_us() {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %p0 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 0
+  %p1 = getelementptr inbounds [2 x i64], ptr %ts, i64 0, i64 1
+  store i64 0, ptr %p0, align 8
+  store i64 0, ptr %p1, align 8
+  %rc = call i64 asm sideeffect
+    "syscall",
+    "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 228, i64 1, ptr %ts)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %calc, label %zero
+calc:
+  %sec = load i64, ptr %p0, align 8
+  %nsec = load i64, ptr %p1, align 8
+  %sec_us = mul i64 %sec, 1000000
+  %sub_us = sdiv i64 %nsec, 1000
+  %us = add i64 %sec_us, %sub_us
+  ret i64 %us
+zero:
+  ret i64 0
+}
+
+@g_sh_path = internal constant [8 x i8] c"/bin/sh\00"
+@g_sh_c    = internal constant [3 x i8] c"-c\00"
+
+define i32 @sys_system(ptr %cmd) {
+entry:
+  %pid = call i32 @sys_fork()
+  %is_child = icmp eq i32 %pid, 0
+  br i1 %is_child, label %child, label %parent
+child:
+  %argv = alloca [4 x ptr], align 8
+  %a0 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 0
+  %a1 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 1
+  %a2 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 2
+  %a3 = getelementptr inbounds [4 x ptr], ptr %argv, i64 0, i64 3
+  store ptr @g_sh_path, ptr %a0, align 8
+  store ptr @g_sh_c, ptr %a1, align 8
+  store ptr %cmd, ptr %a2, align 8
+  store ptr null, ptr %a3, align 8
+  %envp = call ptr @sys_get_envp()
+  call i64 @sys_execve(ptr @g_sh_path, ptr %argv, ptr %envp)
+  call void @sys_exit(i32 127)
+  unreachable
+parent:
+  %err = icmp slt i32 %pid, 0
+  br i1 %err, label %fail, label %wait
+wait:
+  %st = alloca i32, align 4
+  store i32 0, ptr %st, align 4
+  call i32 @sys_wait4(i32 %pid, ptr %st)
+  %sv = load i32, ptr %st, align 4
+  %ec0 = lshr i32 %sv, 8
+  %ec = and i32 %ec0, 255
+  ret i32 %ec
+fail:
+  ret i32 -1
+}
+
+@g_tmp_dir = internal constant [5 x i8] c"/tmp\00"
+
+define ptr @sys_temp_dir(ptr %buf, i64 %cap) {
+entry:
+  ret ptr @g_tmp_dir
+}

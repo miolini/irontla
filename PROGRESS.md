@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.19.1` (updated December 17, 2026).
+Current version: `v0.20.0` (updated December 17, 2026).
+
+## `v0.20.0` — Integrated Single-Binary Dynamic Vulkan GPU Compute (macOS, Windows, Linux) (December 17, 2026)
+
+Merged the Vulkan 1.1+ GPU compute runner directly into the main `irontla` binary on **macOS** (`arm64`, `x86_64`) and **Windows** (`x86_64`, `arm64`) with **zero compile-time `-lvulkan` or libc dependency**, and added cross-compiled dynamic Linux `irontla-gpu-runner` binaries (`x86_64`, `arm64`) — all in 100% pure target-independent LLVM IR (`.ll`):
+
+- **Cross-Platform Dynamic Vulkan 1.1+ Loader ([gpu/gpu_vk_loader.ll](file:///Users/mio/work/irontla/gpu/gpu_vk_loader.ll)):** Replaces the 48 statically linked `vk*` declarations with lazy runtime dispatch through `vkGetInstanceProcAddr`. Loads `libvulkan.1.dylib` / `libMoltenVK.dylib` (macOS), `vulkan-1.dll` (Windows), or `libvulkan.so.1` / `libvulkan.so` (Linux) only when GPU execution is requested/probed, so `irontla` still starts cleanly on machines without Vulkan installed and cross-compiles without target-OS Vulkan SDK sysroots.
+- **`no_std` GPU Runtime & Fixed-Arity Formatters ([gpu/gpu_runtime.ll](file:///Users/mio/work/irontla/gpu/gpu_runtime.ll)):** Replaced all 38 libc/POSIX calls (`malloc`, `fopen`, `printf`, `snprintf`, `system`, `mmap`, `gettimeofday`, etc.) and 41 variadic formatting calls in [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll) with `no_std` shims backed by `runtime/sys_*.ll`, `runtime/mem.ll`, and `runtime/io.ll` plus zero-`va_arg` fixed-arity formatters (100% ABI-safe across all 8 architectures). Uses cross-platform cache dir (`/tmp/irontla_gpu_cache` on POSIX, `<TEMP>/irontla_gpu_cache` on Windows).
+- **OS Primitives (`runtime/sys_*.ll`, [runtime/kernel32.def](file:///Users/mio/work/irontla/runtime/kernel32.def)):** Added `@sys_os_id`, `@sys_dlopen`, `@sys_dlsym`, `@sys_dlclose`, `@sys_mkdir`, `@sys_unlink`, `@sys_rename`, `@sys_sleep_us`, `@sys_time_us`, `@sys_system`, and `@sys_temp_dir` across all 7 targets:
+  - **macOS:** `dlopen`/`dlsym` via `libSystem.B.dylib` (only `_dlopen`/`_dlsym` undefined; `otool -L` remains strictly `/usr/lib/libSystem.B.dylib`).
+  - **Windows:** `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` + `CreateDirectoryA`/`DeleteFileA`/`MoveFileExA`/`Sleep`/`QueryPerformanceCounter`/`CreateProcessA`/`GetTempPathA` via `kernel32.dll` (still `0` CRT/libc symbols).
+  - **Linux:** Weak stubs keep the main Linux `irontla` binary 100% `-static -nostdlib` with `0` undefined symbols (via [gpu/gpu_stub.ll](file:///Users/mio/work/irontla/gpu/gpu_stub.ll)). Companion `irontla-gpu-runner-{x86_64,arm64}-linux` binaries override them via [gpu/gpu_runner_linux_dl.ll](file:///Users/mio/work/irontla/gpu/gpu_runner_linux_dl.ll) and [gpu/gpu_runner_entry.ll](file:///Users/mio/work/irontla/gpu/gpu_runner_entry.ll), cross-compiled from macOS with synthetic `libdl.so.2`/`libc.so.6` `DT_NEEDED` stubs (no Linux sysroot or Vulkan SDK required).
+- **In-Process Execution ([src/main.ll](file:///Users/mio/work/irontla/src/main.ll)):** `probe_auto_gpu` and `gpu_exec_prep` check `@gpu_vk_available()` and call `@gpu_runner_main` directly in-process when available (zero `fork`/`execve`), falling back to external `irontla-gpu-runner` on static Linux or exiting `150` with a clear diagnostic when unavailable.
+- **Verification:**
+  - Single-binary macOS `arm64` GPU test (with `build/irontla-gpu-runner` deleted): `arc-swap / MC.cfg` (`rc=0`, exact `160,809` distinct / depth `35`, `0.53 s` wall / `222.2 ms` kernel), `arc-swap / MC_hunt_ordering.cfg` (`rc=12`, `WriterPaysAllDebts` violated), and cold MLIR→SPIR-V compile (`BoundedSeq.tla`, `rc=0`, `45` distinct, `.spv` + `.vkcache` generated).
+  - Full suite: `make check-version` (`v0.20.0`), `make verify-ir` (31/31), `make test-gpu-corpus` (25/25), `make test-runtime`, `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2, `DT_NEEDED` verified with `llvm-readelf -d`; Windows & Linux binaries cross-compiled and verified for imports, not executed on native Windows/Linux GPUs yet), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19).
 
 ## `v0.19.1` — Real `IOEnv` Support for `Trace.tla` & Full SANY Table-7 Backslash Lexing (December 17, 2026)
 
