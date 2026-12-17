@@ -78,6 +78,8 @@ declare i32  @module_find_const(ptr, i32)
 
 declare ptr  @val_make_bool(ptr, i64)
 declare ptr  @val_make_int(ptr, i64)
+declare ptr  @sys_get_envp()
+declare i64  @rt_strlen(ptr)
 declare ptr  @val_make_str(ptr, i32)
 declare ptr  @val_make_model(ptr, i32)
 declare ptr  @val_make_interval(ptr, i64, i64)
@@ -12482,8 +12484,8 @@ id_chk_ioenv:
   br i1 %is_ioenv, label %id_ret_ioenv, label %id_chk_trace
 
 id_ret_ioenv:
-  %rv_ioenv = call ptr @val_make_record(ptr %arena, ptr null, i64 0)
-  ret ptr %rv_ioenv
+  %ioe_rv = call ptr @eval_build_ioenv(ptr %arena)
+  ret ptr %ioe_rv
 
 id_chk_trace:
   %s_trace = load i32, ptr @g_sym_Trace, align 4
@@ -20013,4 +20015,70 @@ next_line:
 ret_ok:
   call void @io_flush_all()
   ret i32 0
+}
+
+; -----------------------------------------------------------------------------
+; @eval_build_ioenv(ptr %arena): build TLA+ record [k |-> v] from @sys_get_envp()
+; -----------------------------------------------------------------------------
+define internal ptr @eval_build_ioenv(ptr %arena) {
+entry:
+  %envp = call ptr @sys_get_envp()
+  %enull = icmp eq ptr %envp, null
+  br i1 %enull, label %ret_empty, label %alloc_buf
+ret_empty:
+  %er = call ptr @val_make_record(ptr %arena, ptr null, i64 0)
+  ret ptr %er
+alloc_buf:
+  %buf = call ptr @arena_alloc(ptr %arena, i64 16384) ; up to 1024 %KVEntry (16B each)
+  %bnull = icmp eq ptr %buf, null
+  br i1 %bnull, label %ret_empty, label %loop
+loop:
+  %i = phi i64 [ 0, %alloc_buf ], [ %i1, %next ]
+  %cnt = phi i64 [ 0, %alloc_buf ], [ %cnt_n, %next ]
+  %lim = icmp sge i64 %cnt, 1024
+  br i1 %lim, label %done, label %load_ent
+load_ent:
+  %ep = getelementptr inbounds ptr, ptr %envp, i64 %i
+  %s = load ptr, ptr %ep, align 8
+  %snull = icmp eq ptr %s, null
+  br i1 %snull, label %done, label %find_eq
+find_eq:
+  %j = phi i64 [ 0, %load_ent ], [ %j1, %find_eq_step ]
+  %cp = getelementptr inbounds i8, ptr %s, i64 %j
+  %ch = load i8, ptr %cp, align 1
+  %is_z = icmp eq i8 %ch, 0
+  br i1 %is_z, label %skip_ent, label %chk_eq
+chk_eq:
+  %is_eq = icmp eq i8 %ch, 61 ; '='
+  br i1 %is_eq, label %found_eq, label %find_eq_step
+find_eq_step:
+  %j1 = add i64 %j, 1
+  br label %find_eq
+found_eq:
+  %has_key = icmp sgt i64 %j, 0
+  br i1 %has_key, label %make_kv, label %skip_ent
+make_kv:
+  %voff = add i64 %j, 1
+  %vptr = getelementptr inbounds i8, ptr %s, i64 %voff
+  %vlen = call i64 @rt_strlen(ptr %vptr)
+  %ksym = call i32 @intern_str(ptr %s, i64 %j)
+  %vsym = call i32 @intern_str(ptr %vptr, i64 %vlen)
+  %kval = call ptr @val_make_str(ptr %arena, i32 %ksym)
+  %vval = call ptr @val_make_str(ptr %arena, i32 %vsym)
+  %slot = getelementptr inbounds %KVEntry, ptr %buf, i64 %cnt
+  %sk = getelementptr inbounds %KVEntry, ptr %slot, i32 0, i32 0
+  %sv = getelementptr inbounds %KVEntry, ptr %slot, i32 0, i32 1
+  store ptr %kval, ptr %sk, align 8
+  store ptr %vval, ptr %sv, align 8
+  %cnt1 = add i64 %cnt, 1
+  br label %next
+skip_ent:
+  br label %next
+next:
+  %cnt_n = phi i64 [ %cnt1, %make_kv ], [ %cnt, %skip_ent ]
+  %i1 = add i64 %i, 1
+  br label %loop
+done:
+  %rec = call ptr @val_make_record(ptr %arena, ptr %buf, i64 %cnt)
+  ret ptr %rec
 }

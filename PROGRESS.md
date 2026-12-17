@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v0.19.0` (updated December 17, 2026).
+Current version: `v0.19.1` (updated December 17, 2026).
+
+## `v0.19.1` — Real `IOEnv` Support for `Trace.tla` & Full SANY Table-7 Backslash Lexing (December 17, 2026)
+
+Swept 40 `MC.tla` specs across 15 systems in `specular-org/specular-case-studies` and verified `Trace.tla` trace validation & `inv_checking_tool` output compatibility. Fixed the remaining gaps in 100% pure `no_std` LLVM IR:
+
+- **Real `IOEnv` Record from `@sys_get_envp()` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):** Replaced the hardcoded empty-record stub at `id_ret_ioenv` with `@eval_build_ioenv`, populating `[k |-> v]` (up to 1,024 environment variables) from the cross-platform `@sys_get_envp()` helper (present on all 7 `runtime/sys_*.ll` targets). Verified `JSON=...` + `IOEnv.JSON` + `ndJsonDeserialize` round-trip (`rc=0`).
+- **Full SANY Table-7 Backslash Operator Table ([src/lexer.ll](file:///Users/mio/work/irontla/src/lexer.ll)):** Added all remaining standard lowercase TLA+ backslash operators (`\ll`, `\gg`, `\wr`, `\sim`, `\neq`, `\cong`, `\star`, `\odot`, `\cdot`, `\uplus`, `\doteq`, `\simeq`, `\asymp`, `\ominus`, `\oslash`, `\subset`, `\supset`, `\approx`, `\propto`, `\preceq`, `\succeq`, `\bullet`, `\bigcirc`, `\supseteq`, `\sqsubset`, `\sqsupset`, `\setminus`, `\sqsubseteq`, `\sqsupseteq`) to `@match_bs_op` and changed `unknown:` to return `0` so unrecognized backslash words (including lowercase no-space set difference like `(a\b)\cup(b\a)`) rewind and emit `\` (`TOK_SETMINUS = 104`).
+- **Clean `tests/verify.sh` Check ([tests/verify.sh](file:///Users/mio/work/irontla/tests/verify.sh)):** Excluded `.def` linker import-library definition files (`runtime/kernel32.def`) from the non-`.ll` source-file check.
+- **Confirmed Warm GPU Caching:** `gpu/irontla_gpu_runner.ll` already caches `.spv` + `.vkcache` in `/tmp/irontla_gpu_cache/`; `arc-swap / MC.cfg` warm `--gpu` runs in **`0.51 s`** total wall time (`285 ms` kernel, **9.7× faster** than Java TLC's `4.95 s`, **2.2× faster** than 4T CPU's `1.11 s`).
+- **Verification:**
+  - `specular-case-studies` 40-spec sweep (15 systems): **35/35** valid runnable `MC.tla` specs pass (28 initial + **7/7** `etcd/V01..V03` fixed; 2 failures confirmed as spec bugs in Java TLC: `cometbft/haiku-full` and `guava-retrying/phase2`; 3 `etcd/V00` `MC.cfg` hit 10 s timeout at `-depth 2`, `MC_smoke.cfg` passes in `0.05 s`).
+  - Full suite: `make check-version` (`v0.19.1`), `make verify-ir` (26/26), `make test-gpu-corpus` (25/25), `make test-runtime`, `make all-targets` (8/8, 0 CRT/libc symbols), `tests/verify.sh` (exit `0`, 12/12 golden), `tests/test_stability.sh` (19/19).
 
 ## `v0.19.0` — Strict `--gpu` Execution (No Silent CPU Fallback) & GPU Tuple-Binder Set Filters (`arc-swap` 7/7 on Metal GPU) (December 17, 2026)
 

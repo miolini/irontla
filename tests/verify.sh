@@ -48,7 +48,7 @@ if [[ "$SKIP_NOSTD" -eq 0 ]]; then
   echo "=== [1/2] Pure no_std LLVM IR Verification ==="
 
   # 1. Confirm zero non-.ll source files in runtime/ and src/
-  NON_LL=$(find runtime src -type f ! -name "*.ll" 2>/dev/null || true)
+  NON_LL=$(find runtime src -type f ! -name "*.ll" ! -name "*.def" 2>/dev/null || true)
   if [[ -n "$NON_LL" ]]; then
     echo "FAIL: Non-.ll source files found in runtime/ or src/:"
     echo "$NON_LL"

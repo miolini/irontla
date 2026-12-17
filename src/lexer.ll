@@ -121,6 +121,35 @@ declare void @io_write_nl(i32)
 @.bs_sqcap       = private unnamed_addr constant [5 x i8] c"sqcap"
 @.bs_sqcup       = private unnamed_addr constant [5 x i8] c"sqcup"
 @.bs_otimes      = private unnamed_addr constant [6 x i8] c"otimes"
+@.bs_ll          = private unnamed_addr constant [2 x i8] c"ll"
+@.bs_gg          = private unnamed_addr constant [2 x i8] c"gg"
+@.bs_wr          = private unnamed_addr constant [2 x i8] c"wr"
+@.bs_sim         = private unnamed_addr constant [3 x i8] c"sim"
+@.bs_neq         = private unnamed_addr constant [3 x i8] c"neq"
+@.bs_cong        = private unnamed_addr constant [4 x i8] c"cong"
+@.bs_star        = private unnamed_addr constant [4 x i8] c"star"
+@.bs_odot        = private unnamed_addr constant [4 x i8] c"odot"
+@.bs_cdot        = private unnamed_addr constant [4 x i8] c"cdot"
+@.bs_uplus       = private unnamed_addr constant [5 x i8] c"uplus"
+@.bs_doteq       = private unnamed_addr constant [5 x i8] c"doteq"
+@.bs_simeq       = private unnamed_addr constant [5 x i8] c"simeq"
+@.bs_asymp       = private unnamed_addr constant [5 x i8] c"asymp"
+@.bs_ominus      = private unnamed_addr constant [6 x i8] c"ominus"
+@.bs_oslash      = private unnamed_addr constant [6 x i8] c"oslash"
+@.bs_subset      = private unnamed_addr constant [6 x i8] c"subset"
+@.bs_supset      = private unnamed_addr constant [6 x i8] c"supset"
+@.bs_approx      = private unnamed_addr constant [6 x i8] c"approx"
+@.bs_propto      = private unnamed_addr constant [6 x i8] c"propto"
+@.bs_preceq      = private unnamed_addr constant [6 x i8] c"preceq"
+@.bs_succeq      = private unnamed_addr constant [6 x i8] c"succeq"
+@.bs_bullet      = private unnamed_addr constant [6 x i8] c"bullet"
+@.bs_bigcirc     = private unnamed_addr constant [7 x i8] c"bigcirc"
+@.bs_supseteq    = private unnamed_addr constant [8 x i8] c"supseteq"
+@.bs_sqsubset    = private unnamed_addr constant [8 x i8] c"sqsubset"
+@.bs_sqsupset    = private unnamed_addr constant [8 x i8] c"sqsupset"
+@.bs_setminus    = private unnamed_addr constant [8 x i8] c"setminus"
+@.bs_sqsubseteq  = private unnamed_addr constant [10 x i8] c"sqsubseteq"
+@.bs_sqsupseteq  = private unnamed_addr constant [10 x i8] c"sqsupseteq"
 
 @.err_lex_prefix = private unnamed_addr constant [20 x i8] c"Lexer error at line\00"
 @.err_lex_col    = private unnamed_addr constant [7 x i8]  c", col \00"
@@ -656,8 +685,10 @@ entry:
     i64 4, label %len4
     i64 5, label %len5
     i64 6, label %len6
+    i64 7, label %len7
     i64 8, label %len8
     i64 9, label %len9
+    i64 10, label %len10
   ]
 
 len1:
@@ -687,7 +718,16 @@ c_AA:
   br i1 %b_AA, label %r_FORALL, label %c_EE
 c_EE:
   %b_EE = call i1 @rt_streq(ptr %p, i64 2, ptr @.bs_EE, i64 2)
-  br i1 %b_EE, label %r_EXISTS, label %unknown
+  br i1 %b_EE, label %r_EXISTS, label %c_ll
+c_ll:
+  %b_ll = call i1 @rt_streq(ptr %p, i64 2, ptr @.bs_ll, i64 2)
+  br i1 %b_ll, label %r_UINFIX, label %c_gg
+c_gg:
+  %b_gg = call i1 @rt_streq(ptr %p, i64 2, ptr @.bs_gg, i64 2)
+  br i1 %b_gg, label %r_UINFIX, label %c_wr
+c_wr:
+  %b_wr = call i1 @rt_streq(ptr %p, i64 2, ptr @.bs_wr, i64 2)
+  br i1 %b_wr, label %r_UINFIX, label %unknown
 
 len3:
   %b_cup = call i1 @rt_streq(ptr %p, i64 3, ptr @.bs_cup, i64 3)
@@ -721,7 +761,15 @@ r_LE:
   ret i32 89
 c_geq:
   %b_geq = call i1 @rt_streq(ptr %p, i64 3, ptr @.bs_geq, i64 3)
-  br i1 %b_geq, label %r_GE, label %unknown
+  br i1 %b_geq, label %r_GE, label %c_sim
+c_sim:
+  %b_sim = call i1 @rt_streq(ptr %p, i64 3, ptr @.bs_sim, i64 3)
+  br i1 %b_sim, label %r_UINFIX, label %c_neq
+c_neq:
+  %b_neq = call i1 @rt_streq(ptr %p, i64 3, ptr @.bs_neq, i64 3)
+  br i1 %b_neq, label %r_NEQ, label %unknown
+r_NEQ:
+  ret i32 87
 r_GE:
   ret i32 91
 
@@ -739,7 +787,19 @@ c_prec:
   br i1 %b_prec, label %r_UINFIX, label %c_succ
 c_succ:
   %b_succ = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_succ, i64 4)
-  br i1 %b_succ, label %r_UINFIX, label %unknown
+  br i1 %b_succ, label %r_UINFIX, label %c_cong
+c_cong:
+  %b_cong = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_cong, i64 4)
+  br i1 %b_cong, label %r_UINFIX, label %c_star
+c_star:
+  %b_star = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_star, i64 4)
+  br i1 %b_star, label %r_UINFIX, label %c_odot
+c_odot:
+  %b_odot = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_odot, i64 4)
+  br i1 %b_odot, label %r_UINFIX, label %c_cdot
+c_cdot:
+  %b_cdot = call i1 @rt_streq(ptr %p, i64 4, ptr @.bs_cdot, i64 4)
+  br i1 %b_cdot, label %r_UINFIX, label %unknown
 r_AND:
   ret i32 81
 r_UINFIX:
@@ -767,17 +827,74 @@ c_sqcap:
   br i1 %b_sqcap, label %r_UINFIX, label %c_sqcup
 c_sqcup:
   %b_sqcup = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_sqcup, i64 5)
-  br i1 %b_sqcup, label %r_UINFIX, label %unknown
+  br i1 %b_sqcup, label %r_UINFIX, label %c_uplus
+c_uplus:
+  %b_uplus = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_uplus, i64 5)
+  br i1 %b_uplus, label %r_UINFIX, label %c_doteq
+c_doteq:
+  %b_doteq = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_doteq, i64 5)
+  br i1 %b_doteq, label %r_UINFIX, label %c_simeq
+c_simeq:
+  %b_simeq = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_simeq, i64 5)
+  br i1 %b_simeq, label %r_UINFIX, label %c_asymp
+c_asymp:
+  %b_asymp = call i1 @rt_streq(ptr %p, i64 5, ptr @.bs_asymp, i64 5)
+  br i1 %b_asymp, label %r_UINFIX, label %unknown
 r_IFF:
   ret i32 85
 
 len6:
   %b_otimes = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_otimes, i64 6)
-  br i1 %b_otimes, label %r_UINFIX, label %unknown
+  br i1 %b_otimes, label %r_UINFIX, label %c_ominus
+c_ominus:
+  %b_ominus = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_ominus, i64 6)
+  br i1 %b_ominus, label %r_UINFIX, label %c_oslash
+c_oslash:
+  %b_oslash = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_oslash, i64 6)
+  br i1 %b_oslash, label %r_UINFIX, label %c_subset
+c_subset:
+  %b_subset = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_subset, i64 6)
+  br i1 %b_subset, label %r_UINFIX, label %c_supset
+c_supset:
+  %b_supset = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_supset, i64 6)
+  br i1 %b_supset, label %r_UINFIX, label %c_approx
+c_approx:
+  %b_approx = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_approx, i64 6)
+  br i1 %b_approx, label %r_UINFIX, label %c_propto
+c_propto:
+  %b_propto = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_propto, i64 6)
+  br i1 %b_propto, label %r_UINFIX, label %c_preceq
+c_preceq:
+  %b_preceq = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_preceq, i64 6)
+  br i1 %b_preceq, label %r_UINFIX, label %c_succeq
+c_succeq:
+  %b_succeq = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_succeq, i64 6)
+  br i1 %b_succeq, label %r_UINFIX, label %c_bullet
+c_bullet:
+  %b_bullet = call i1 @rt_streq(ptr %p, i64 6, ptr @.bs_bullet, i64 6)
+  br i1 %b_bullet, label %r_UINFIX, label %unknown
+
+len7:
+  %b_bigcirc = call i1 @rt_streq(ptr %p, i64 7, ptr @.bs_bigcirc, i64 7)
+  br i1 %b_bigcirc, label %r_UINFIX, label %unknown
 
 len8:
   %b_subseteq = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_subseteq, i64 8)
-  br i1 %b_subseteq, label %r_SUBSETEQ, label %unknown
+  br i1 %b_subseteq, label %r_SUBSETEQ, label %c_supseteq
+c_supseteq:
+  %b_supseteq = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_supseteq, i64 8)
+  br i1 %b_supseteq, label %r_UINFIX, label %c_sqsubset
+c_sqsubset:
+  %b_sqsubset = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_sqsubset, i64 8)
+  br i1 %b_sqsubset, label %r_UINFIX, label %c_sqsupset
+c_sqsupset:
+  %b_sqsupset = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_sqsupset, i64 8)
+  br i1 %b_sqsupset, label %r_UINFIX, label %c_setminus
+c_setminus:
+  %b_setminus = call i1 @rt_streq(ptr %p, i64 8, ptr @.bs_setminus, i64 8)
+  br i1 %b_setminus, label %r_SETMINUS, label %unknown
+r_SETMINUS:
+  ret i32 104
 r_SUBSETEQ:
   ret i32 101
 
@@ -785,21 +902,17 @@ len9:
   %b_intersect = call i1 @rt_streq(ptr %p, i64 9, ptr @.bs_intersect, i64 9)
   br i1 %b_intersect, label %r_CAP, label %unknown
 
+len10:
+  %b_sqsubseteq = call i1 @rt_streq(ptr %p, i64 10, ptr @.bs_sqsubseteq, i64 10)
+  br i1 %b_sqsubseteq, label %r_UINFIX, label %c_sqsupseteq
+c_sqsupseteq:
+  %b_sqsupseteq = call i1 @rt_streq(ptr %p, i64 10, ptr @.bs_sqsupseteq, i64 10)
+  br i1 %b_sqsupseteq, label %r_UINFIX, label %unknown
+
 unknown:
-  ; Only lowercase backslash words can be user-definable TLA+ operators (\preceq, \sqsubseteq, \ominus, ...).
-  ; Uppercase words (\A, \E, \AA, \EE, \X are handled above) indicate set difference without space (e.g. Server\Joining).
-  %u_empty = icmp eq i64 %n, 0
-  br i1 %u_empty, label %u_ret0, label %u_chk
-u_chk:
-  %u0 = load i8, ptr %p, align 1
-  %u_geA = icmp uge i8 %u0, 65
-  %u_leZ = icmp ule i8 %u0, 90
-  %u_up = and i1 %u_geA, %u_leZ
-  br i1 %u_up, label %u_ret0, label %u_ret_ui
-u_ret0:
+  ; Not a recognized TLA+ Table-7 backslash operator: return 0 so lex_backslash emits '\' (TOK_SETMINUS=104)
+  ; and lets the following identifier (e.g. a\b, b\a, Server\Joining) lex normally.
   ret i32 0
-u_ret_ui:
-  ret i32 120
 }
 
 ; -----------------------------------------------------------------------------
