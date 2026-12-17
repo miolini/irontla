@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.18.1` (updated December 16, 2026).
+Current version: `v0.18.2` (updated December 17, 2026).
+
+## `v0.18.2` — No-Space Set Difference Lexing & Exact Deterministic `SYMMETRY` + `VIEW` Reduction (December 17, 2026)
+
+Fixed two real-world compatibility bugs discovered while testing unmodified specs from `specular-org/specular-case-studies` (100% pure `no_std` LLVM IR):
+
+- **No-Space Set Difference (`Server\Joining`) (`src/lexer.ll`):** `@match_bs_op` previously returned `TOK_USER_INFIX` (`120`) for all unknown `\word` tokens, breaking expressions like `SetSequence(Server\Joining)` in `etcd-raft-ci-evolution-20260923/frozen/V00/spec/base.tla:51`. Updated `@match_bs_op` to return `0` for unknown uppercase-starting backslash words (all valid TLA+ uppercase backslash operators `\A`, `\E`, `\AA`, `\EE`, `\X` and radix literals are handled explicitly), and updated `bad_bs` in `@lex_backslash` to rewind to `word_start` and emit `\` (`TOK_SETMINUS = 104`).
+- **Exact Deterministic `SYMMETRY` + `VIEW` Fingerprinting (`src/checker.ll`):**
+  - Previously, `@checker_eval_view_fp` ignored `SYMMETRY` when `VIEW` was active (1T missed symmetry reduction), and multi-worker `try_ins` omitted `%has_pvb` when guarding orbit insertion (mixing `VIEW` hashes with raw-state symmetry orbit hashes, causing `~2%` 4T variance on `arc-swap_2`).
+  - Updated `@checker_eval_view_fp` to wrap the evaluated `VIEW` value in a 1-element `%State` and compute its canonical `SYMMETRY`-reduced fingerprint (`@checker_canon_relabel_fp` when `sf_v == 2`, else `@checker_par_canon_fp`), and guarded multi-worker `try_ins` with `%skip_orbit = or i1 %is_canon, %has_pvb`.
+  - Added an `O(1)` raw-`VIEW` duplicate pre-check (`fp_view_orb_par`) before single-pass canonical orbit insertion (`@checker_par_sym_insert`) in multi-worker mode so duplicate `VIEW` states avoid redundant `|G|` permutation hashing (`arc-swap_2` dropped from `94.1 s` to `26.33–30.02 s` while keeping exact parity).
+- **Verification on `specular-org/specular-case-studies` (4T, unmodified `MC.tla`):**
+  - `etcd/etcd-raft-ci-evolution-20260923/frozen/V00` (`MC_smoke.cfg`): **`0.05 s`** vs. Java TLC `1.96 s` (**39.2× faster**), exact `1,605` distinct (`7,392` vs. `7,830` gen, `rc=0`).
+  - `arc-swap/case-studies-arc-swap_2` (`SYMMETRY MCSymmetry` + `VIEW MCView`): **`26.33 s`** (`2,062 MB`; run #1 `30.02 s`) vs. Java TLC `114.91 s` (`4,006 MB`, **4.36× faster**), exact deterministic **`9,220,915` generated / `2,017,751` distinct** across repeated 4T runs (0 variance).
+  - Minimal `SYMMETRY` + `VIEW` regression (`SV.tla`): `7` gen / `1` distinct on 1T and 4T (matching Java TLC).
+  - Full suite: `make check-version` (`v0.18.2`), `make verify-ir` (26/26), `make test-runtime`, `make all-targets` (8/8), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19).
 
 ## `v0.18.1` — Inlined Dense-Bitmap AOT Fast Path & Low-Overhead Level Runtime (`Grid100M_set` **1.76×** vs. `tlz 0.6.0`, **2.89×** vs. `warpspec 0.4.0`) (December 16, 2026)
 

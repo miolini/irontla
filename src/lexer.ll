@@ -786,7 +786,20 @@ len9:
   br i1 %b_intersect, label %r_CAP, label %unknown
 
 unknown:
-  ret i32 120 ; TOK_USER_INFIX for all other TLA+ backslash operators (\preceq, \sqsubseteq, \ominus, ...)
+  ; Only lowercase backslash words can be user-definable TLA+ operators (\preceq, \sqsubseteq, \ominus, ...).
+  ; Uppercase words (\A, \E, \AA, \EE, \X are handled above) indicate set difference without space (e.g. Server\Joining).
+  %u_empty = icmp eq i64 %n, 0
+  br i1 %u_empty, label %u_ret0, label %u_chk
+u_chk:
+  %u0 = load i8, ptr %p, align 1
+  %u_geA = icmp uge i8 %u0, 65
+  %u_leZ = icmp ule i8 %u0, 90
+  %u_up = and i1 %u_geA, %u_leZ
+  br i1 %u_up, label %u_ret0, label %u_ret_ui
+u_ret0:
+  ret i32 0
+u_ret_ui:
+  ret i32 120
 }
 
 ; -----------------------------------------------------------------------------
@@ -1434,7 +1447,11 @@ word_done:
   br i1 %is_unk, label %bad_bs, label %emit_bs
 
 bad_bs:
-  call void @lex_error(ptr %ls, i32 %start_line, i32 %start_col, ptr @.err_bad_bs)
+  ; Unknown backslash operator (e.g. Server\Joining): emit '\' (TOK_SETMINUS=104) and let identifier follow.
+  store i64 %word_start, ptr %p_pos, align 8
+  %bs_col1 = add i32 %start_col, 1
+  store i32 %bs_col1, ptr %p_col, align 4
+  call void @lex_emit(ptr %ls, i32 104, i32 0, i64 0, ptr %text_ptr, i32 1, i32 %start_line, i32 %start_col)
   ret void
 
 emit_bs:

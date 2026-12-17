@@ -87,6 +87,12 @@ ret_oom:
 @g_no_trace      = internal global i32 0, align 4
 @g_can_pp_rec    = internal global i32 0, align 4
 @g_par_view_body = internal global ptr null, align 8
+@g_view_sym_pa   = internal global ptr null, align 8
+@g_view_sym_la   = internal global ptr null, align 8
+@g_view_sym_sf   = internal global ptr null, align 8
+@g_view_sym_np   = internal global i64 0, align 8
+@g_view_sym_ll   = internal global i32 0, align 4
+@g_view_sym_mo   = internal global i32 0, align 4
 @g_simulate      = internal global i32 0, align 4
 @g_sim_num       = internal global i64 100, align 8
 @g_seed          = internal global i64 42, align 8
@@ -1371,7 +1377,49 @@ entry:
   br i1 %vv_ok, label %hash_v, label %fallback
 
 hash_v:
-  %vh = call i64 @val_hash(ptr %vv)
+  %vnp = load i64, ptr @g_view_sym_np, align 8
+  %v_has_sym = icmp sgt i64 %vnp, 0
+  br i1 %v_has_sym, label %hash_v_sym, label %hash_v_plain
+
+hash_v_plain:
+  %vh_p = call i64 @val_hash(ptr %vv)
+  br label %hash_v_done
+
+hash_v_sym:
+  %vslot = alloca ptr, align 8
+  store ptr %vv, ptr %vslot, align 8
+  %vst = alloca %State, align 8
+  %vs0 = getelementptr inbounds %State, ptr %vst, i32 0, i32 0
+  store ptr %vslot, ptr %vs0, align 8
+  %vs1 = getelementptr inbounds %State, ptr %vst, i32 0, i32 1
+  store i32 1, ptr %vs1, align 4
+  %vs2 = getelementptr inbounds %State, ptr %vst, i32 0, i32 2
+  store i32 0, ptr %vs2, align 4
+  %vs3 = getelementptr inbounds %State, ptr %vst, i32 0, i32 3
+  store i64 0, ptr %vs3, align 8
+  %vs4 = getelementptr inbounds %State, ptr %vst, i32 0, i32 4
+  store i64 -1, ptr %vs4, align 8
+  %vsf = load ptr, ptr @g_view_sym_sf, align 8
+  %vsf_vp = getelementptr inbounds %SymFactor, ptr %vsf, i32 0, i32 0
+  %vsf_v = load i32, ptr %vsf_vp, align 4
+  %v_is_c2 = icmp eq i32 %vsf_v, 2
+  br i1 %v_is_c2, label %hash_v_c2, label %hash_v_orb
+
+hash_v_c2:
+  %vh_c2 = call i64 @checker_canon_relabel_fp(ptr %scratch_arena, ptr %vst, ptr %vsf)
+  br label %hash_v_done
+
+hash_v_orb:
+  %vpa = load ptr, ptr @g_view_sym_pa, align 8
+  %vla = load ptr, ptr @g_view_sym_la, align 8
+  %vll = load i32, ptr @g_view_sym_ll, align 4
+  %vmo = load i32, ptr @g_view_sym_mo, align 4
+  %vfp0 = call i64 @state_fp(ptr %vst)
+  %vh_orb = call i64 @checker_par_canon_fp(ptr %scratch_arena, ptr %vst, i64 %vfp0, ptr %vpa, ptr %vla, i32 %vll, i32 %vmo, ptr %vsf, i64 %vnp)
+  br label %hash_v_done
+
+hash_v_done:
+  %vh = phi i64 [ %vh_p, %hash_v_plain ], [ %vh_c2, %hash_v_c2 ], [ %vh_orb, %hash_v_orb ]
   call void @eval_clear_state_cache()
   store i64 %saved_u, ptr %p_used, align 8
   ret i64 %vh
@@ -6458,8 +6506,78 @@ dedup:
   br i1 %has_pvb, label %fp_view_par, label %fp_no_view_par
 
 fp_view_par:
+  %np_vp = load i64, ptr %p_np, align 8
+  %vp_hs = icmp sgt i64 %np_vp, 0
+  %vp_nc = xor i1 %is_canon, true
+  %vp_orb = and i1 %vp_hs, %vp_nc
+  br i1 %vp_orb, label %fp_view_orb_par, label %fp_view_plain_par
+
+fp_view_plain_par:
   %nfp_vp = call i64 @checker_eval_view_fp(ptr %sc, ptr %mod, ptr %pvb, ptr %nxt_st)
   br label %fp_ready
+
+fp_view_orb_par:
+  ; Fast O(1) duplicate pre-check on raw VIEW fp, falling back to single-pass canonical orbit insert on miss.
+  %vo_pu = getelementptr inbounds %Arena, ptr %sc, i32 0, i32 1
+  %vo_su = load i64, ptr %vo_pu, align 8
+  %vo_env = alloca %Env, align 8
+  call void @checker_init_env(ptr %vo_env, ptr %mod, ptr %nxt_st)
+  %vo_vv = call ptr @eval_expr(ptr %sc, ptr %vo_env, ptr %pvb)
+  %vo_ok = icmp ne ptr %vo_vv, null
+  br i1 %vo_ok, label %vo_chk, label %vo_fb
+
+vo_fb:
+  call void @eval_clear_state_cache()
+  store i64 %vo_su, ptr %vo_pu, align 8
+  br label %fp_raw
+
+vo_chk:
+  %vo_sl = alloca ptr, align 8
+  store ptr %vo_vv, ptr %vo_sl, align 8
+  %vo_st = alloca %State, align 8
+  %vo_s0 = getelementptr inbounds %State, ptr %vo_st, i32 0, i32 0
+  store ptr %vo_sl, ptr %vo_s0, align 8
+  %vo_s1 = getelementptr inbounds %State, ptr %vo_st, i32 0, i32 1
+  store i32 1, ptr %vo_s1, align 4
+  %vo_s2 = getelementptr inbounds %State, ptr %vo_st, i32 0, i32 2
+  store i32 0, ptr %vo_s2, align 4
+  %vo_s3 = getelementptr inbounds %State, ptr %vo_st, i32 0, i32 3
+  store i64 0, ptr %vo_s3, align 8
+  %vo_s4 = getelementptr inbounds %State, ptr %vo_st, i32 0, i32 4
+  store i64 -1, ptr %vo_s4, align 8
+  %vo_fp0 = call i64 @state_fp(ptr %vo_st)
+  %vo_fp = load ptr, ptr %p_fp, align 8
+  %vo_seen = call i32 @fp_set_contains_atomic(ptr %vo_fp, i64 %vo_fp0)
+  %vo_dup = icmp eq i32 %vo_seen, 1
+  br i1 %vo_dup, label %vo_ret_dup, label %vo_ins
+
+vo_ins:
+  %vo_pa = load ptr, ptr %p_pa, align 8
+  %vo_la = load ptr, ptr %p_la, align 8
+  %vo_ll = load i32, ptr %p_ll, align 4
+  %vo_mo = load i32, ptr %p_mo, align 4
+  %vo_cp = alloca i64, align 8
+  %vo_rc = call i32 @checker_par_sym_insert(ptr %sc, ptr %vo_fp, ptr %vo_st, i64 %vo_fp0, ptr %vo_pa, ptr %vo_la, i32 %vo_ll, i32 %vo_mo, ptr %sf, i64 %np_vp, ptr %vo_cp)
+  %vo_add = load i64, ptr %vo_cp, align 8
+  call void @eval_clear_state_cache()
+  store i64 %vo_su, ptr %vo_pu, align 8
+  %vo_oom = icmp slt i32 %vo_rc, 0
+  br i1 %vo_oom, label %w_fp_full, label %vo_chk_new
+
+vo_chk_new:
+  %vo_new = icmp eq i32 %vo_rc, 1
+  br i1 %vo_new, label %vo_acc, label %cont_ok
+
+vo_acc:
+  %vo_a0 = load i64, ptr @g_par_fp_ins_acc, align 8
+  %vo_a1 = add i64 %vo_a0, %vo_add
+  store i64 %vo_a1, ptr @g_par_fp_ins_acc, align 8
+  br label %copy_state
+
+vo_ret_dup:
+  call void @eval_clear_state_cache()
+  store i64 %vo_su, ptr %vo_pu, align 8
+  br label %cont_ok
 
 fp_no_view_par:
   br i1 %is_canon, label %fp_canon, label %fp_raw
@@ -6474,7 +6592,7 @@ fp_raw:
   br label %fp_ready
 
 fp_ready:
-  %nfp = phi i64 [ %nfp_vp, %fp_view_par ], [ %nfp_c, %fp_canon ], [ %nfp_r, %fp_raw ]
+  %nfp = phi i64 [ %nfp_vp, %fp_view_plain_par ], [ %nfp_c, %fp_canon ], [ %nfp_r, %fp_raw ]
   %cfp = load i64, ptr %p_cfp, align 8
   %is_self = icmp eq i64 %nfp, %cfp
   br i1 %is_self, label %cont_ok, label %chk_contains
@@ -6488,9 +6606,10 @@ chk_contains:
 try_ins:
   %np = load i64, ptr %p_np, align 8
   %has_sym = icmp sgt i64 %np, 0
-  %do_orbit_sym = and i1 %has_sym, %is_canon
-  ; Wait: do orbit sym only when has_sym && !is_canon!
-  %not_canon = xor i1 %is_canon, true
+  ; Skip raw-state orbit insertion when canonical relabeling OR VIEW is active
+  ; (checker_eval_view_fp already computes the canonical SYMMETRY-reduced VIEW fingerprint).
+  %skip_orbit = or i1 %is_canon, %has_pvb
+  %not_canon = xor i1 %skip_orbit, true
   %use_orbit = and i1 %has_sym, %not_canon
   br i1 %use_orbit, label %sym_ins, label %nosym_ins
 
@@ -6531,6 +6650,7 @@ sym_acc_cnt:
   br label %copy_state
 
 copy_state:
+  %nfp_cs = phi i64 [ %nfp, %ns_acc_cnt ], [ %nfp, %sym_acc_cnt ], [ %vo_fp0, %vo_acc ]
   %wa = load ptr, ptr %p_wa, align 8
   %wa_p1 = getelementptr inbounds %Arena, ptr %wa, i32 0, i32 1
   %wa_used = load i64, ptr %wa_p1, align 8
@@ -6563,7 +6683,7 @@ store_perm:
   %nd32 = trunc i64 %nd64 to i32
   %gidx = load i64, ptr %p_gidx, align 8
   %p_nfp = getelementptr inbounds %State, ptr %nxt_perm, i32 0, i32 3
-  store i64 %nfp, ptr %p_nfp, align 8
+  store i64 %nfp_cs, ptr %p_nfp, align 8
   %p_nd  = getelementptr inbounds %State, ptr %nxt_perm, i32 0, i32 2
   store i32 %nd32, ptr %p_nd, align 4
   %p_npf = getelementptr inbounds %State, ptr %nxt_perm, i32 0, i32 4
@@ -7279,6 +7399,12 @@ bfs_alloc_locals:
   %has_ac_f   = icmp ne ptr %ac_body, null
   %has_view_f = icmp ne ptr %view_body, null
   store ptr %view_body, ptr @g_par_view_body, align 8
+  store ptr %perms_arr, ptr @g_view_sym_pa, align 8
+  store ptr %luts_arr, ptr @g_view_sym_la, align 8
+  store ptr %sym_factor, ptr @g_view_sym_sf, align 8
+  store i64 %num_perms, ptr @g_view_sym_np, align 8
+  store i32 %lut_len, ptr @g_view_sym_ll, align 4
+  store i32 %model_only, ptr @g_view_sym_mo, align 4
   %fseq0 = or i1 %has_diskfp, %has_disktr
   %fseq1 = or i1 %fseq0, %has_ck_or_rc
   %fseq2 = or i1 %fseq1, %has_cont
