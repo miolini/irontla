@@ -47,7 +47,7 @@ make gpu
 ## Benchmarks
 
 <div align="center">
-  <img src="docs/assets/speed_banner.jpg" alt="IronTLA v0.18.0 vs warpspec 0.4.0 & Java TLC Benchmarks (17.3x faster on Grid1B, 3.45x faster on Quorum65M, 2.86x faster on Golden 12, 18,751x on MLIR GPU)" width="100%" />
+  <img src="docs/assets/speed_banner.jpg" alt="IronTLA v0.18.1 vs tlz 0.6.0, warpspec 0.4.0 & Java TLC Benchmarks (68.5x faster CPU than Java TLC, 17.3x faster than warpspec 0.4.0 on Grid1B, 1.76x faster than tlz 0.6.0 on Grid100M, 18,751x on MLIR GPU)" width="100%" />
 </div>
 
 <br />

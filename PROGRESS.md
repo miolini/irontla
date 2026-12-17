@@ -17,6 +17,7 @@ Eliminated cross-object call overhead, wasted hashing/buffering, and per-level k
   - **IronTLA `v0.18.1`:** **`1.53 s`** median (`min 1.37 s`, `[1.57, 1.53, 1.37, 1.99, 1.41]`, `20.8 MB` RSS; `844 ms` at 1T; `2.75 s` Cold compile+run).
   - **`tlz 0.6.0 -compiled` (`zig 0.17.1`):** `2.68 s` median (`min 2.23 s`, `18.0 MB` RSS; `11.06 s` Cold) → IronTLA **1.76× faster warm / 4.03× faster cold** (up from `0.79×` before).
   - **`warpspec 0.4.0`:** `4.41 s` median (`min 4.12 s`, `39.0 MB` RSS; `4.74 s` Cold) → IronTLA **2.89× faster warm / 1.73× faster cold**.
+- **Banner Refresh:** Redrew `docs/assets/speed_banner.jpg` as a `v0.18.1` 4-way Swiss-editorial comparison (`Java TLC` vs. `warpspec 0.4.0` vs. `tlz 0.6.0` vs. `IronTLA v0.18.1`: `68.5×` vs. TLC, `17.3×` vs. `warpspec 0.4.0` on `Grid1B`, `1.76×` vs. `tlz 0.6.0` on `Grid100M`, `18,751×` MLIR GPU vs. TLC CPU).
 - **Verification:** `make check-version` (`v0.18.1`), `make verify-ir` (26/26), `make test-runtime`, `make all-targets`, dense-bitmap `EC=12` invariant violation, `EC=11` deadlock, and `--no-dense-bitmap` parity, `AtomicLog` `Singleton` (`1,554,534` distinct), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.18.0` — Top 10 x86_64 (`x86-64-v3` AVX2/BMI1/BMI2) Optimizations in Pure LLVM IR & GPU Runner (December 15, 2026)
