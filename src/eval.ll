@@ -1122,6 +1122,13 @@ ret_blk:
 ; -----------------------------------------------------------------------------
 ; @eval_err(ptr %msg, i32 %line) -> ptr (always returns null)
 ; -----------------------------------------------------------------------------
+define i32 @eval_set_suppress_err(i32 %v) {
+entry:
+  %old = load i32, ptr @g_suppress_err, align 4
+  store i32 %v, ptr @g_suppress_err, align 4
+  ret i32 %old
+}
+
 define internal ptr @eval_err(ptr %msg, i32 %line) {
 entry:
   %sup = load i32, ptr @g_suppress_err, align 4

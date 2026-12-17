@@ -62,6 +62,7 @@ declare void @sys_sched_yield()
 declare ptr  @sys_mmap_file(i32, i64)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
+declare i32  @sys_wait4_nohang(i32, ptr)
 declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare i32  @sys_ulock_wait(ptr, i32)
@@ -5628,7 +5629,10 @@ open_ipc:
   %fbad = icmp slt i32 %fd, 0
   br i1 %fbad, label %ret_end, label %tr_ipc
 tr_ipc:
-  call i32 @sys_ftruncate(i32 %fd, i64 536870912)
+  %ftrc = call i32 @sys_ftruncate(i32 %fd, i64 536870912)
+  %ftbad = icmp slt i32 %ftrc, 0
+  br i1 %ftbad, label %fail_close, label %do_mmap_ipc
+do_mmap_ipc:
   %ipc = call ptr @sys_mmap_file(i32 %fd, i64 536870912)
   %ibad = icmp eq ptr %ipc, null
   br i1 %ibad, label %fail_close, label %init_hdr
@@ -5664,14 +5668,33 @@ do_wait_ready:
   br i1 %pbad, label %fail_unmap, label %wait_loop
 wait_loop:
   %h_ack = getelementptr inbounds i64, ptr %ipc, i64 9
+  %wst_wl = alloca i32, align 4
   br label %wl
 wl:
+  %wl_sp = phi i32 [ 0, %wait_loop ], [ %wl_sp1, %wl_next ]
   %av_r = load atomic i64, ptr %h_ack acquire, align 8
   %is_ok = icmp eq i64 %av_r, 1
   br i1 %is_ok, label %ready_ok, label %wl_chk_f
 wl_chk_f:
   %is_fl = icmp slt i64 %av_r, 0
-  br i1 %is_fl, label %fail_reap, label %wl
+  br i1 %is_fl, label %fail_reap, label %wl_poll_dead
+wl_poll_dead:
+  %wl_sp1 = add i32 %wl_sp, 1
+  %wl_tick = and i32 %wl_sp1, 1023
+  %wl_chk = icmp eq i32 %wl_tick, 0
+  br i1 %wl_chk, label %wl_wait_nh, label %wl_next
+wl_wait_nh:
+  call void @sys_sched_yield()
+  %wl_wrc = call i32 @sys_wait4_nohang(i32 %pid, ptr %wst_wl)
+  %wl_dead = icmp ne i32 %wl_wrc, 0
+  br i1 %wl_dead, label %wl_dead_rechk, label %wl_next
+wl_dead_rechk:
+  %av_r2 = load atomic i64, ptr %h_ack acquire, align 8
+  %is_ok2 = icmp eq i64 %av_r2, 1
+  br i1 %is_ok2, label %ready_ok, label %fail_unmap
+wl_next:
+  call void @sys_sched_yield()
+  br label %wl
 ready_ok:
   store ptr %ipc, ptr @g_gpu_ipc, align 8
   store i32 %fd, ptr @g_gpu_ipc_fd, align 4
@@ -5964,6 +5987,7 @@ init_ctx:
   %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
   %fp_mask = load i64, ptr %p_mask, align 8
   %ctx = alloca %AotCtx, align 8
+  %wst_wa = alloca i32, align 4
   %c0 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
   %c1 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 1
   %c2 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 2
@@ -6078,6 +6102,7 @@ entry:
   %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 21
   %fp_mask = load i64, ptr %p_mask, align 8
   %ctx = alloca %AotCtx, align 8
+  %wst_wa = alloca i32, align 4
   %c0 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
   %c1 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 1
   %c2 = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 2
@@ -6270,9 +6295,42 @@ wait_inf:
   %is_ack  = getelementptr inbounds i64, ptr %is_base, i64 9
   br label %wait_ack
 wait_ack:
+  %wa_sp = phi i32 [ 0, %wait_inf ], [ %wa_sp1, %wa_next ]
   %ack = load atomic i64, ptr %is_ack acquire, align 8
   %got = icmp eq i64 %ack, %inf_seq
-  br i1 %got, label %got_ack, label %wait_ack
+  br i1 %got, label %got_ack, label %wa_chk_neg
+wa_chk_neg:
+  %ack_neg = icmp slt i64 %ack, 0
+  br i1 %ack_neg, label %gpu_dead, label %wa_poll
+wa_poll:
+  %wa_sp1 = add i32 %wa_sp, 1
+  %wa_tick = and i32 %wa_sp1, 1023
+  %wa_chk = icmp eq i32 %wa_tick, 0
+  br i1 %wa_chk, label %wa_wait_nh, label %wa_next
+wa_wait_nh:
+  %wa_pid = load i32, ptr @g_gpu_pid, align 4
+  %wa_hasp = icmp sgt i32 %wa_pid, 0
+  br i1 %wa_hasp, label %wa_do_nh, label %wa_next
+wa_do_nh:
+  %wa_wrc = call i32 @sys_wait4_nohang(i32 %wa_pid, ptr %wst_wa)
+  %wa_dead = icmp ne i32 %wa_wrc, 0
+  br i1 %wa_dead, label %wa_dead_rechk, label %wa_next
+wa_dead_rechk:
+  %wa_reaped = icmp sgt i32 %wa_wrc, 0
+  br i1 %wa_reaped, label %wa_clr_pid, label %wa_dead_ack
+wa_clr_pid:
+  store i32 0, ptr @g_gpu_pid, align 4
+  br label %wa_dead_ack
+wa_dead_ack:
+  %ack2 = load atomic i64, ptr %is_ack acquire, align 8
+  %got2 = icmp eq i64 %ack2, %inf_seq
+  br i1 %got2, label %got_ack, label %gpu_dead
+wa_next:
+  call void @sys_sched_yield()
+  br label %wait_ack
+gpu_dead:
+  %gdcas = cmpxchg ptr %p_ec, i32 0, i32 152 acq_rel monotonic, align 4
+  br label %done_fl
 got_ack:
   %oerr = load i64, ptr %is_oerr, align 8
   %has_oe = icmp ne i64 %oerr, 0
@@ -6281,9 +6339,21 @@ set_oe:
   %oe32 = trunc i64 %oerr to i32
   %oinv = load i64, ptr %is_oinv, align 8
   %oi32 = trunc i64 %oinv to i32
-  %oecas = cmpxchg ptr %p_ec, i32 0, i32 %oe32 acq_rel monotonic, align 4
+  %oe_is11 = icmp eq i32 %oe32, 11
+  %oe_is12 = icmp eq i32 %oe32, 12
+  %oe_istla = or i1 %oe_is11, %oe_is12
+  br label %set_oe_loop
+set_oe_loop:
+  %oe_cur = load atomic i32, ptr %p_ec monotonic, align 4
+  %oe_c0 = icmp eq i32 %oe_cur, 0
+  %oe_c152 = icmp eq i32 %oe_cur, 152
+  %oe_ovr = and i1 %oe_c152, %oe_istla
+  %oe_try = or i1 %oe_c0, %oe_ovr
+  br i1 %oe_try, label %set_oe_cas, label %after_ingest
+set_oe_cas:
+  %oecas = cmpxchg ptr %p_ec, i32 %oe_cur, i32 %oe32 acq_rel monotonic, align 4
   %oewon = extractvalue { i32, i1 } %oecas, 1
-  br i1 %oewon, label %set_oe_inv, label %after_ingest
+  br i1 %oewon, label %set_oe_inv, label %set_oe_loop
 set_oe_inv:
   store atomic i32 %oi32, ptr %p_ei release, align 4
   br label %after_ingest
@@ -6317,7 +6387,7 @@ wait_ing_y:
   br label %wait_ing
 
 after_ingest:
-  %ing_gen_n = phi i32 [ %ig_cur, %chk_inflight ], [ %ig_cur, %set_oe ], [ %ig_cur, %set_oe_inv ], [ %ig_cur, %ing_par ], [ %ing_gen1, %wait_ing ]
+  %ing_gen_n = phi i32 [ %ig_cur, %chk_inflight ], [ %ig_cur, %set_oe_loop ], [ %ig_cur, %set_oe_inv ], [ %ig_cur, %ing_par ], [ %ing_gen1, %wait_ing ]
   br i1 %did_sub, label %next_iter, label %done_fl
 
 next_iter:
@@ -7388,7 +7458,20 @@ init_err_kill:
 
 spawn_workers:
   %ws_already = load i1, ptr %w_spawned_p, align 1
-  br i1 %ws_already, label %bfs_start, label %spawn_workers_new
+  br i1 %ws_already, label %spawn_workers_chk_gexp, label %spawn_workers_new
+spawn_workers_chk_gexp:
+  ; If par_init_states already forked workers before entering disk-dedup mode,
+  ; stop/start GPU daemon/re-spawn so children inherit g_gpu_ipc.
+  %gm_pi = load ptr, ptr @g_gpu_mlir, align 8
+  %gipc_pi = load ptr, ptr @g_gpu_ipc, align 8
+  %need_g1 = icmp ne ptr %gm_pi, null
+  %need_g2 = icmp eq ptr %gipc_pi, null
+  %need_g3 = and i1 %is_dd_mode, %need_g1
+  %need_g4 = and i1 %need_g3, %need_g2
+  br i1 %need_g4, label %spawn_workers_re_gexp, label %bfs_start
+spawn_workers_re_gexp:
+  call void @aot_stop_workers(ptr %ctrl, ptr %pids, i32 %nw)
+  br label %start_gexp_init
 
 spawn_workers_new:
   br i1 %is_dd_mode, label %start_gexp_init, label %do_spawn_w
@@ -7990,8 +8073,9 @@ print_stats:
   call void @io_write_i64(i32 1, i64 %dt)
   call void @io_write_cstr(i32 1, ptr @.msg_fin2)
 
-  ; Reclaim spill file disk blocks cleanly on exit (UNLESS --checkpoint-dir is active!)
-  br i1 %has_ckp, label %ret_final, label %do_trunc_spill
+  ; Reclaim spill file disk blocks cleanly on exit (UNLESS --checkpoint-dir is active!),
+  ; but ALWAYS stop the GPU-Expand daemon and close disk-dedup descriptors.
+  br i1 %has_ckp, label %cl_dd, label %do_trunc_spill
 do_trunc_spill:
   %sfd0 = load i32, ptr %fd_fpa, align 4
   %has_s0 = icmp sge i32 %sfd0, 0

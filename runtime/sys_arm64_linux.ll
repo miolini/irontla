@@ -245,6 +245,17 @@ entry:
   ret i32 %ret
 }
 
+define i32 @sys_wait4_nohang(i32 %pid, ptr %status) {
+entry:
+  %pid64 = sext i32 %pid to i64
+  %ret64 = call i64 asm sideeffect
+    "svc #0",
+    "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"
+    (i64 260, i64 %pid64, ptr %status, i64 1, ptr null)
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; Spin-wait backoff hint (ARM64 yield instruction)
 define void @sys_sched_yield() alwaysinline {
 entry:

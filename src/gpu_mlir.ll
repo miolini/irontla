@@ -601,6 +601,7 @@ declare i32  @arena_init(ptr, i64)
 declare void @arena_reset(ptr)
 declare void @arena_destroy(ptr)
 declare ptr  @eval_expr(ptr, ptr, ptr)
+declare i32  @eval_set_suppress_err(i32)
 declare i32  @cfg_get_action_constraint(ptr)
 declare ptr  @val_set_to_array(ptr, ptr, ptr)
 declare ptr  @val_make_int(ptr, i64)
@@ -27582,6 +27583,14 @@ e_fail:
 ; Exported Entry: i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path)
 ; =============================================================================
 define i32 @gpu_mlir_emit_file(ptr %mod, ptr %cfg, ptr %out_path) {
+entry:
+  %old_sup = call i32 @eval_set_suppress_err(i32 1)
+  %rc = call i32 @gpu_mlir_emit_file_impl(ptr %mod, ptr %cfg, ptr %out_path)
+  %rst_sup = call i32 @eval_set_suppress_err(i32 %old_sup)
+  ret i32 %rc
+}
+
+define internal i32 @gpu_mlir_emit_file_impl(ptr %mod, ptr %cfg, ptr %out_path) {
 entry:
   store ptr @.gm_r_unsup, ptr @g_gpu_fail_reason, align 8
   store i32 0, ptr @g_gpu_fail_has_detail, align 4

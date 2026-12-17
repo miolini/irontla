@@ -245,6 +245,17 @@ entry:
   ret i32 %ret
 }
 
+define i32 @sys_wait4_nohang(i32 %pid, ptr %status) {
+entry:
+  %pid64 = sext i32 %pid to i64
+  %ret64 = call i64 asm sideeffect
+    "ecall",
+    "={x10},{x17},{x10},{x11},{x12},{x13},~{memory}"
+    (i64 260, i64 %pid64, ptr %status, i64 1, ptr null)
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; Spin-wait backoff hint (RISC-V Zihintpause `pause` = 0x0100000f, NOP on base RV64GC)
 define void @sys_sched_yield() alwaysinline {
 entry:

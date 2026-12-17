@@ -1,6 +1,27 @@
 # IronTLA Progress
 
-Current version: `v0.20.2` (updated December 17, 2026).
+Current version: `v0.20.3` (updated December 17, 2026).
+
+## `v0.20.3` — Fix 6 AOT GPU-Expand Daemon IPC Bugs + 3 Bonus Bugs (December 17, 2026)
+
+Fixed all 6 protocol/soundness bugs discovered by model-checking [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll) ↔ [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll) with Specular Lite (`AotGpuDaemonIpc.tla`, cross-checked on IronTLA and Java TLC), plus 3 bonus inspection/run findings — 100% pure LLVM IR:
+
+1. **Non-blocking `@sys_wait4_nohang` across all 7 OS targets (`runtime/sys_*.ll`):** Added `@sys_wait4_nohang(i32 %pid, ptr %status)` (`WNOHANG = 1` on Darwin/Linux `arm64`/`x86_64`/`riscv64`; returns `-1` on Windows).
+2. **Prevent permanent hang on early GPU daemon startup failure (`@aot_gpu_daemon_start:wl`):** Added `sys_sched_yield()` and periodic `@sys_wait4_nohang` polling (every 1024 iterations) in `wl` with a final `ack == 1` re-check before jumping to `fail_unmap` (already reaped). Eliminates permanent hangs when the daemon exits before writing `ack = -1` (e.g. `read_entire_file`, `compile_mlir_to_spv`, `g_open_rw`, `g_mmap_file` failure, or signal).
+3. **Prevent permanent hang on GPU daemon crash mid-batch (`@aot_worker_gpu_feeder:wait_ack`):** Added `ack < 0` detection, `sys_sched_yield()`, and periodic `@sys_wait4_nohang` polling (clearing `@g_gpu_pid` on reap and re-checking `ack == inf_seq` to avoid races). On daemon death, sets `err_code = 152` via `cmpxchg` and exits cleanly via `done_fl` (setting `gpu_ing_gen = -1`).
+4. **Prevent silent state loss on `vkQueueSubmit` / `vkQueueWaitIdle` failure (`@run_vulkan_expand_daemon:d_exec`):** Captured both `VkResult` return codes; if either is non-zero (`!= VK_SUCCESS`), forces `err_f32 = 152` and skips `d_copy_out` instead of acking zeroed `ctrl` fields as `0` successors.
+5. **Prioritize invariant/TLA+ errors over overflow — single-slot (`@run_vulkan_expand_daemon:d_exec`):** Checks `err32 != 0` before `ovf32 != 0` / `vk_failed`, so `err32 = 12` is never overwritten by `152`.
+6. **Prioritize invariant/deadlock errors over overflow — cross-slot pipelining (`@aot_worker_gpu_feeder:set_oe`):** Replaced single `cmpxchg(p_ec, 0, oe32)` with a CAS loop allowing `11`/`12` to override `0` or `152` (still guarding `err_inv` store on CAS win).
+7. **Always stop GPU daemon on exit with `--checkpoint-dir` (`@irontla_main`):** Branched `%has_ckp` to `cl_dd` instead of `ret_final`, so `@aot_gpu_daemon_stop()` and `@aot_dd_close_all()` always run while preserving checkpoint/spill files.
+8. **Bonus fixes:**
+   - Checked `sys_ftruncate(fd, 536870912) < 0` in `@aot_gpu_daemon_start:tr_ipc` (prevents `SIGBUS` when `/tmp` is full).
+   - Handled `w_spawned_p == true` (from `par_init_states`) in `@irontla_main:spawn_workers` when `is_dd_mode && @g_gpu_mlir != null && @g_gpu_ipc == null` by stopping workers, starting the GPU daemon, and re-spawning so children inherit `g_gpu_ipc`.
+   - Exposed `@eval_set_suppress_err` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) and wrapped `@gpu_mlir_emit_file` in [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll) to suppress spurious `Error: Primed variable not assigned` stderr spam during speculative GPU constant folding.
+
+- **Verification:**
+  - Updated `AotGpuDaemonIpc.tla` (deadlock checking enabled, `-workers 1`) — **7/7 configs PASS (`rc=0`) with exact IronTLA (Vulkan/MLIR GPU) == Java TLC parity**: `MC_core` (`49`/`35`), `MC_hunt_startup_hang` (`56`/`39`), `MC_hunt_runtime_hang` (`76`/`53`), `MC_hunt_device_lost` (`105`/`71`), `MC_hunt_ovf_masks_inv_single` (`105`/`71`), `MC_hunt_ovf_masks_inv_pipe` (`95`/`64`), `MC_hunt_ckpt_orphan` (`49`/`35`); `unprimed_warns=0`.
+  - Full suite: `make check-version` (`v0.20.3`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2).
+  - Fresh AOT CPU & GPU runs: `Grid100M_set` (`--aot-cpu -workers 6 -deadlock`, **`1,245 ms`**, exact `299,350,001` gen / `100,000,000` dist / depth `1,398`, `rc=0`), `arc-swap` (`MC.cfg`, `--gpu`, exact `160,809` dist / depth `35`, `281.262 ms` kernel, `rc=0`).
 
 ## `v0.20.2` — Fix 4 Parallel Interpreter BFS & `fp_full` Retry Bugs (December 17, 2026)
 

@@ -3435,8 +3435,8 @@ d_exec:
   call void @vkCmdBindDescriptorSets(ptr %cb, i32 1, ptr %playout, i32 0, i32 1, ptr %dset_p, i32 0, ptr null)
   call void @vkCmdDispatch(ptr %cb, i32 %wgs, i32 1, i32 1)
   call i32 @vkEndCommandBuffer(ptr %cb)
-  call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si, ptr null)
-  call i32 @vkQueueWaitIdle(ptr %queue)
+  %rq_sub = call i32 @vkQueueSubmit(ptr %queue, i32 1, ptr %si, ptr null)
+  %rq_wait = call i32 @vkQueueWaitIdle(ptr %queue)
 
   %on32  = load volatile i32, ptr %c1p, align 4
   %err32 = load volatile i32, ptr %c7p, align 4
@@ -3452,7 +3452,12 @@ d_exec:
   %gtot = zext i32 %gtot32 to i64
   %on64 = zext i32 %on32 to i64
   %ovf_b = icmp ne i32 %ovf32, 0
-  %err_f32 = select i1 %ovf_b, i32 152, i32 %err32
+  %vk_fail_bits = or i32 %rq_sub, %rq_wait
+  %vk_failed = icmp ne i32 %vk_fail_bits, 0
+  %ovf_or_vk = or i1 %ovf_b, %vk_failed
+  %has_err32 = icmp ne i32 %err32, 0
+  %cap_err32 = select i1 %ovf_or_vk, i32 152, i32 0
+  %err_f32 = select i1 %has_err32, i32 %err32, i32 %cap_err32
   %err64 = zext i32 %err_f32 to i64
   %inv64 = zext i32 %inv32 to i64
   %need_cp = icmp eq i32 %err_f32, 0

@@ -203,6 +203,18 @@ entry:
   ret i32 %ret
 }
 
+define i32 @sys_wait4_nohang(i32 %pid, ptr %status) {
+entry:
+  %pid64 = sext i32 %pid to i64
+  %res = call { i64, i64 } asm sideeffect
+    "syscall\0Ajnc 1f\0Anegq %rax\0A1:",
+    "={rax},={rdx},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
+    (i64 33554439, i64 %pid64, ptr %status, i64 1, ptr null)
+  %ret64 = extractvalue { i64, i64 } %res, 0
+  %ret = trunc i64 %ret64 to i32
+  ret i32 %ret
+}
+
 ; Spin-wait backoff hint (x86_64 PAUSE)
 define void @sys_sched_yield() alwaysinline {
 entry:
