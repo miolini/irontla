@@ -52,21 +52,23 @@ make gpu
 
 <br />
 
-Measured on **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM)** comparing **IronTLA `v0.18.0`** against **`warpspec 0.4.0`** (latest) and **Java TLC `v1.7.4`**, with 100% exact distinct state parity.
+Measured on **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM)** comparing **IronTLA `v0.18.0`** against **Java TLC `v1.7.4`**, **[`tlz 0.6.0`](https://github.com/nevindra/tlz)**, and **[`warpspec 0.4.0`](https://github.com/praveenperera/warpspec)**, with exact distinct-state parity.
 
-| Benchmark | Distinct States | Mode | Java TLC `v1.7.4` | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **Speedup (vs TLC / vs WS)** |
-| :--- | ---: | :--- | ---: | ---: | ---: | :---: |
-| **Golden 12 specs** (total) | 6 – 3,864 | 1T Warm | 8,602 ms | 359.0 ms | **125.5 ms** (`2.5–7.3 MB`) | **68.5×** / **2.86×** (12/12) |
-| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 1T | 191.7 s | 6.73 s | **5.25 s** (`356 MB`) | **36.5×** / **1.28×** |
-| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 4T | 81.0 s | 3.13 s | **2.55 s** (`359 MB`) | **31.8×** / **1.23×** |
-| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Cold / Warm | — | 772 ms / 440 ms | **617 ms** / **118 ms** | — / **1.25×** – **3.74×** |
-| **`AtomicLog` `Singleton`** | 1,554,534 | Metal GPU | — | Fails (`rc=1`) | **168 ms** (`rc=0`) | **Runs natively on Metal** |
-| **`AtomicLog` `Quorum65M`** (64-bit) | 65,606,927 | 12T Warm | — | 6.30 s (`1.19 GB`) | **2.36 s** (`1.52 GB`) | — / **2.67×** |
-| **`AtomicLog` `Quorum65M`** (`--compact`) | 65,606,927 | 12T Warm | — | 7.27 s (`8.31 GB`) | **2.11 s** (`999 MB`) | — / **3.45×** (`8.3×` less RAM) |
-| **`AtomicLog` `Quorum65M`** (`--fp128`) | 65,606,927 | 12T Warm | — | 5.59 s (`2.22 GB`) | **2.74 s** (`2.53 GB`) | — / **2.04×** |
-| **`Grid1B`** | 1,000,000,000 | 12T `--compact` | — | 416.8 s (`10.89 GB`) | **24.13 s** (`8.03 GB`) | — / **17.27×** |
-| **`AtomicLog_13B`** (depth 40, `82.6B` gen) | 13,657,895,013 | 0-flag Auto GPU+CPU+SSD | — | — | **3h 00m** (32 GB RAM, exact 64b) | **Fits 32 GB RAM, 0 flags** |
-| **`Jump3DWide_150`** (`798M` gen) | 3,375,000 | MLIR GPU | 1,463 s (`24m 23s`) | — | **78.0 ms** (`10.23B st/s`) | **18,751×** vs TLC |
+| Benchmark | Distinct States | Mode | Java TLC `v1.7.4` | `tlz 0.6.0` | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **Speedup (IronTLA vs …)** |
+| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- |
+| **Golden 12 specs** (total) | 6 – 3,864 | 1T Warm | 8,602 ms | 201.6 ms | 359.0 ms | **125.5 ms** (`2.5–7.3 MB`) | **68.5×** TLC &bull; **1.61×** tlz &bull; **2.86×** WS |
+| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 1T | 191.7 s | 41.5 s¹ | 6.73 s | **5.25 s** (`356 MB`) | **36.5×** TLC &bull; **7.90×** tlz &bull; **1.28×** WS |
+| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 4T | 81.0 s | 14.0 s¹ | 3.13 s | **2.55 s** (`359 MB`) | **31.8×** TLC &bull; **5.49×** tlz &bull; **1.23×** WS |
+| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Cold / Warm | — | 9.99 s / 10.4 s² | 772 ms / 440 ms | **617 ms** / **118 ms** | **88.6×** tlz &bull; **3.74×** WS (warm) |
+| **`AtomicLog` `Singleton`** | 1,554,534 | Metal GPU | — | CPU-only | Fails (`rc=1`) | **168 ms** (`rc=0`) | Runs natively on Metal |
+| **`AtomicLog` `Quorum65M`** (64-bit) | 65,606,927 | 12T Warm | — | `> 180 s`² | 6.30 s (`1.19 GB`) | **2.36 s** (`1.52 GB`) | **`> 76×`** tlz &bull; **2.67×** WS |
+| **`AtomicLog` `Quorum65M`** (`--compact`) | 65,606,927 | 12T Warm | — | — | 7.27 s (`8.31 GB`) | **2.11 s** (`999 MB`) | **3.45×** WS (`8.3×` less RAM) |
+| **`AtomicLog` `Quorum65M`** (`--fp128`) | 65,606,927 | 12T Warm | — | — | 5.59 s (`2.22 GB`) | **2.74 s** (`2.53 GB`) | **2.04×** WS |
+| **`Grid1B`** | 1,000,000,000 | 12T `--compact` | — | Needs `zig`³ | 416.8 s (`10.89 GB`) | **24.13 s** (`8.03 GB`) | **17.27×** WS |
+| **`AtomicLog_13B`** (depth 40, `82.6B` gen) | 13,657,895,013 | 0-flag Auto GPU+CPU+SSD | — | — | — | **3h 00m** (32 GB RAM, exact 64b) | Fits 32 GB RAM, 0 flags |
+| **`Jump3DWide_150`** (`798M` gen) | 3,375,000 | MLIR GPU | 1,463 s (`24m 23s`) | CPU-only | — | **78.0 ms** (`10.23B st/s`) | **18,751×** TLC |
+
+<sub>`tlz 0.6.0` (official prebuilt `tlz-macos-aarch64`): ¹ `-compiled` declines (`@@` at `spec.tla:161`), ran in interpreter mode (`117 MB` / `140 MB` RSS). ² `-compiled` declines (`FiniteSetsExt.tla:12: expected a set, got 0-tuple`), ran in interpreter mode (`275 MB` RSS on `Singleton`; `Quorum65M` timed out at `180 s`). ³ `tlz -compiled` on `Grid1B` requires `zig` in `PATH` (not installed on host) and `tlz` has no `--compact` mode.</sub>
 
 Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &bull; [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).
 
