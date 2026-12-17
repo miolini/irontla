@@ -1,6 +1,22 @@
 # IronTLA Progress
 
-Current version: `v0.20.3` (updated December 17, 2026).
+Current version: `v0.20.4` (updated December 17, 2026).
+
+## `v0.20.4` — Fix 5 Standalone GPU BFS & Exit-Code Soundness Bugs + 2 Bonus Bugs (December 17, 2026)
+
+Fixed all 5 soundness bugs discovered by model-checking [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll) (`@run_vulkan`) and [src/main.ll](file:///Users/mio/work/irontla/src/main.ll) (`gpu_wait` / `gpu_done`) with Specular Lite (`GpuRunnerBfs.tla`), plus 2 bonus findings — 100% pure LLVM IR:
+
+1. **Check `vkQueueSubmit` / `vkQueueWaitIdle` in `run_bfs` and `bfs_loop` (`@run_vulkan`):** Breaks immediately to `bfs_done` on non-zero `VkResult` and returns `150` (printing `@.s_err_vk`) instead of spinning 100,000 times and silently returning `rc=0`.
+2. **Prevent silent false-positive `rc=0` on `it_lim = 100,000` (`@run_vulkan`):** Tracks `it_inc = (!stop) && it_lim` into `bfs_done` and returns `152` instead of `0` when the iteration limit is hit with a non-empty frontier.
+3. **Prioritize TLA+ violations over Vulkan error / overflow (`@run_vulkan:bfs_done`):** Checks `err_c == 12` and `err_c == 11` strictly before `vk_err`, `ovf != 0`, and `it_inc`, so overflow can never mask invariant violations or deadlocks.
+4. **Fail loudly on `--export-visited` errors and unlink stale file (`@run_vulkan`, [src/main.ll](file:///Users/mio/work/irontla/src/main.ll)):** Unlinks `/tmp/irontla_gpu_vis.bin` before running when `g_has_props` is true. Returns `150` (printing `@.s_err_exp`) when `g_fopen` fails, `vis_ptr == null`, `g_fwrite` returns a short count, or `edge_dispatch` Vulkan submit/wait/end fails.
+5. **Report signal-killed external GPU runner as `128 + sig` ([src/main.ll](file:///Users/mio/work/irontla/src/main.ll), `gpu_wait`):** When `(gwstat_w & 127) != 0`, sets `g_wait_ec = 128 + sig` instead of `(gwstat_w >> 8) & 255 == 0`, preventing explicit `--gpu` runs killed by `SIGKILL`/`SIGSEGV` from exiting `rc=0` or running liveness on a stale visited file.
+6. **Bonus fixes:** Checked `vkCreateDescriptorPool`, `vkAllocateDescriptorSets`, `vkCreateCommandPool`, `vkAllocateCommandBuffers`, and `vkEndCommandBuffer` return codes in `run_vulkan` / `run_vulkan_expand_daemon` / `run_vulkan_smt`; replaced single-digit `srem %gdev, 10` in [src/main.ll](file:///Users/mio/work/irontla/src/main.ll) with a full decimal formatter so multi-digit `--device` indices (e.g. `>= 10`) are not wrapped.
+
+- **Verification:**
+  - Updated `GpuRunnerBfs.tla` (deadlock checking enabled, `-workers 1`) — **6/6 `rc=0` with exact IronTLA == Java TLC parity**: `MC_core` (`12`/`10`), `MC_hunt_vk_fail` (`18`/`14`), `MC_hunt_it_lim` (`19`/`15`), `MC_hunt_ovf_masks_err` (`14`/`11`), `MC_hunt_export_fail` (`18`/`14`), `MC_hunt_sig_kill` (`13`/`10`).
+  - Full suite: `make check-version` (`v0.20.4`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2).
+  - `arc-swap` (`MC.cfg`, `--gpu`): `1,222,717` gen / `160,809` dist / depth `35` (`217.970 ms` kernel, `5.61M states/s`, `rc=0`).
 
 ## `v0.20.3` — Fix 6 AOT GPU-Expand Daemon IPC Bugs + 3 Bonus Bugs (December 17, 2026)
 

@@ -40,6 +40,7 @@ declare i32  @sys_close(i32)
 declare ptr  @sys_getenv(ptr)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
+declare i32  @sys_unlink(ptr)
 declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
@@ -138,7 +139,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.20.3 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.20.4 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -3461,6 +3462,7 @@ gpu_exec_prep:
   store i64 4, ptr %g_idx_p, align 8
   br i1 %g_has_props, label %g_add_expv, label %g_chk_dev
 g_add_expv:
+  call i32 @sys_unlink(ptr @.str_gpu_tmp_vis)
   %gi0 = load i64, ptr %g_idx_p, align 8
   %gp0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gi0
   store ptr @.str_arg_expv, ptr %gp0, align 8
@@ -3476,18 +3478,29 @@ g_chk_dev:
   br i1 %has_gdev, label %g_add_dev, label %g_chk_ooc
 g_add_dev:
   %gdbuf = alloca [16 x i8], align 1
-  %gdev_s = srem i32 %gdev, 10
-  %gdev_c = add i32 %gdev_s, 48
-  %gdev_b = trunc i32 %gdev_c to i8
-  store i8 %gdev_b, ptr %gdbuf, align 1
-  %gdb1 = getelementptr inbounds i8, ptr %gdbuf, i64 1
-  store i8 0, ptr %gdb1, align 1
+  %gd_end = getelementptr inbounds i8, ptr %gdbuf, i64 15
+  store i8 0, ptr %gd_end, align 1
+  br label %gd_fmt_loop
+gd_fmt_loop:
+  %gd_val = phi i32 [ %gdev, %g_add_dev ], [ %gd_q, %gd_fmt_loop ]
+  %gd_pos = phi i64 [ 15, %g_add_dev ], [ %gd_pos1, %gd_fmt_loop ]
+  %gd_rem = srem i32 %gd_val, 10
+  %gd_q = sdiv i32 %gd_val, 10
+  %gd_ch32 = add i32 %gd_rem, 48
+  %gd_ch = trunc i32 %gd_ch32 to i8
+  %gd_pos1 = sub i64 %gd_pos, 1
+  %gd_p = getelementptr inbounds i8, ptr %gdbuf, i64 %gd_pos1
+  store i8 %gd_ch, ptr %gd_p, align 1
+  %gd_more = icmp sgt i32 %gd_q, 0
+  br i1 %gd_more, label %gd_fmt_loop, label %gd_fmt_done
+gd_fmt_done:
+  %gd_dev_str = getelementptr inbounds i8, ptr %gdbuf, i64 %gd_pos1
   %gd0 = load i64, ptr %g_idx_p, align 8
   %gdp0 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gd0
   store ptr @.str_arg_dev, ptr %gdp0, align 8
   %gd1 = add i64 %gd0, 1
   %gdp1 = getelementptr inbounds [12 x ptr], ptr %c_argv, i64 0, i64 %gd1
-  store ptr %gdbuf, ptr %gdp1, align 8
+  store ptr %gd_dev_str, ptr %gdp1, align 8
   %gd2 = add i64 %gd1, 1
   store i64 %gd2, ptr %g_idx_p, align 8
   br label %g_chk_ooc
@@ -3542,7 +3555,11 @@ gpu_wait:
   call i32 @sys_wait4(i32 %gpid, ptr %gwstat_p)
   %gwstat_w = load i32, ptr %gwstat_p, align 4
   %g_sh = lshr i32 %gwstat_w, 8
-  %g_wait_ec = and i32 %g_sh, 255
+  %g_wait_ec0 = and i32 %g_sh, 255
+  %g_wsig = and i32 %gwstat_w, 127
+  %g_wsig_nz = icmp ne i32 %g_wsig, 0
+  %g_sig_ec = add i32 %g_wsig, 128
+  %g_wait_ec = select i1 %g_wsig_nz, i32 %g_sig_ec, i32 %g_wait_ec0
   %g_missing = icmp eq i32 %g_wait_ec, 127
   br i1 %g_missing, label %gpu_fallback_norun, label %gpu_chk_ooc_fb
 
