@@ -14911,8 +14911,18 @@ chk_magic:
   %vis_words = load i64, ptr %h4p, align 8
   %gpu_edges = load i64, ptr %h5p, align 8
   %m_ok = icmp eq i64 %magic, 5283933728219288369
-  %vw_ok = icmp sgt i64 %vis_words, 0
-  %hdr_ok = and i1 %m_ok, %vw_ok
+  %vw_pos = icmp sgt i64 %vis_words, 0
+  %vw_cap = icmp sle i64 %vis_words, 1073741824
+  %gd_ok0 = icmp sge i64 %gpu_dist, 0
+  %gd_ok1 = icmp sle i64 %gpu_dist, 1073741824
+  %ge_ok0 = icmp sge i64 %gpu_edges, 0
+  %ge_ok1 = icmp sle i64 %gpu_edges, 1073741824
+  %h_a = and i1 %m_ok, %vw_pos
+  %h_b = and i1 %vw_cap, %gd_ok0
+  %h_c = and i1 %gd_ok1, %ge_ok0
+  %h_d = and i1 %h_a, %h_b
+  %h_e = and i1 %h_c, %ge_ok1
+  %hdr_ok = and i1 %h_d, %h_e
   br i1 %hdr_ok, label %rd_vis, label %err_close
 
 err_close:
@@ -14934,7 +14944,11 @@ rd_vis_step:
   %got = call i64 @sys_read(i32 %fd, ptr %rptr, i64 %rrem)
   %gok = icmp sgt i64 %got, 0
   %nroff = add i64 %roff, %got
-  br i1 %gok, label %rd_vis_loop, label %rd_edges_chk
+  br i1 %gok, label %rd_vis_loop, label %err_close_vis
+
+err_close_vis:
+  call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
+  br label %err_close
 
 rd_edges_chk:
   %ebuf_p = alloca ptr, align 8
@@ -14962,7 +14976,11 @@ rd_edges_step:
   %egot = call i64 @sys_read(i32 %fd, ptr %eptr, i64 %erem)
   %egok = icmp sgt i64 %egot, 0
   %neoff = add i64 %eoff, %egot
-  br i1 %egok, label %rd_edges_loop, label %rd_vis_done
+  br i1 %egok, label %rd_edges_loop, label %err_close_edges
+
+err_close_edges:
+  call i32 @sys_munmap(ptr %ebuf0, i64 %ebytes)
+  br label %err_close_vis
 
 rd_vis_done:
   call i32 @sys_close(i32 %fd)
@@ -14973,6 +14991,14 @@ rd_vis_done:
   br i1 %sc_err, label %unmap_vis_oom, label %resolve_spec
 
 unmap_vis_oom:
+  %eb_oom = load ptr, ptr %ebuf_p, align 8
+  %eb_oom_sz = load i64, ptr %ebytes_p, align 8
+  %has_eb_oom = icmp ne ptr %eb_oom, null
+  br i1 %has_eb_oom, label %unmap_eb_oom, label %unmap_vis_oom2
+unmap_eb_oom:
+  call i32 @sys_munmap(ptr %eb_oom, i64 %eb_oom_sz)
+  br label %unmap_vis_oom2
+unmap_vis_oom2:
   call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
   ret i32 152
 
@@ -15031,7 +15057,10 @@ cap_p2_step:
   %cap_p2_n = shl i64 %cap_p2, 1
   br label %cap_p2_loop
 cap_p2_done:
-  call i32 @fpidx_init(ptr %fpidx_map, i64 %cap_p2)
+  %fpi_rc = call i32 @fpidx_init(ptr %fpidx_map, i64 %cap_p2)
+  %fpi_bad = icmp slt i32 %fpi_rc, 0
+  br i1 %fpi_bad, label %cleanup_all_75, label %eval_init_gl
+eval_init_gl:
 
   ; Evaluate Init on CPU to get exact initial states (depth=0) and %Val type template
   %init_list = alloca %StateList, align 8
@@ -15061,6 +15090,9 @@ init_add_step:
   br i1 %inew, label %init_add_put, label %init_add_next
 init_add_put:
   %icp = call ptr @state_deep_copy(ptr %state_arena, ptr %ist)
+  %icp_null = icmp eq ptr %icp, null
+  br i1 %icp_null, label %cleanup_all_75, label %init_add_put_ok
+init_add_put_ok:
   %p_ifp = getelementptr inbounds %State, ptr %icp, i32 0, i32 3
   %p_id = getelementptr inbounds %State, ptr %icp, i32 0, i32 2
   %p_ipr = getelementptr inbounds %State, ptr %icp, i32 0, i32 4
@@ -15068,11 +15100,14 @@ init_add_put:
   store i32 0, ptr %p_id, align 4
   store i64 -1, ptr %p_ipr, align 8
   call void @fpidx_put(ptr %fpidx_map, i64 %ifp, i64 %icnt)
-  call i32 @buf_push_ptr(ptr %states_buf, ptr %icp)
+  %ip_rc = call i32 @buf_push_ptr(ptr %states_buf, ptr %icp)
+  %ip_bad = icmp slt i32 %ip_rc, 0
+  br i1 %ip_bad, label %cleanup_all_75, label %init_add_put_inc
+init_add_put_inc:
   %icnt1 = add i64 %icnt, 1
   br label %init_add_next
 init_add_next:
-  %nicnt = phi i64 [ %icnt, %init_add_step ], [ %icnt1, %init_add_put ]
+  %nicnt = phi i64 [ %icnt, %init_add_step ], [ %icnt1, %init_add_put_inc ]
   %nii = add i64 %ii, 1
   br label %init_add_loop
 
@@ -15096,8 +15131,17 @@ decode_gpu_prep:
   %is_hx = icmp ne i32 %hx_flag, 0
   br i1 %is_hx, label %hx_loop_init, label %chk_alloc_b2i
 hx_loop_init:
-  ; Decode raw exported states directly from vis_buf[8388608 + hi * snv ..] (dedup=1 liveness mode)
-  br label %hx_loop
+  ; Validate dedup=1 hash-export bounds before reading vis_buf[8388608 + hi * snv ..]
+  %snv_ok0 = icmp sge i64 %snv, 0
+  %snv_ok1 = icmp sle i64 %snv, 128
+  %vw_hx_ok = icmp sge i64 %vis_words, 8388608
+  %hx_avail = sub i64 %vis_words, 8388608
+  %hx_need = mul i64 %gpu_dist, %snv
+  %hx_fits = icmp sle i64 %hx_need, %hx_avail
+  %hx_b0 = and i1 %snv_ok0, %snv_ok1
+  %hx_b1 = and i1 %vw_hx_ok, %hx_fits
+  %hx_ok = and i1 %hx_b0, %hx_b1
+  br i1 %hx_ok, label %hx_loop, label %cleanup_dec_75
 hx_loop:
   %hxi = phi i64 [ 0, %hx_loop_init ], [ %nhxi, %hx_next ]
   %hxd = icmp sge i64 %hxi, %gpu_dist
@@ -15122,7 +15166,7 @@ hx_sl_s:
 hx_build:
   %hx_st = call ptr @gpu_reconstruct_state(ptr %state_arena, ptr %mod, ptr %tmpl_st, ptr %slot_vals, i64 %snv)
   %hx_nn = icmp ne ptr %hx_st, null
-  br i1 %hx_nn, label %hx_fp, label %hx_next
+  br i1 %hx_nn, label %hx_fp, label %cleanup_dec_75
 hx_fp:
   %hx_nfp = call i64 @state_fp(ptr %hx_st)
   %hx_ex  = call i64 @fpidx_get(ptr %fpidx_map, i64 %hx_nfp)
@@ -15133,7 +15177,10 @@ hx_put:
   %hx_pfp = getelementptr inbounds %State, ptr %hx_st, i32 0, i32 3
   store i64 %hx_nfp, ptr %hx_pfp, align 8
   call void @fpidx_put(ptr %fpidx_map, i64 %hx_nfp, i64 %hx_cd)
-  call i32 @buf_push_ptr(ptr %states_buf, ptr %hx_st)
+  %hxp_rc = call i32 @buf_push_ptr(ptr %states_buf, ptr %hx_st)
+  %hxp_bad = icmp slt i32 %hxp_rc, 0
+  br i1 %hxp_bad, label %cleanup_dec_75, label %hx_put_inc
+hx_put_inc:
   %hx_cd1 = add i64 %hx_cd, 1
   store i64 %hx_cd1, ptr %dist_p, align 8
   br label %hx_next
@@ -15208,7 +15255,7 @@ mr_s:
 dec_build:
   %nst = call ptr @gpu_reconstruct_state(ptr %state_arena, ptr %mod, ptr %tmpl_st, ptr %slot_vals, i64 %snv)
   %nst_nn = icmp ne ptr %nst, null
-  br i1 %nst_nn, label %dec_fp, label %bnext
+  br i1 %nst_nn, label %dec_fp, label %cleanup_dec_75
 dec_fp:
   %nfp = call i64 @state_fp(ptr %nst)
   %ex = call i64 @fpidx_get(ptr %fpidx_map, i64 %nfp)
@@ -15229,7 +15276,10 @@ dec_put:
   %p_nfp = getelementptr inbounds %State, ptr %nst, i32 0, i32 3
   store i64 %nfp, ptr %p_nfp, align 8
   call void @fpidx_put(ptr %fpidx_map, i64 %nfp, i64 %cd)
-  call i32 @buf_push_ptr(ptr %states_buf, ptr %nst)
+  %dp_rc = call i32 @buf_push_ptr(ptr %states_buf, ptr %nst)
+  %dp_bad = icmp slt i32 %dp_rc, 0
+  br i1 %dp_bad, label %cleanup_dec_75, label %dec_put_b2i_chk
+dec_put_b2i_chk:
   %b2i_nw = load ptr, ptr %b2i_p, align 8
   %has_b2i_nw = icmp ne ptr %b2i_nw, null
   br i1 %has_b2i_nw, label %dec_put_b2i, label %dec_put_inc
@@ -15496,6 +15546,13 @@ done_all:
   call void @io_flush_all()
   ret i32 %live_rc
 
+cleanup_dec_75:
+  %b2i_cl = load ptr, ptr %b2i_p, align 8
+  %has_b2i_cl = icmp ne ptr %b2i_cl, null
+  br i1 %has_b2i_cl, label %unmap_b2i_cl, label %cleanup_all_75
+unmap_b2i_cl:
+  call i32 @sys_munmap(ptr %b2i_cl, i64 %b2i_bytes)
+  br label %cleanup_all_75
 cleanup_all_75:
   call void @fpidx_free(ptr %fpidx_map)
   call void @buf_free(ptr %edge_u_buf)
@@ -15503,6 +15560,14 @@ cleanup_all_75:
   call void @buf_free(ptr %states_buf)
   br label %cleanup_75
 cleanup_75:
+  %eb_cl = load ptr, ptr %ebuf_p, align 8
+  %eb_cl_sz = load i64, ptr %ebytes_p, align 8
+  %has_eb_cl = icmp ne ptr %eb_cl, null
+  br i1 %has_eb_cl, label %unmap_eb_cl, label %cleanup_75_vis
+unmap_eb_cl:
+  call i32 @sys_munmap(ptr %eb_cl, i64 %eb_cl_sz)
+  br label %cleanup_75_vis
+cleanup_75_vis:
   call i32 @sys_munmap(ptr %vis_buf, i64 %vis_bytes)
   call void @arena_destroy(ptr %scratch_arena)
   ret i32 75

@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.20.5` (updated December 17, 2026).
+Current version: `v0.20.6` (updated December 17, 2026).
+
+## `v0.20.6` — Fix 5 Hybrid GPU+CPU Liveness Decoder Bugs (December 17, 2026)
+
+Fixed all 5 bugs discovered by Round 6 Specular Lite (`GpuLivenessDecode.tla`) in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) (`@checker_run_gpu_liveness`), plus bonus bounds/return-value checks — 100% pure LLVM IR:
+
+1. **Reject truncated `vis_buf` reads (`rd_vis_step` → `err_close_vis`):** Returns `151` (unmapping `vis_buf` and closing `fd`) on `got <= 0` before `vis_bytes`.
+2. **Reject truncated `ebuf` reads (`rd_edges_step` → `err_close_edges`):** Returns `151` (unmapping `ebuf0` and `vis_buf`, closing `fd`) on `egot <= 0` before `ebytes`.
+3. **Fail loudly on `gpu_reconstruct_state == null` (`hx_build` / `dec_build` → `cleanup_dec_75`):** Unmaps `b2i`, `ebuf`, `vis_buf`, frees buffers, and returns `75` instead of silently dropping states.
+4. **Unmap `ebuf0` on error paths (`unmap_vis_oom` / `cleanup_75`):** Eliminates `ebuf0` mapping leak when `arena_init`, `resolve_spec`, `eval_init`, or state decoding fails.
+5. **Validate `hx_loop` bounds (`hx_loop_init`):** Checks `0 <= snv <= 128`, `vis_words >= 8388608`, and `gpu_dist * snv <= vis_words - 8388608` before reading `vis_buf` in `dedup=1` hash-export mode.
+6. **Bonus fixes:** Bounded header fields `vis_words <= 2^30`, `0 <= gpu_dist <= 2^30`, `0 <= gpu_edges <= 2^30` (prevents `shl 2` overflow and `cap_p2_loop` infinite loop); checked `fpidx_init`, `state_deep_copy`, and `buf_push_ptr` return values.
+
+- **Verification:**
+  - Updated `GpuLivenessDecode.tla` (deadlock checking enabled, `-workers 1`): **6/6 `rc=0`** with exact IronTLA == Java TLC parity (`MC_core` `6`/`5`, `MC_hunt_vis_trunc` `8`/`6`, `MC_hunt_edge_trunc` `8`/`6`, `MC_hunt_decode_drop` `8`/`6`, `MC_hunt_ebuf_leak` `8`/`6`, `MC_hunt_hx_oob` `8`/`6`).
+  - Full suite: `make check-version` (`v0.20.6`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2).
 
 ## `v0.20.5` — Fix 5 AOT Checkpoint/Recovery & Auto-Spill Bugs (December 17, 2026)
 
