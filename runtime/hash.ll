@@ -645,6 +645,47 @@ fail:
   ret i32 -1
 }
 
+; Barrier-grown reset of shared %FpSet: doubles cap into a fresh zeroed MAP_SHARED table,
+; unmaps the old table, and resets cnt=0, has_zero=false so the caller can rebuild from
+; states_buf without preserving orphaned partial-orbit fingerprints.
+; Returns 0 on success, -1 on OOM (leaving old table intact).
+define i32 @fp_set_reset_grow_shared(ptr %set) {
+entry:
+  %p_tbl = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 0
+  %p_cap = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 1
+  %p_cnt = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 2
+  %p_hz  = getelementptr inbounds %FpSet, ptr %set, i32 0, i32 3
+  %old_tbl = load ptr, ptr %p_tbl, align 8
+  %old_cap = load i64, ptr %p_cap, align 8
+  %tbl_bad = icmp eq ptr %old_tbl, null
+  %cap_bad = icmp sle i64 %old_cap, 0
+  %bad = or i1 %tbl_bad, %cap_bad
+  br i1 %bad, label %fail, label %alloc_new
+
+alloc_new:
+  %new_cap = shl i64 %old_cap, 1
+  %ovf = icmp sle i64 %new_cap, %old_cap
+  br i1 %ovf, label %fail, label %do_mmap
+
+do_mmap:
+  %new_bytes = shl i64 %new_cap, 3
+  %new_tbl = call ptr @sys_mmap_shared(i64 %new_bytes)
+  %is_null = icmp eq ptr %new_tbl, null
+  br i1 %is_null, label %fail, label %commit
+
+commit:
+  %old_bytes = shl i64 %old_cap, 3
+  %urc = call i32 @sys_munmap(ptr %old_tbl, i64 %old_bytes)
+  store ptr %new_tbl, ptr %p_tbl, align 8
+  store i64 %new_cap, ptr %p_cap, align 8
+  store i64 0, ptr %p_cnt, align 8
+  store i1 false, ptr %p_hz, align 1
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
 ; Lock-free atomic insert (fixed-capacity table).
 ; Returns 1 if newly inserted, 0 if already present, -1 if table is full.
 define i32 @fp_set_insert_atomic(ptr %set, i64 %fp) {

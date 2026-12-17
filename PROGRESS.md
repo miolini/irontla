@@ -1,6 +1,20 @@
 # IronTLA Progress
 
-Current version: `v0.20.1` (updated December 17, 2026).
+Current version: `v0.20.2` (updated December 17, 2026).
+
+## `v0.20.2` — Fix 4 Parallel Interpreter BFS & `fp_full` Retry Bugs (December 17, 2026)
+
+Fixed all 4 concurrency/soundness bugs discovered by model-checking [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) (`checker_par_worker_loop`, `checker_par_do_level`, `checker_par_next_cb`, `par_retry_fp_full`) with Specular Lite (`CheckerParBfs.tla`, cross-checked on IronTLA and Java TLC) — 100% pure LLVM IR:
+
+1. **Lazy worker slab claim eliminates `init_slab_oom` vs. `par_publish_copy` race/deadlock (`@checker_par_worker_loop`):** Zeroes `w_out_arena` (`base = null`, `used = 0`, `cap = 0`) at worker entry and enters `wait_gen` immediately, lazily calling `@checker_par_claim_slab` inside `run_level` only after waking on `level_gen` (when `base == null`). On slab OOM (`< 0`), records `err_code = 152` via `cmpxchg` and branches to `after_level` (incrementing `done_count` strictly after `par_publish_copy` zeroed it, then looping back to `wait_gen` for clean shutdown) instead of racing with `par_publish_copy` and deadlocking the level barrier.
+2. **Dedicated `%ParCtrl.fp_full` flag stops `fp_full` from masking violations (`%ParCtrl` field 14, `@checker_par_next_cb`, `@checker_par_do_level`, `par_publish_copy`, `par_collect`):** Repurposed the unused trailing `i32` padding slot (`field 14`) of `%ParCtrl` as an atomic `fp_full` flag (`0` = ok, `1` = `shared_fpset` overflow), zeroed in `par_publish_copy`. `w_fp_full` now executes `store atomic i32 1, ptr %p_fpf_cb release` instead of competing in `cmpxchg(err_code, 0, 153)`. `claim_loop` and `batch_loop` exit early when `err_code != 0 || fp_full != 0`, and `chk_dl` skips recording deadlock when `fp_full != 0` (the retry re-expands the level). `par_collect` checks `err_code != 0` strictly **before** `fp_full != 0`, so mid-level overflow can never mask invariant violations (`12`), deadlocks (`11`), eval errors (`75`/`76`), or OOM (`152`).
+3. **Reset-grow and rebuild `fpset` on orbit-symmetry `fp_full` retry (`@fp_set_reset_grow_shared` in [runtime/hash.ll](file:///Users/mio/work/irontla/runtime/hash.ll), `rf_grow_fp` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):** Added `@fp_set_reset_grow_shared` to double `cap` into a fresh zeroed `MAP_SHARED` table and reset `cnt = 0, has_zero = false`. When orbit-insertion `SYMMETRY` is active (`num_perms > 0 && sym_factor.valid != 2`), `par_retry_fp_full` reset-grows `fpset` and rebuilds it from `states_buf[0..distinct-1]` (supporting both raw and `VIEW` orbit insertion, retrying with another doubling if rebuild fills the table), eliminating orphaned partial-orbit fingerprints left by mid-orbit `-1` returns from `@checker_par_sym_insert`. Also disabled `g_can_pp_rec` ping-pong `par_pool` recycling when orbit-insertion `SYMMETRY` is active so all `states_buf` pointers remain live during rebuild. Non-orbit/canonical modes keep the fast `@fp_set_grow_shared` rehash.
+4. **Update `max_depth_p` in `par_retry_fp_full` (`rf_keep_upd`):** Copied the `max_depth_p` update from `collect_upd` into `rf_keep_upd` so preserved `d+1` states discovered prior to `fp_full` accurately advance reported maximum search depth.
+
+- **Verification:**
+  - Updated `CheckerParBfs.tla` (deadlock checking enabled, `-workers 1`) — **7/7 configs PASS (`rc=0`) with exact IronTLA == Java TLC parity**: `MC_core` (`16`/`12`), `MC_hunt_fork_fail` (`22`/`17`), `MC_hunt_init_slab_oom` (`22`/`16`), `MC_hunt_init_slab_deadlock` (`22`/`16`), `MC_hunt_sym_fp_full` (`63`/`42`), `MC_hunt_inv_masked` (`31`/`21`), `MC_hunt_max_depth` (`63`/`42`).
+  - Full suite: `make check-version` (`v0.20.2`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2).
+  - `arc-swap` (`MC.cfg`) parity: CPU `-workers 4 --no-gpu` (`1,356,637` gen / `160,809` dist / depth `35`), CPU `-workers 4 --no-gpu -noTrace` (`1,356,637` gen / `160,809` dist / depth `35`), GPU `--gpu` (`1,222,717` gen / `160,809` dist / depth `35`, `228.494 ms` kernel, `5.35M states/s`).
 
 ## `v0.20.1` — Fix 3 AOT BFS Concurrency Bugs Found via Specular Lite (December 17, 2026)
 
