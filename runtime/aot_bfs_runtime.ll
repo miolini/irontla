@@ -604,25 +604,33 @@ ret_end:
   ret void
 }
 
-define internal void @aot_write_all(i32 %fd, ptr %buf, i64 %len) noinline {
+define internal i1 @aot_write_all_checked(i32 %fd, ptr %buf, i64 %len) noinline {
 entry:
   br label %loop
 loop:
   %off = phi i64 [ 0, %entry ], [ %off1, %cont ]
   %rem = sub i64 %len, %off
   %done = icmp sle i64 %rem, 0
-  br i1 %done, label %ret_end, label %step
+  br i1 %done, label %ret_ok, label %step
 step:
   %big = icmp sgt i64 %rem, 1073741824
   %chk = select i1 %big, i64 1073741824, i64 %rem
   %p = getelementptr inbounds i8, ptr %buf, i64 %off
   %n = call i64 @sys_write(i32 %fd, ptr %p, i64 %chk)
   %err = icmp sle i64 %n, 0
-  br i1 %err, label %ret_end, label %cont
+  br i1 %err, label %ret_err, label %cont
 cont:
   %off1 = add i64 %off, %n
   br label %loop
-ret_end:
+ret_ok:
+  ret i1 true
+ret_err:
+  ret i1 false
+}
+
+define internal void @aot_write_all(i32 %fd, ptr %buf, i64 %len) noinline {
+entry:
+  %ok = call i1 @aot_write_all_checked(i32 %fd, ptr %buf, i64 %len)
   ret void
 }
 
@@ -4623,8 +4631,17 @@ entry:
 ; -----------------------------------------------------------------------------
 define internal void @aot_ckpt_save(ptr %dir, ptr %ctrl, i64 %depth, i64 %sb) {
 entry:
+  ; Skip saving if frontiers are XOR-RLE compressed (block index files are not persisted)
+  %p_fcmp_s = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 23
+  %fcmp_s = load i32, ptr %p_fcmp_s, align 4
+  %is_fcmp_s = icmp ne i32 %fcmp_s, 0
+  br i1 %is_fcmp_s, label %ret_end, label %chk_dlen
+chk_dlen:
   %pbuf = alloca [512 x i8], align 1
   %dlen = call i64 @rt_strlen(ptr %dir)
+  %dlen_bad = icmp ugt i64 %dlen, 488
+  br i1 %dlen_bad, label %ret_end, label %do_open
+do_open:
   call ptr @rt_memcpy(ptr %pbuf, ptr %dir, i64 %dlen)
   %p2 = getelementptr inbounds i8, ptr %pbuf, i64 %dlen
   call ptr @rt_memcpy(ptr %p2, ptr @.sp_ckpt, i64 22)
@@ -4681,6 +4698,9 @@ define internal i1 @aot_ckpt_load(ptr %dir, ptr %ctrl, ptr %out_depth, i64 %sb) 
 entry:
   %pbuf = alloca [512 x i8], align 1
   %dlen = call i64 @rt_strlen(ptr %dir)
+  %dlen_bad = icmp ugt i64 %dlen, 488
+  br i1 %dlen_bad, label %ret_f, label %do_open_l
+do_open_l:
   call ptr @rt_memcpy(ptr %pbuf, ptr %dir, i64 %dlen)
   %p2 = getelementptr inbounds i8, ptr %pbuf, i64 %dlen
   call ptr @rt_memcpy(ptr %p2, ptr @.sp_ckpt, i64 22)
@@ -4707,11 +4727,30 @@ restore:
   store i64 %dep, ptr %out_depth, align 8
   %p_m2 = getelementptr inbounds [10 x i64], ptr %meta, i64 0, i64 2
   %fc = load i64, ptr %p_m2, align 8
+  %fc_pos = icmp sgt i64 %fc, 0
   %fmsk = sub i64 %fc, 1
+  %fc_and = and i64 %fc, %fmsk
+  %fc_pow2 = icmp eq i64 %fc_and, 0
+  %p_m3 = getelementptr inbounds [10 x i64], ptr %meta, i64 0, i64 3
+  %fm64 = load i64, ptr %p_m3, align 8
+  %fm_ok0 = icmp eq i64 %fm64, 0
+  %fm_ok1 = icmp eq i64 %fm64, 1
+  %fm_ok2 = icmp eq i64 %fm64, 2
+  %fm_ok4 = icmp eq i64 %fm64, 4
+  %fm_a = or i1 %fm_ok0, %fm_ok1
+  %fm_b = or i1 %fm_ok2, %fm_ok4
+  %fm_ok = or i1 %fm_a, %fm_b
+  %meta_ok0 = and i1 %fc_pos, %fc_pow2
+  %meta_ok = and i1 %meta_ok0, %fm_ok
+  br i1 %meta_ok, label %restore_fields, label %ret_f
+restore_fields:
   %p_fc = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 0
   store i64 %fc, ptr %p_fc, align 8
   %p_fm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
   store i64 %fmsk, ptr %p_fm, align 8
+  %fm32 = trunc i64 %fm64 to i32
+  %p_fpm = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 18
+  store i32 %fm32, ptr %p_fpm, align 4
   %p_m4 = getelementptr inbounds [10 x i64], ptr %meta, i64 0, i64 4
   %afp64 = load i64, ptr %p_m4, align 8
   %afp32 = trunc i64 %afp64 to i32
@@ -6509,8 +6548,6 @@ do_mig:
   %new_frb = call ptr @aot_alloc_slab(ptr %dir, ptr @.sp_frb, i64 274877906944, i32 0, ptr %fd_frb)
   %as_fda = load i32, ptr %fd_fra, align 4
   %as_fdb = load i32, ptr %fd_frb, align 4
-  store i32 %as_fda, ptr @g_fr_fd_a, align 4
-  store i32 %as_fdb, ptr @g_fr_fd_b, align 4
   %ba = icmp eq ptr %new_fra, null
   %bb = icmp eq ptr %new_frb, null
   %bad = or i1 %ba, %bb
@@ -6557,7 +6594,20 @@ do_comp_mig:
   %i_bad1 = icmp eq ptr %ia_m, null
   %i_bad2 = icmp eq ptr %ib_m, null
   %i_bad = or i1 %i_bad1, %i_bad2
-  br i1 %i_bad, label %do_raw_mig, label %do_comp_mig_ok
+  br i1 %i_bad, label %do_comp_mig_fail, label %do_comp_mig_ok
+
+do_comp_mig_fail:
+  %ia_nn = icmp ne ptr %ia_m, null
+  br i1 %ia_nn, label %unmap_ia_m, label %chk_ib_m
+unmap_ia_m:
+  call i32 @sys_munmap(ptr %ia_m, i64 268435456)
+  br label %chk_ib_m
+chk_ib_m:
+  %ib_nn = icmp ne ptr %ib_m, null
+  br i1 %ib_nn, label %unmap_ib_m, label %do_raw_mig
+unmap_ib_m:
+  call i32 @sys_munmap(ptr %ib_m, i64 268435456)
+  br label %do_raw_mig
 
 do_comp_mig_ok:
   store ptr %ia_m, ptr @g_fr_idx_a, align 8
@@ -6601,10 +6651,12 @@ do_raw_mig:
 
 do_cp:
   call i64 @sys_lseek(i32 %dst_fd, i64 0, i32 0)
-  call void @aot_write_all(i32 %dst_fd, ptr %src, i64 %live_bytes)
-  br label %swap_ptrs
+  %cp_ok = call i1 @aot_write_all_checked(i32 %dst_fd, ptr %src, i64 %live_bytes)
+  br i1 %cp_ok, label %swap_ptrs, label %fail_mig
 
 swap_ptrs:
+  store i32 %as_fda, ptr @g_fr_fd_a, align 4
+  store i32 %as_fdb, ptr @g_fr_fd_b, align 4
   call i32 @sys_munmap(ptr %old_fra, i64 274877906944)
   call i32 @sys_munmap(ptr %old_frb, i64 274877906944)
   store ptr %new_fra, ptr @g_front_a, align 8
@@ -7993,8 +8045,11 @@ level_done_prog:
 bfs_done:
   %final_depth = phi i64 [ %depth, %bfs_level ], [ %depth, %chk_depth ], [ %depth, %chk_batch_more ], [ %depth, %chk_lvl_err ], [ %depth, %advance_front ]
   %qleft = phi i64 [ 0, %bfs_level ], [ %clen, %chk_depth ], [ 0, %chk_batch_more ], [ 0, %chk_lvl_err ], [ 0, %advance_front ]
-  ; Save checkpoint metadata if --checkpoint-dir was provided
-  br i1 %has_ckp, label %do_save_ckpt, label %after_ckpt
+  ; Save checkpoint metadata ONLY on clean level-boundary completion (err_code == 0)
+  %ec_ckp = load i32, ptr %p_ec, align 4
+  %ec_ckp_ok = icmp eq i32 %ec_ckp, 0
+  %save_ckp_ok = and i1 %has_ckp, %ec_ckp_ok
+  br i1 %save_ckp_ok, label %do_save_ckpt, label %after_ckpt
 do_save_ckpt:
   call void @aot_ckpt_save(ptr %ckpt_dir, ptr %ctrl, i64 %final_depth, i64 %sb)
   br label %after_ckpt

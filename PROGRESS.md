@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v0.20.4` (updated December 17, 2026).
+Current version: `v0.20.5` (updated December 17, 2026).
+
+## `v0.20.5` — Fix 5 AOT Checkpoint/Recovery & Auto-Spill Bugs (December 17, 2026)
+
+Fixed all 5 bugs discovered by Round 5 Specular Lite (`AotCkptSpill.tla`) in [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll) (plus 2 bonus findings) — 100% pure LLVM IR:
+
+1. **Restore `fp_mode` and validate metadata in `@aot_ckpt_load`:** Restores `meta[3]` (`fp_mode`) into `AotCtrl` field 18 and validates `fp_cap > 0`, power-of-2, and `fp_mode \in {0, 1, 2, 4}` before restoring.
+2. **Do not overwrite valid checkpoint on error (`@irontla_main:bfs_done`):** Guards `do_save_ckpt` on `has_ckp && err_code == 0` so mid-level errors/aborts never overwrite a clean prior checkpoint.
+3. **Do not save unrecoverable compressed-frontier checkpoints (`@aot_ckpt_save`):** Skips saving when `fr_compressed != 0` (since block index arrays `g_fr_idx_a`/`b` are not persisted), preventing silent corruption on `--recover-dir`.
+4. **Do not publish dangling closed FDs on partial spill failure (`@aot_auto_spill_frontiers`):** Defers storing `@g_fr_fd_a`/`@g_fr_fd_b` until `swap_ptrs` (after both slabs allocate and live frontier copy succeeds).
+5. **Prevent silent frontier loss on spill `ENOSPC` (`@aot_write_all_checked`, `@aot_auto_spill_frontiers:do_cp`):** Added `@aot_write_all_checked -> i1` returning `false` on `sys_write <= 0`; `do_cp` branches to `fail_mig` on short write instead of unmapping live anonymous frontiers `old_fra`/`old_frb`.
+6. **Bonus fixes:** Guarded `strlen(dir) > 488` in `@aot_ckpt_save`/`@aot_ckpt_load` (prevents `[512 x i8]` stack buffer overflow); unmapped partial 256 MiB `ia_m`/`ib_m` mapping on `do_comp_mig` allocation failure.
+
+- **Verification:**
+  - Updated `AotCkptSpill.tla` (deadlock checking enabled, `-workers 1`): **6/6 `rc=0`** with exact IronTLA == Java TLC parity (`MC_core` `6`/`5`, `MC_hunt_fpmode` `10`/`8`, `MC_hunt_ckpt_err` `9`/`7`, `MC_hunt_comp_rec` `9`/`7`, `MC_hunt_stale_fd` `8`/`6`, `MC_hunt_enospc` `8`/`6`).
+  - Full suite: `make check-version` (`v0.20.5`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2), plus fresh `Grid100M_set` (`--aot-cpu -workers 6 -deadlock`).
 
 ## `v0.20.4` — Fix 5 Standalone GPU BFS & Exit-Code Soundness Bugs + 2 Bonus Bugs (December 17, 2026)
 
