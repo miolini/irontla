@@ -1,6 +1,10 @@
 # IronTLA Progress
 
-Current version: `v0.20.6` (updated December 17, 2026).
+Current version: `v1.0.0` (updated December 17, 2026).
+
+## `v1.0.0` — First Stable Release (December 17, 2026)
+
+First stable `v1.0.0` release of IronTLA (`100%` pure `no_std` LLVM IR + MLIR, integrated dynamic Vulkan 1.1+ GPU compute across macOS/Windows/Linux, AOT CPU & GPU-Expand OOC backends), hardened through 6 rounds of Specular Lite formal verification (`28` model-checked protocol/soundness bugs + `8` bonus bugs fixed; `39/39` TLA+ configs verified at exact IronTLA == Java TLC parity), with a moving `latest` git tag (`latest` -> `v1.0.0`).
 
 ## `v0.20.6` — Fix 5 Hybrid GPU+CPU Liveness Decoder Bugs (December 17, 2026)
 
