@@ -12726,6 +12726,14 @@ k_flt:
 kf_dom:
   %p_fsym = getelementptr inbounds %AstNode, ptr %fbnd, i32 0, i32 1
   %fsym = load i32, ptr %p_fsym, align 4
+  %p_ffl = getelementptr inbounds %AstNode, ptr %fbnd, i32 0, i32 3
+  %ffl = load i32, ptr %p_ffl, align 4
+  %kf_ft8 = and i32 %ffl, 8
+  %kf_is_tup = icmp ne i32 %kf_ft8, 0
+  %p_fit = getelementptr inbounds %AstNode, ptr %fbnd, i32 0, i32 8
+  %kf_tsyms = load ptr, ptr %p_fit, align 8
+  %p_fcn = getelementptr inbounds %AstNode, ptr %fbnd, i32 0, i32 9
+  %kf_tcnt = load i64, ptr %p_fcn, align 8
   %p_fdom = getelementptr inbounds %AstNode, ptr %fbnd, i32 0, i32 5
   %fdom = load ptr, ptr %p_fdom, align 8
   %r_fdom_m = call i64 @gm_emit_set_mask(ptr %ctx, ptr %fdom, i32 %use_next, i32 %ref_slot)
@@ -12734,7 +12742,10 @@ kf_dom:
 kf_chk_nl:
   %p_nl = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 12
   %nl = load i32, ptr %p_nl, align 4
-  %nl_ok = icmp slt i32 %nl, 32
+  %kf_tcnt32 = trunc i64 %kf_tcnt to i32
+  %kf_need = select i1 %kf_is_tup, i32 %kf_tcnt32, i32 1
+  %kf_nl_end = add i32 %nl, %kf_need
+  %nl_ok = icmp sle i32 %kf_nl_end, 32
   br i1 %nl_ok, label %kf_init, label %fail
 kf_init:
   %rs64 = sext i32 %ref_slot to i64
@@ -12745,16 +12756,58 @@ kf_init:
   %kf_el_sav = alloca [16 x i64], align 8
   %kf_el_src = getelementptr inbounds [2080 x i64], ptr @g_gpu_slot_set_elems, i64 0, i64 %rbase
   call ptr @rt_memcpy(ptr %kf_el_sav, ptr %kf_el_src, i64 128)
+  %kf_tkp = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 %rs64
+  %kf_tk32 = load i32, ptr %kf_tkp, align 4
+  %kf_tk64 = sext i32 %kf_tk32 to i64
+  %kf_tbase = shl i64 %rs64, 6
+  %kf_tv_sav = alloca [64 x i64], align 8
+  %kf_tv_src = getelementptr inbounds [8320 x i64], ptr @g_gpu_slot_set_tup_vals, i64 0, i64 %kf_tbase
+  call ptr @rt_memcpy(ptr %kf_tv_sav, ptr %kf_tv_src, i64 512)
+  %kf_tup_ok1 = icmp eq i64 %kf_tk64, %kf_tcnt
+  %kf_tup_ok2 = icmp sge i64 %kf_tcnt, 2
+  %kf_tup_ok3 = icmp sle i64 %kf_tcnt, 4
+  %kf_tup_ok = and i1 %kf_tup_ok1, %kf_tup_ok2
+  %kf_tup_ok_a = and i1 %kf_tup_ok, %kf_tup_ok3
+  %kf_bad_tup = xor i1 %kf_tup_ok_a, true
+  %kf_abort_t = and i1 %kf_is_tup, %kf_bad_tup
+  br i1 %kf_abort_t, label %fail, label %kf_init2
+kf_init2:
   %nl64 = sext i32 %nl to i64
   %nl1 = add i32 %nl, 1
   %r_fz = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
   br label %kf_loop
 kf_loop:
-  %fi = phi i64 [ 0, %kf_init ], [ %nfi, %kf_next ]
-  %facc = phi i64 [ %r_fz, %kf_init ], [ %facc2, %kf_next ]
+  %fi = phi i64 [ 0, %kf_init2 ], [ %nfi, %kf_next ]
+  %facc = phi i64 [ %r_fz, %kf_init2 ], [ %facc2, %kf_next ]
   %fd = icmp sge i64 %fi, %rcnt
   br i1 %fd, label %kf_done, label %kf_step
 kf_step:
+  br i1 %kf_is_tup, label %kf_bind_tup, label %kf_bind_one
+kf_bind_tup:
+  %kf_ti0 = shl i64 %fi, 2
+  br label %kf_bt_l
+kf_bt_l:
+  %kf_tj = phi i64 [ 0, %kf_bind_tup ], [ %kf_tjn, %kf_bt_b ]
+  %kf_tjd = icmp sge i64 %kf_tj, %kf_tcnt
+  br i1 %kf_tjd, label %kf_bt_done, label %kf_bt_b
+kf_bt_b:
+  %kf_tvi = add i64 %kf_ti0, %kf_tj
+  %kf_tvp = getelementptr inbounds [64 x i64], ptr %kf_tv_sav, i64 0, i64 %kf_tvi
+  %kf_tv = load i64, ptr %kf_tvp, align 8
+  %r_kftv = call i64 @gm_emit_const_i32(ptr %ctx, i64 %kf_tv)
+  %kf_tsp = getelementptr inbounds i32, ptr %kf_tsyms, i64 %kf_tj
+  %kf_ts = load i32, ptr %kf_tsp, align 4
+  %kf_li = add i64 %nl64, %kf_tj
+  %kf_lsp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 17, i64 %kf_li
+  store i32 %kf_ts, ptr %kf_lsp, align 4
+  %kf_lrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 18, i64 %kf_li
+  store i64 %r_kftv, ptr %kf_lrp, align 8
+  %kf_tjn = add i64 %kf_tj, 1
+  br label %kf_bt_l
+kf_bt_done:
+  store i32 %kf_nl_end, ptr %p_nl, align 4
+  br label %kf_eval_pred
+kf_bind_one:
   %fep = getelementptr inbounds [16 x i64], ptr %kf_el_sav, i64 0, i64 %fi
   %fev = load i64, ptr %fep, align 8
   %r_fev = call i64 @gm_emit_const_i32(ptr %ctx, i64 %fev)
@@ -12763,6 +12816,8 @@ kf_step:
   %flrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 18, i64 %nl64
   store i64 %r_fev, ptr %flrp, align 8
   store i32 %nl1, ptr %p_nl, align 4
+  br label %kf_eval_pred
+kf_eval_pred:
   %r_fp = call i64 @gm_emit_i1(ptr %ctx, ptr %fpred, i32 %use_next)
   store i32 %nl, ptr %p_nl, align 4
   %ok_fp = icmp sge i64 %r_fp, 0
@@ -12783,6 +12838,8 @@ kf_done:
 kf_rest:
   store i32 %rcnt32, ptr %rcp, align 4
   call ptr @rt_memcpy(ptr %kf_el_src, ptr %kf_el_sav, i64 128)
+  store i32 %kf_tk32, ptr %kf_tkp, align 4
+  call ptr @rt_memcpy(ptr %kf_tv_src, ptr %kf_tv_sav, i64 512)
   br label %kf_ret
 kf_ret:
   ret i64 %facc
@@ -15479,6 +15536,8 @@ k_card_set_m:
 k_card_tmp:
   %cd_tcp = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_cnt, i64 0, i64 128
   store i32 0, ptr %cd_tcp, align 4
+  %cd_tkp = getelementptr inbounds [130 x i32], ptr @g_gpu_slot_set_tup_k, i64 0, i64 128
+  store i32 0, ptr %cd_tkp, align 4
   call void @gm_collect_const_set_into(ptr %ctx, ptr %carg0, i32 128, i32 0)
   br label %k_card_m
 k_card_m:

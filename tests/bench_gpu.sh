@@ -76,10 +76,9 @@ print(f"  [PASS] MLIR -> AMD ROCDL/AMDGPU gfx90a ({m_amd.group(1)})")
 
 tp_tla = "vendor/tla-examples/specifications/transaction_commit/TwoPhase.tla"
 tp_cfg = "vendor/tla-examples/specifications/transaction_commit/TwoPhase.cfg"
-_, _, out_tp, err_tp = run_cmd([iron_bin, "--gpu", "-config", tp_cfg, tp_tla], 0)
-gen_tp, dst_tp, _, _, _ = parse_stats(out_tp)
-assert dst_tp == 288 and "falling back" in (out_tp + err_tp).lower()
-print(f"  [PASS] Automatic CPU fallback (TwoPhase --gpu -> {dst_tp} distinct, EC=0)")
+rc_tp, _, out_tp, err_tp = run_cmd([iron_bin, "--gpu", "-config", tp_cfg, tp_tla], None)
+assert rc_tp == 150 and "not eligible" in (out_tp + err_tp).lower()
+print(f"  [PASS] Strict --gpu error without CPU fallback (TwoPhase --gpu -> EC={rc_tp})")
 
 # Prepare temporary directory for CoffeeCan safety cfg + scalable 3D Grid specs
 tmp_dir = tempfile.mkdtemp(prefix="irontla_gpu_bench_")

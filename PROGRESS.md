@@ -1,6 +1,20 @@
 # IronTLA Progress
 
-Current version: `v0.18.3` (updated December 17, 2026).
+Current version: `v0.19.0` (updated December 17, 2026).
+
+## `v0.19.0` — Strict `--gpu` Execution (No Silent CPU Fallback) & GPU Tuple-Binder Set Filters (`arc-swap` 7/7 on Metal GPU) (December 17, 2026)
+
+- **Strict `--gpu` (No Silent CPU Fallback) ([src/main.ll](file:///Users/mio/work/irontla/src/main.ll)):** Explicit `--gpu` no longer silently falls back to the CPU checker when a spec cannot be lowered (`gpu_fallback_unsup`) or when `irontla-gpu-runner` is missing (`gpu_fallback_norun`). Both now print an `Error:` diagnostic and exit with `150` (auto-mode without `--gpu` still runs CPU when a spec is ineligible, and `gpu_ooc_handoff` still engages hybrid GPU-Expand + CPU + disk-dedup). Updated `tests/bench_gpu.sh` and `README.md`.
+- **Tuple-Binder `AST_SET_FILTER` Lowering in MLIR GPU ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):** Added `2..4`-tuple destructuring (`<<t, s>> \in D`, `AST_BOUND.flags & 8`) in `k_flt` of `@gm_emit_set_mask` (reading/saving `@g_gpu_slot_set_tup_k` and `@g_gpu_slot_set_tup_vals` across recursive predicate emission, and clearing `@g_gpu_slot_set_tup_k[128]` in `k_card_tmp`), unblocking `Cardinality({<<t, s>> \in A \X B : ...})` on GPU. Added `tests/gpu_corpus/TupleFilterCard.{tla,cfg,expect}`.
+- **Specular `arc-swap` on Metal GPU (Apple M2 Pro, Vulkan/MLIR, 7/7 unmodified configs):**
+  - `MC.cfg`: **`259.7 ms`** kernel (`4.71M st/s`), `rc=0`, exact **`160,809` distinct / depth `35`** (matching CPU & Java TLC `4.95 s`).
+  - `MC_hunt_ordering.cfg`: **`49.0 ms`** kernel, `rc=12` (`WriterPaysAllDebts` violated).
+  - `MC_hunt_uaf.cfg`: **`47.3 ms`** kernel, `rc=12` (`NoUseAfterFree` violated).
+  - `MC_hunt_fallback_gap.cfg`: **`96.2 ms`** kernel, `rc=0` (matches CPU `rc=0`).
+  - `MC_hunt_aba.cfg`: **`111.2 ms`** kernel (`10.99M st/s`), `rc=0`.
+  - `MC_hunt_genwrap.cfg`: **`48.4 ms`** kernel, `rc=0`.
+  - `MC_hunt_combined.cfg`: **`251.5 ms`** kernel, `rc=12` (`NoUseAfterFree` violated).
+- **Verification:** `make check-version` (`v0.19.0`), `make verify-ir` (26/26), `make test-gpu-corpus` (25/25 GPU==CPU), `make test-runtime`, `make all-targets` (8/8, 0 CRT/libc symbols), `tests/test_stability.sh` (19/19), `tests/verify.sh` (12/12 golden).
 
 ## `v0.18.3` — Cached Symbol Hashing & Inlined Leaf Permuted-Model Hashing (`arc-swap_2` **5.46×** vs. TLC, `Chandy-Lamport` `2.15 s`) (December 17, 2026)
 

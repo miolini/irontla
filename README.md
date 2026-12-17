@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.18.3-0ea5e9?style=flat-square" alt="Version v0.18.3" />
+  <img src="https://img.shields.io/badge/version-v0.19.0-0ea5e9?style=flat-square" alt="Version v0.19.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -113,7 +113,7 @@ IronTLA accepts standard TLC flags plus native AOT / GPU / memory controls:
 | `--aot-cpu` / `--no-aot` | Force native CPU AOT / stay in bytecode interpreter |
 | `--compact` / `--fp128` / `--no-dense-bitmap` | Choose compact, 128-bit collision-free, or hash dedup mode |
 | `--max-ram <MB\|GB>` / `--disk-dedup <dir>` | Cap RAM budget / force 2-level LSM external SSD dedup |
-| `--gpu` / `--no-gpu` / `--gpu-report [--json]` | Force GPU / force CPU / inspect GPU eligibility & blockers |
+| `--gpu` / `--no-gpu` / `--gpu-report [--json]` | Force GPU (exits `150` if ineligible or runner missing; no CPU fallback) / force CPU / inspect eligibility |
 | `sany` / `pcal` / `tlatex` / `repl` / `--smt` | Drop-in companion tools & bounded SMT model checker |
 
 ---
@@ -155,7 +155,7 @@ All targets build with **0 undefined libc/CRT symbols**:
 make verify-ir          # Verify all 24 LLVM IR modules via llvm-as
 make test-runtime       # Self-contained no_std runtime tests
 make all-targets        # Cross-compile & verify 0 libc/CRT symbols across all 6 targets
-make test-gpu-corpus    # 24/24 differential GPU-vs-CPU parity corpus
+make test-gpu-corpus    # 25/25 differential GPU-vs-CPU parity corpus
 ./tests/verify.sh       # 12/12 golden differential benchmarks vs Java TLC
 ./tests/test_stability.sh # 19/19 edge-case, error-handling & multi-worker tests
 ```

@@ -135,7 +135,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.18.3 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [47 x i8] c"IronTLA 0.19.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -222,9 +222,9 @@ declare void @gpu_set_ooc_mode(i32)
 @.str_arg_backend  = private unnamed_addr constant [10 x i8] c"--backend\00"
 @.msg_mlir_ok      = private unnamed_addr constant [28 x i8] c"Emitted MLIR GPU module to \00"
 @.err_mlir_unsup   = private unnamed_addr constant [72 x i8] c"Error: Spec cannot be lowered to MLIR GPU kernel (unsupported syntax).\0A\00"
-@.msg_gpu_fb       = private unnamed_addr constant [41 x i8] c"Note: Spec not eligible for GPU kernel (\00"
-@.msg_gpu_fb2      = private unnamed_addr constant [42 x i8] c"); falling back to no_std CPU checker...\0A\00"
-@.msg_gpu_norun    = private unnamed_addr constant [82 x i8] c"Note: irontla-gpu-runner not found (build with 'make gpu'); falling back to CPU.\0A\00"
+@.msg_gpu_fb       = private unnamed_addr constant [45 x i8] c"Error: Spec not eligible for GPU execution (\00"
+@.msg_gpu_fb2      = private unnamed_addr constant [4 x i8]  c").\0A\00"
+@.msg_gpu_norun    = private unnamed_addr constant [62 x i8] c"Error: irontla-gpu-runner not found (build with 'make gpu').\0A\00"
 @.msg_gpu_ooc_fb   = private unnamed_addr constant [76 x i8] c"[IronTLA] Handing off to Hybrid GPU-Expand + CPU + disk-dedup out-of-core.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
@@ -3422,7 +3422,9 @@ gpu_fallback_unsup:
   call void @io_write_cstr(i32 2, ptr %gm_rsn)
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_fb2)
   call void @io_flush_all()
-  br label %do_run_checker
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  ret i32 150
 
 gpu_exec_prep:
   ; Build runner path: <exe_dir>/irontla-gpu-runner (fallback ./build/irontla-gpu-runner)
@@ -3554,7 +3556,9 @@ gpu_ooc_handoff:
 gpu_fallback_norun:
   call void @io_write_cstr(i32 2, ptr @.msg_gpu_norun)
   call void @io_flush_all()
-  br label %do_run_checker
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  ret i32 150
 
 gpu_done:
   %g_ok_zero = icmp eq i32 %g_ec, 0
