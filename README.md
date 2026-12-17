@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.18.0-0ea5e9?style=flat-square" alt="Version v0.18.0" />
+  <img src="https://img.shields.io/badge/version-v0.18.1-0ea5e9?style=flat-square" alt="Version v0.18.1" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -62,10 +62,10 @@ Tools are rotated (`A, B, C`) in 3 interleaved rounds under identical host load 
 | :--- | ---: | :--- | ---: | ---: | ---: | :--- |
 | **`3.1 Chandy-Lamport`** | 604,236 | 4T Warm, `SYMMETRY` + liveness, 64-bit | 8.44 s (`141 MB`)¹ | 3.70 s (`428 MB`) | **3.20 s** (`359 MB`) | **2.64×** tlz &bull; **1.16×** WS |
 | **`AtomicLog` `Singleton`** | 1,554,534 | 12T Warm, `-deadlock`, 64-bit | 8,866 ms (`279 MB`)² | 873 ms (`104 MB`) | **243 ms** (`71 MB`) | **36.5×** tlz &bull; **3.59×** WS |
-| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Cold, `-deadlock`, dense bitmap | 11.06 s | 4.74 s (`47 MB`) | **3.67 s** (`38 MB`) | **3.01×** tlz &bull; **1.29×** WS |
-| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Warm, `-deadlock`, dense bitmap | **2.21 s** (`18 MB`) | 3.70 s (`40 MB`) | 2.81 s (`21 MB`) | 0.79× tlz &bull; **1.32×** WS |
+| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Cold, `-deadlock`, dense bitmap | 11.06 s | 4.74 s (`47 MB`) | **2.75 s** (`41 MB`) | **4.03×** tlz &bull; **1.73×** WS |
+| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Warm, `-deadlock`, dense bitmap | 2.68 s (`18 MB`) | 4.41 s (`39 MB`) | **1.53 s** (`21 MB`) | **1.76×** tlz &bull; **2.89×** WS |
 
-<sub>¹ `tlz -compiled` declines (`@@` at `spec.tla:161`), auto-falling back to its interpreter. ² `tlz -compiled` fails (`FiniteSetsExt.tla:12`), auto-falling back to its interpreter. On `Grid100M_set`, all three tools compile to native code and use 1-bit/state dense bitmaps (`tlz` wins warm by **1.27×**; IronTLA wins cold by **3.01×**). On **Golden 12** (1T Warm, `12/12` exit-code parity, separate prior runs), IronTLA took **125.5 ms** vs. `tlz` `201.6 ms` (default, **1.61×**) vs. `warpspec` `359.0 ms` (**2.86×**) vs. Java TLC `v1.7.4` `8,602 ms` (**68.5×**).</sub>
+<sub>¹ `tlz -compiled` declines (`@@` at `spec.tla:161`), auto-falling back to its interpreter. ² `tlz -compiled` fails (`FiniteSetsExt.tla:12`), auto-falling back to its interpreter. On `Grid100M_set`, all three tools compile to native code and use 1-bit/state dense bitmaps (5 interleaved warm rounds; IronTLA `v0.18.1` runs `844 ms` at 1T and `1.53 s` median / `1.37 s` min at 12T). On **Golden 12** (1T Warm, `12/12` exit-code parity, separate prior runs), IronTLA took **125.5 ms** vs. `tlz` `201.6 ms` (default, **1.61×**) vs. `warpspec` `359.0 ms` (**2.86×**) vs. Java TLC `v1.7.4` `8,602 ms` (**68.5×**).</sub>
 
 ### Large-Scale & Mode-Matched CPU (`IronTLA v0.18.0` vs. `warpspec 0.4.0`, idle host)
 

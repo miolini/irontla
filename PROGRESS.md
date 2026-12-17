@@ -1,6 +1,23 @@
 # IronTLA Progress
 
-Current version: `v0.18.0` (updated December 15, 2026).
+Current version: `v0.18.1` (updated December 16, 2026).
+
+## `v0.18.1` — Inlined Dense-Bitmap AOT Fast Path & Low-Overhead Level Runtime (`Grid100M_set` **1.76×** vs. `tlz 0.6.0`, **2.89×** vs. `warpspec 0.4.0`) (December 16, 2026)
+
+Eliminated cross-object call overhead, wasted hashing/buffering, and per-level kernel syscalls in the dense-bitmap native CPU AOT engine (100% pure `no_std` LLVM IR):
+
+- **Spec-Local Inlined Dense-Bitmap Emitter (`src/aot_cpu.ll`):** Emitted `alwaysinline @aot_emit_fast` (and `alwaysinline @aot_set_dirty_mask`) directly inside the spec `.ll` module, calling exported `@aot_bfs_flush_front` / `@aot_bfs_report_inv` only on the cold 256-state flush and invariant-violation paths. When `fp_mode == 6`, successors skip `@aot_hash_state`, skip the 64-entry prefetch buffer (`12 GB` of wasted copies on `Grid100M_set`), inline `@aot_dense_index` + `@aot_check_invariants_mask` into registers, and return immediately on duplicate bit hits. Added `@aot_expand_batch` for `-deadlock` chunks (`noalias` `%fr`/`%ctx`) and bumped AOT cache prefix to `/tmp/irontla_aot9_`.
+- **Per-Level Kernel Syscall & Contention Reduction (`runtime/aot_bfs_runtime.ll`):**
+  - Skip `sys_madvise_dontneed` (TLB shootdowns + soft re-faults) on small in-RAM frontiers `< 64 MiB` (`level_cont` and `chunk_reclaim`), keeping large `>= 64 MiB` and disk-spilled frontiers immediately reclaimed.
+  - Skip `sys_free_disk` (`statfs`) on every BFS level when `fp_mode != 4` (not disk-dedup).
+  - Add 1,024-iteration `yield`/`pause` (`@sys_sched_yield`) spin before `sys_ulock_wait` in both `aot_child_loop` and `aot_dispatch_epoch`.
+  - Add single-worker fast path in `aot_dispatch_epoch` for tiny dense-bitmap levels (`clen < 8192`).
+  - Raise dynamic work-stealing `chunk_size` in dense-bitmap mode from `256..2048` to `2048..8192` to reduce `work_cursor` atomic bounces and false sharing.
+- **Benchmark (`Grid100M_set`, `100,000,000` distinct / `299,350,001` gen, 12T `-deadlock`, dense bitmap, 5 interleaved warm rounds under shared host load avg `~31`):**
+  - **IronTLA `v0.18.1`:** **`1.53 s`** median (`min 1.37 s`, `[1.57, 1.53, 1.37, 1.99, 1.41]`, `20.8 MB` RSS; `844 ms` at 1T; `2.75 s` Cold compile+run).
+  - **`tlz 0.6.0 -compiled` (`zig 0.17.1`):** `2.68 s` median (`min 2.23 s`, `18.0 MB` RSS; `11.06 s` Cold) → IronTLA **1.76× faster warm / 4.03× faster cold** (up from `0.79×` before).
+  - **`warpspec 0.4.0`:** `4.41 s` median (`min 4.12 s`, `39.0 MB` RSS; `4.74 s` Cold) → IronTLA **2.89× faster warm / 1.73× faster cold**.
+- **Verification:** `make check-version` (`v0.18.1`), `make verify-ir` (26/26), `make test-runtime`, `make all-targets`, dense-bitmap `EC=12` invariant violation, `EC=11` deadlock, and `--no-dense-bitmap` parity, `AtomicLog` `Singleton` (`1,554,534` distinct), `tests/verify.sh` (12/12), `tests/test_stability.sh` (19/19).
 
 ## `v0.18.0` — Top 10 x86_64 (`x86-64-v3` AVX2/BMI1/BMI2) Optimizations in Pure LLVM IR & GPU Runner (December 15, 2026)
 

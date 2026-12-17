@@ -5980,7 +5980,7 @@ def_int:
 ; =============================================================================
 ; Part 5: Action Compiler (@ac_compile_action) with Continuation Stack
 ; =============================================================================
-@.s_emit_call = private unnamed_addr constant [40 x i8] c"  call void @aot_bfs_emit(ptr %ctx, ptr\00"
+@.s_emit_call = private unnamed_addr constant [41 x i8] c"  call void @aot_emit_fast(ptr %ctx, ptr\00"
 
 ; Returns 1 if %node (or any operator it calls) contains AST_PRIME or AST_UNCHANGED,
 ; 0 if it is a pure state/constant predicate (safe to compile as a boolean guard).
@@ -6688,7 +6688,7 @@ ag_dyn:
 ; =============================================================================
 ; Part 6: Hash + Symmetry Canonicalizer, Invariants, Init States, & Top-Level
 ; =============================================================================
-@.s_decl_dm = private unnamed_addr constant [44 x i8]  c"declare void @aot_set_dirty_mask(ptr, i64)\0A\00"
+@.s_decl_dm = private unnamed_addr constant [259 x i8] c"define internal void @aot_set_dirty_mask(ptr %ctx, i64 %m) alwaysinline {\0A  %p = getelementptr inbounds i8, ptr %ctx, i64 112\0A  store i64 %m, ptr %p, align 8\0A  ret void\0A}\0Adeclare void @aot_bfs_flush_front(ptr)\0Adeclare void @aot_bfs_report_inv(ptr, i32, ptr)\0A\00"
 @.s_decl_pr1= private unnamed_addr constant [107 x i8] c"declare void @io_write_cstr(i32, ptr)\0Adeclare void @io_write_i64(i32, i64)\0Adeclare void @io_write_nl(i32)\0A\00"
 @.s_decl_pr2= private unnamed_addr constant [110 x i8] c"declare void @aot_print_var_hdr(ptr)\0Adeclare void @aot_print_bool(i64)\0Adeclare void @aot_print_hex(ptr, i64)\0A\00"
 @.s_mod_g1  = private unnamed_addr constant [12 x i8]  c"@AOT_MOD_N_\00"
@@ -6753,13 +6753,16 @@ ag_dyn:
 @.s_inv_sw4 = private unnamed_addr constant [33 x i8]  c"  ]\0Aunk:\0A  ret ptr @AOT_INV_UNK\0A\00"
 @.s_inv_ret1= private unnamed_addr constant [3 x i8]   c"in\00"
 @.s_inv_ret2= private unnamed_addr constant [24 x i8]  c":\0A  ret ptr @AOT_INV_N_\00"
-@.s_chk_inv1= private unnamed_addr constant [70 x i8]  c"define i32 @aot_check_invariants_mask(ptr %cur, i64 %dmask) {\0Aentry:\0A\00"
+@.s_chk_inv1= private unnamed_addr constant [81 x i8]  c"define i32 @aot_check_invariants_mask(ptr %cur, i64 %dmask) inlinehint {\0Aentry:\0A\00"
 @.s_chk_wrp = private unnamed_addr constant [130 x i8] c"define i32 @aot_check_invariants(ptr %cur) {\0Aentry:\0A  %r = call i32 @aot_check_invariants_mask(ptr %cur, i64 -1)\0A  ret i32 %r\0A}\0A\0A\00"
 @.s_and_dm  = private unnamed_addr constant [20 x i8]  c" = and i64 %dmask, \00"
 @.s_dm_call1= private unnamed_addr constant [47 x i8]  c"  call void @aot_set_dirty_mask(ptr %ctx, i64 \00"
 @.s_ret_i32 = private unnamed_addr constant [11 x i8]  c"  ret i32 \00"
 
-@.s_exp_fn1 = private unnamed_addr constant [60 x i8]  c"define void @aot_expand_state(ptr %cur, ptr %ctx) {\0Aentry:\0A\00"
+@.s_exp_fn1 = private unnamed_addr constant [71 x i8]  c"define void @aot_expand_state(ptr %cur, ptr %ctx) inlinehint {\0Aentry:\0A\00"
+@.s_emit_slow = private unnamed_addr constant [132 x i8] c"define internal void @aot_emit_fast(ptr %ctx, ptr %nxt) alwaysinline {\0A  call void @aot_bfs_emit(ptr %ctx, ptr %nxt)\0A  ret void\0A}\0A\0A\00"
+@.s_emit_dense = private unnamed_addr constant [2294 x i8] c"define internal void @aot_emit_fast(ptr %ctx, ptr %nxt) alwaysinline {\0Aentry:\0A  %p_fm = getelementptr inbounds i8, ptr %ctx, i64 76\0A  %fm = load i32, ptr %p_fm, align 4\0A  %is_d = icmp eq i32 %fm, 6\0A  br i1 %is_d, label %fast, label %slow\0Aslow:\0A  call void @aot_bfs_emit(ptr %ctx, ptr %nxt)\0A  ret void\0Afast:\0A  %p_hs = getelementptr inbounds i8, ptr %ctx, i64 72\0A  store i32 1, ptr %p_hs, align 4\0A  %p_gen = getelementptr inbounds i8, ptr %ctx, i64 48\0A  %g0 = load i64, ptr %p_gen, align 8\0A  %g1 = add i64 %g0, 1\0A  store i64 %g1, ptr %p_gen, align 8\0A  %didx = call i64 @aot_dense_index(ptr %nxt)\0A  %oob = icmp slt i64 %didx, 0\0A  br i1 %oob, label %is_new, label %probe\0Aprobe:\0A  %wi = lshr i64 %didx, 6\0A  %bi = and i64 %didx, 63\0A  %bm = shl i64 1, %bi\0A  %p_tbl = getelementptr inbounds i8, ptr %ctx, i64 8\0A  %tbl = load ptr, ptr %p_tbl, align 8\0A  %wp = getelementptr inbounds i64, ptr %tbl, i64 %wi\0A  %cur = load atomic i64, ptr %wp monotonic, align 8\0A  %hit = and i64 %cur, %bm\0A  %dup = icmp ne i64 %hit, 0\0A  br i1 %dup, label %done, label %try_set\0Atry_set:\0A  %old = atomicrmw or ptr %wp, i64 %bm monotonic, align 8\0A  %was = and i64 %old, %bm\0A  %won = icmp eq i64 %was, 0\0A  br i1 %won, label %is_new, label %done\0Ais_new:\0A  %p_dist = getelementptr inbounds i8, ptr %ctx, i64 56\0A  %d0 = load i64, ptr %p_dist, align 8\0A  %d1 = add i64 %d0, 1\0A  store i64 %d1, ptr %p_dist, align 8\0A  %p_dm = getelementptr inbounds i8, ptr %ctx, i64 112\0A  %dm = load i64, ptr %p_dm, align 8\0A  %irc = call i32 @aot_check_invariants_mask(ptr %nxt, i64 %dm)\0A  %iok = icmp eq i32 %irc, 0\0A  br i1 %iok, label %push, label %viol\0Aviol:\0A  call void @aot_bfs_report_inv(ptr %ctx, i32 %irc, ptr %nxt)\0A  ret void\0Apush:\0A  %sb = load i64, ptr @AOT_STATE_BYTES, align 8\0A  %p_cnt = getelementptr inbounds i8, ptr %ctx, i64 40\0A  %cnt = load i64, ptr %p_cnt, align 8\0A  %p_lb = getelementptr inbounds i8, ptr %ctx, i64 32\0A  %lb = load ptr, ptr %p_lb, align 8\0A  %off = mul i64 %cnt, %sb\0A  %dst = getelementptr inbounds i8, ptr %lb, i64 %off\0A  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %nxt, i64 %sb, i1 false)\0A  %cnt1 = add i64 %cnt, 1\0A  store i64 %cnt1, ptr %p_cnt, align 8\0A  %full = icmp sge i64 %cnt1, 256\0A  br i1 %full, label %flush, label %done\0Aflush:\0A  call void @aot_bfs_flush_front(ptr %ctx)\0A  ret void\0Adone:\0A  ret void\0A}\0A\0A\00"
+@.s_exp_batch = private unnamed_addr constant [440 x i8] c"\0Adefine void @aot_expand_batch(ptr noalias %fr, i64 %s, i64 %e, ptr noalias %ctx) {\0Aentry:\0A  %sb = load i64, ptr @AOT_STATE_BYTES, align 8\0A  br label %l\0Al:\0A  %i = phi i64 [ %s, %entry ], [ %i1, %b ]\0A  %d = icmp sge i64 %i, %e\0A  br i1 %d, label %done, label %b\0Ab:\0A  %o = mul i64 %i, %sb\0A  %p = getelementptr inbounds i8, ptr %fr, i64 %o\0A  call void @aot_expand_state(ptr %p, ptr %ctx)\0A  %i1 = add i64 %i, 1\0A  br label %l\0Adone:\0A  ret void\0A}\0A\00"
 @.s_exp_nxt1= private unnamed_addr constant [18 x i8]  c"  %nxt = alloca [\00"
 @.s_exp_nxt2= private unnamed_addr constant [17 x i8]  c" x i8], align 8\0A\00"
 
@@ -8175,6 +8178,8 @@ ci_done:
   call void @ac_i64(ptr %cg, i64 0)
   call void @ac_cstr(ptr %cg, ptr @.s_rbrace)
   call void @ac_cstr(ptr %cg, ptr @.s_chk_wrp)
+  %ef_str = select i1 %di_en, ptr @.s_emit_dense, ptr @.s_emit_slow
+  call void @ac_cstr(ptr %cg, ptr %ef_str)
 
   ; 7. Emit @aot_expand_state(ptr %cur, ptr %ctx)
   store i64 -1, ptr %p_cr, align 8
@@ -8186,6 +8191,7 @@ ci_done:
   call void @ac_emit_memcpy(ptr %cg, i64 -2, i64 -1, i64 %state_bytes)
   call void @ac_emit_next_disj(ptr %cg, ptr %mod, ptr %next_node)
   call void @ac_cstr(ptr %cg, ptr @.s_ret_v)
+  call void @ac_cstr(ptr %cg, ptr @.s_exp_batch)
 
   %f_fin = call i1 @ac_failed(ptr %cg)
   br i1 %f_fin, label %fail_ret, label %write_file
@@ -8411,7 +8417,7 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot8_\00"
+@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot9_\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"

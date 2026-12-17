@@ -23,6 +23,7 @@
 @AOT_INIT_STATES    = external constant [0 x i8]
 declare void @aot_emit_init(ptr %ctx)
 declare void @aot_expand_state(ptr %cur, ptr %ctx)
+declare void @aot_expand_batch(ptr %cur_front, i64 %start, i64 %end, ptr %ctx)
 declare i64  @aot_hash_state(ptr %st)
 declare i64  @aot_dense_index(ptr %st)
 declare i32  @aot_check_invariants(ptr %st)
@@ -2044,9 +2045,27 @@ ret_done:
 }
 
 ; -----------------------------------------------------------------------------
+; Cold-path invariant violation reporter callable from inlined spec dense-bitmap emitters
+define void @aot_bfs_report_inv(ptr %ctx, i32 %inv_rc, ptr %nxt_st) noinline {
+entry:
+  %p_ctrl = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
+  %ctrl = load ptr, ptr %p_ctrl, align 8
+  %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
+  %ecas = cmpxchg ptr %p_ec, i32 0, i32 12 acq_rel monotonic, align 4
+  %ewon = extractvalue { i32, i1 } %ecas, 1
+  br i1 %ewon, label %store_inv, label %done
+store_inv:
+  %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
+  store atomic i32 %inv_rc, ptr %p_ei release, align 4
+  call void @aot_save_err_state(ptr %nxt_st)
+  br label %done
+done:
+  ret void
+}
+
 ; @aot_bfs_flush_front(ptr %ctx): flush worker-local frontier batch to shared next_front
 ; -----------------------------------------------------------------------------
-define internal void @aot_bfs_flush_front(ptr %ctx) noinline {
+define void @aot_bfs_flush_front(ptr %ctx) noinline {
 entry:
   %p_cnt = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 5
   %cnt = load i64, ptr %p_cnt, align 8
@@ -4924,7 +4943,12 @@ calc_end:
   %end_raw = add i64 %start, %chunk_sz
   %ovf = icmp sgt i64 %end_raw, %cur_len
   %end = select i1 %ovf, i64 %cur_len, i64 %end_raw
-  br label %state_loop
+  %no_dl_b = icmp eq i32 %chk_dl, 0
+  br i1 %no_dl_b, label %do_batch_exp, label %state_loop
+
+do_batch_exp:
+  call void @aot_expand_batch(ptr %cur_front, i64 %start, i64 %end, ptr %ctx)
+  br label %chunk_reclaim
 
 state_loop:
   %idx = phi i64 [ %start, %calc_end ], [ %idx_next, %state_next ]
@@ -4933,7 +4957,11 @@ state_loop:
 
 chunk_reclaim:
   ; Progressive per-chunk madvise(MADV_DONTNEED) on completed interior 4KB pages of cur_front
-  ; Cuts simultaneous frontier RAM by ~50% during wide BFS levels (13B+ specs)!
+  ; Only for large frontiers (>= 64 MiB) so hot small ping-pong frontiers stay in RAM/TLB!
+  %cf_tot_b = mul i64 %cur_len, %sb
+  %cf_is_big = icmp sge i64 %cf_tot_b, 67108864
+  br i1 %cf_is_big, label %chunk_reclaim_do, label %steal_chunk
+chunk_reclaim_do:
   %b_lo0 = mul i64 %start, %sb
   %b_lo1 = add i64 %b_lo0, 4095
   %p_lo  = and i64 %b_lo1, -4096
@@ -5288,9 +5316,19 @@ wait_ep:
   br label %spin_wait
 
 spin_wait:
+  %sp_i = phi i32 [ 0, %wait_ep ], [ %sp_i1, %spin_pause ], [ 0, %do_sleep ]
   %ep = load atomic i32, ptr %p_ep acquire, align 4
   %changed = icmp ne i32 %ep, %seen
-  br i1 %changed, label %dispatch, label %do_sleep
+  br i1 %changed, label %dispatch, label %spin_chk
+
+spin_chk:
+  %sp_more = icmp slt i32 %sp_i, 1024
+  br i1 %sp_more, label %spin_pause, label %do_sleep
+
+spin_pause:
+  call void @sys_sched_yield()
+  %sp_i1 = add i32 %sp_i, 1
+  br label %spin_wait
 
 do_sleep:
   call i32 @sys_ulock_wait(ptr %p_ep, i32 %seen)
@@ -5415,7 +5453,17 @@ define internal void @aot_dispatch_epoch(ptr %ctrl, i32 %cmd, ptr %lbuf) {
 entry:
   %p_nw = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 12
   %nw = load i32, ptr %p_nw, align 4
-  %is_single = icmp sle i32 %nw, 1
+  %is_single_nw = icmp sle i32 %nw, 1
+  %is_cmd_exp = icmp eq i32 %cmd, 1
+  %p_cl_de = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 4
+  %cl_de = load i64, ptr %p_cl_de, align 8
+  %p_fm_de = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 18
+  %fm_de = load i32, ptr %p_fm_de, align 4
+  %is_dense_de = icmp eq i32 %fm_de, 6
+  %small_dense = icmp slt i64 %cl_de, 8192
+  %sd1 = and i1 %is_cmd_exp, %is_dense_de
+  %sd2 = and i1 %sd1, %small_dense
+  %is_single = or i1 %is_single_nw, %sd2
   br i1 %is_single, label %single_run, label %par_start
 
 single_run:
@@ -5539,9 +5587,19 @@ p_barrier:
   br label %wait_done
 
 wait_done:
+  %wd_i = phi i32 [ 0, %p_barrier ], [ %wd_i1, %wd_pause ], [ 0, %sleep_done ]
   %cur_d = load atomic i32, ptr %p_done acquire, align 4
   %all_done = icmp sge i32 %cur_d, %nw
-  br i1 %all_done, label %ret_done, label %sleep_done
+  br i1 %all_done, label %ret_done, label %wd_chk
+
+wd_chk:
+  %wd_more = icmp slt i32 %wd_i, 1024
+  br i1 %wd_more, label %wd_pause, label %sleep_done
+
+wd_pause:
+  call void @sys_sched_yield()
+  %wd_i1 = add i32 %wd_i, 1
+  br label %wait_done
 
 sleep_done:
   call i32 @sys_ulock_wait(ptr %p_done, i32 %cur_d)
@@ -7517,14 +7575,20 @@ do_grow_madv:
   br label %chk_grow_fp
 
 run_level:
-  ; Dynamic work-stealing chunk size (Item #8): clamp(clen / (nw * 64), 256, 2048)
+  ; Dynamic work-stealing chunk size: clamp(clen / (nw * 64), min_chk, max_chk)
+  ; Dense-bitmap mode uses larger chunks (2048..8192) to cut work_cursor bounces & false sharing.
+  %fm_rl = load i32, ptr %p_cfp_c, align 4
+  %is_d_rl = icmp eq i32 %fm_rl, 6
   %nw64_c = zext i32 %nw to i64
-  %nw64_s = shl i64 %nw64_c, 6
+  %nw_sh = select i1 %is_d_rl, i64 3, i64 6
+  %nw64_s = shl i64 %nw64_c, %nw_sh
   %raw_chk = udiv i64 %clen, %nw64_s
-  %chk_lo = icmp slt i64 %raw_chk, 256
-  %chk_1 = select i1 %chk_lo, i64 256, i64 %raw_chk
-  %chk_hi = icmp sgt i64 %chk_1, 2048
-  %chk_use = select i1 %chk_hi, i64 2048, i64 %chk_1
+  %chk_min = select i1 %is_d_rl, i64 2048, i64 256
+  %chk_max = select i1 %is_d_rl, i64 8192, i64 2048
+  %chk_lo = icmp slt i64 %raw_chk, %chk_min
+  %chk_1 = select i1 %chk_lo, i64 %chk_min, i64 %raw_chk
+  %chk_hi = icmp sgt i64 %chk_1, %chk_max
+  %chk_use = select i1 %chk_hi, i64 %chk_max, i64 %chk_1
   %p_chk_c = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 22
   store i64 %chk_use, ptr %p_chk_c, align 8
 
@@ -7545,6 +7609,14 @@ run_level:
   br label %expand_batch_loop
 
 expand_batch_loop:
+  %fm_run = load i32, ptr %p_cfp_c, align 4
+  %is_dd_now = icmp eq i32 %fm_run, 4
+  br i1 %is_dd_now, label %calc_dd_cap, label %skip_dd_cap
+skip_dd_cap:
+  store i64 0, ptr %p_ccap_r, align 8
+  store i64 0, ptr %p_cby_r, align 8
+  br label %after_dd_cap
+calc_dd_cap:
   ; Recompute adaptive disk-aware cand_cap before EVERY micro-batch so IronTLA adapts live to any storage size!
   ; Keeps safety headroom (2 GiB on >=8 GiB drives, 25% on smaller drives) and clamps to [64 MiB, 6 GiB].
   %cd_dir = call ptr @aot_pick_spill_dir(ptr %spill_dir)
@@ -7573,8 +7645,8 @@ expand_batch_loop:
   %cd_final = select i1 %use_tiny_c, i64 %cd_tiny_cl, i64 %cd_c2
   store i64 %cd_final, ptr %p_ccap_r, align 8
   store i64 0, ptr %p_cby_r, align 8
-  %fm_run = load i32, ptr %p_cfp_c, align 4
-  %is_dd_now = icmp eq i32 %fm_run, 4
+  br label %after_dd_cap
+after_dd_cap:
   %gipc_ov = load ptr, ptr @g_gpu_ipc, align 8
   %has_g_ov = icmp ne ptr %gipc_ov, null
   %big_ov = icmp sge i64 %clen, 16384
@@ -7735,15 +7807,16 @@ level_cont:
   %cur_frb_lc = load ptr, ptr @g_front_b, align 8
   %old_fr_ptr = select i1 %old_is_fra, ptr %cur_fra_lc, ptr %cur_frb_lc
   %old_fr_bytes = mul i64 %clen, %sb
-  %has_fr_bytes = icmp sgt i64 %old_fr_bytes, 0
-  br i1 %has_fr_bytes, label %do_madv_fr, label %swap_fr
+  %old_fr_fdp = select i1 %old_is_fra, ptr %fd_fra, ptr %fd_frb
+  %old_fr_fd = load i32, ptr %old_fr_fdp, align 4
+  %has_fr_fd = icmp sge i32 %old_fr_fd, 0
+  %big_fr_bytes = icmp sge i64 %old_fr_bytes, 67108864
+  %need_madv_fr = or i1 %big_fr_bytes, %has_fr_fd
+  br i1 %need_madv_fr, label %do_madv_fr, label %swap_fr
 
 do_madv_fr:
   call i32 @sys_madvise_dontneed(ptr %old_fr_ptr, i64 %old_fr_bytes)
   ; If disk-spilled, immediately punch a sparse hole (ftruncate 0 -> 256 GiB) to free 100% of disk blocks!
-  %old_fr_fdp = select i1 %old_is_fra, ptr %fd_fra, ptr %fd_frb
-  %old_fr_fd = load i32, ptr %old_fr_fdp, align 4
-  %has_fr_fd = icmp sge i32 %old_fr_fd, 0
   br i1 %has_fr_fd, label %do_trunc_fr_hole, label %swap_fr
 do_trunc_fr_hole:
   call i32 @sys_ftruncate(i32 %old_fr_fd, i64 0)
