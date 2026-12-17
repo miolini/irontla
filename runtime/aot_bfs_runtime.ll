@@ -119,6 +119,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 ; 36: i32 gpu_ing_sl     (bit 0: IPC slot 0/1; bit 1: 0=ingest, 2=parallel decode)
 ; 37: i64 gpu_dec_b0     (starting compressed block ID for parallel GPU input decode)
 ; 38: i64 gpu_dec_nb     (number of compressed blocks for parallel GPU input decode)
+; 39: i32 gpu_ing_hdone  (atomic count of GPU helper workers finished with current gpu_ing_gen)
 %AotCtrl = type {
   i64, i64, i32, i32,
   i64, i64, i64, i64, i64,
@@ -128,7 +129,7 @@ declare i64  @str_to_i64(ptr, i64, ptr)
   i32, i64, i64, i64,
   i64, i64, i32, i32,
   i32, i32, i32, i32, i64, i32,
-  i64, i64
+  i64, i64, i32
 }
 %FrBlk = type { i64, i32, i32 } ; { byte_off, comp_bytes, state_cnt }
 
@@ -5518,8 +5519,10 @@ par_start:
   %p_done = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 11
   %p_ggen0 = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 33
   %p_glft0 = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 34
+  %p_ghd0  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 39
   store i32 0, ptr %p_ggen0, align 4
   store i32 0, ptr %p_glft0, align 4
+  store i32 0, ptr %p_ghd0, align 4
   store atomic i32 0, ptr %p_done release, align 4
   store atomic i32 %cmd, ptr %p_cmd release, align 4
   %ep0 = load i32, ptr %p_ep, align 4
@@ -5987,6 +5990,7 @@ use_wb:
   store ptr @g_dd_wlen_p, ptr %c19, align 8
   %p_ggen = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 33
   %p_gsl  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 36
+  %p_ghd  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 39
   %ipc_s1 = getelementptr inbounds i8, ptr %ipc, i64 268435456
   br label %poll
 poll:
@@ -6008,6 +6012,7 @@ do_batch:
   br i1 %is_dec, label %do_dec, label %do_ing
 do_dec:
   call void @aot_worker_gpu_decode_chunks(ptr %ctrl, i32 %gsl)
+  atomicrmw add ptr %p_ghd, i32 1 acq_rel, align 4
   br label %poll
 do_ing:
   %use_s1 = icmp ne i32 %gsl, 0
@@ -6015,6 +6020,7 @@ do_ing:
   %h_outn = getelementptr inbounds i64, ptr %sbase, i64 1
   %out_n = load i64, ptr %h_outn, align 8
   call void @aot_worker_gpu_ingest_chunks(ptr %ctrl, i32 %gsl, i64 %out_n, ptr %ctx)
+  atomicrmw add ptr %p_ghd, i32 1 acq_rel, align 4
   br label %poll
 fl_exit:
   call void @aot_dd_flush_all_wbufs(ptr %ctx)
@@ -6056,6 +6062,11 @@ entry:
   %p_gsl  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 36
   %p_gb0  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 37
   %p_gnb  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 38
+  %p_ghd  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 39
+  %p_fnw  = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 12
+  %fnw    = load i32, ptr %p_fnw, align 4
+  %f_big  = icmp sge i32 %fnw, 6
+  %need_h = select i1 %f_big, i32 2, i32 0
   %fc = load i32, ptr %p_fc, align 4
   %is_fc = icmp ne i32 %fc, 0
   %cblks = load i64, ptr %p_cblk, align 8
@@ -6181,6 +6192,7 @@ pdec_pub:
   %sl_dec = or i32 %nxt_slot, 2
   store i32 %sl_dec, ptr %p_gsl, align 4
   store atomic i64 0, ptr %p_gcur monotonic, align 8
+  store atomic i32 0, ptr %p_ghd monotonic, align 4
   store atomic i32 %dnchk32, ptr %p_glft release, align 4
   %ing_gen_d = add i32 %ing_gen, 1
   store atomic i32 %ing_gen_d, ptr %p_ggen release, align 4
@@ -6188,8 +6200,14 @@ pdec_pub:
   br label %wait_dec
 wait_dec:
   %rem_dc = load atomic i32, ptr %p_glft acquire, align 4
-  %dec_fin = icmp sle i32 %rem_dc, 0
-  br i1 %dec_fin, label %submit_gpu, label %wait_dec
+  %hd_dc  = load atomic i32, ptr %p_ghd acquire, align 4
+  %dc_c0  = icmp sle i32 %rem_dc, 0
+  %dc_h0  = icmp sge i32 %hd_dc, %need_h
+  %dec_fin = and i1 %dc_c0, %dc_h0
+  br i1 %dec_fin, label %submit_gpu, label %wait_dec_y
+wait_dec_y:
+  call void @sys_sched_yield()
+  br label %wait_dec
 
 dc_loop:
   %bid = phi i64 [ %sb0, %dec_comp ], [ %bid1, %dc_body ]
@@ -6263,7 +6281,10 @@ set_oe:
   %oe32 = trunc i64 %oerr to i32
   %oinv = load i64, ptr %is_oinv, align 8
   %oi32 = trunc i64 %oinv to i32
-  cmpxchg ptr %p_ec, i32 0, i32 %oe32 acq_rel monotonic, align 4
+  %oecas = cmpxchg ptr %p_ec, i32 0, i32 %oe32 acq_rel monotonic, align 4
+  %oewon = extractvalue { i32, i1 } %oecas, 1
+  br i1 %oewon, label %set_oe_inv, label %after_ingest
+set_oe_inv:
   store atomic i32 %oi32, ptr %p_ei release, align 4
   br label %after_ingest
 ing_par:
@@ -6278,6 +6299,7 @@ ing_pub:
   %nchk32 = trunc i64 %nchk64 to i32
   store i32 %inf_slot, ptr %p_gsl, align 4
   store atomic i64 0, ptr %p_gcur monotonic, align 8
+  store atomic i32 0, ptr %p_ghd monotonic, align 4
   store atomic i32 %nchk32, ptr %p_glft release, align 4
   %ing_gen1 = add i32 %ig_cur, 1
   store atomic i32 %ing_gen1, ptr %p_ggen release, align 4
@@ -6285,11 +6307,17 @@ ing_pub:
   br label %wait_ing
 wait_ing:
   %rem_c = load atomic i32, ptr %p_glft acquire, align 4
-  %ing_fin = icmp sle i32 %rem_c, 0
-  br i1 %ing_fin, label %after_ingest, label %wait_ing
+  %hd_ic = load atomic i32, ptr %p_ghd acquire, align 4
+  %ic_c0 = icmp sle i32 %rem_c, 0
+  %ic_h0 = icmp sge i32 %hd_ic, %need_h
+  %ing_fin = and i1 %ic_c0, %ic_h0
+  br i1 %ing_fin, label %after_ingest, label %wait_ing_y
+wait_ing_y:
+  call void @sys_sched_yield()
+  br label %wait_ing
 
 after_ingest:
-  %ing_gen_n = phi i32 [ %ig_cur, %chk_inflight ], [ %ig_cur, %set_oe ], [ %ig_cur, %ing_par ], [ %ing_gen1, %wait_ing ]
+  %ing_gen_n = phi i32 [ %ig_cur, %chk_inflight ], [ %ig_cur, %set_oe ], [ %ig_cur, %set_oe_inv ], [ %ig_cur, %ing_par ], [ %ing_gen1, %wait_ing ]
   br i1 %did_sub, label %next_iter, label %done_fl
 
 next_iter:
@@ -6307,6 +6335,8 @@ done_fl:
 ; -----------------------------------------------------------------------------
 ; Worker lifecycle helpers (used on startup + rare mid-BFS tier escalations)
 ; -----------------------------------------------------------------------------
+@.msg_fork_fail = private unnamed_addr constant [58 x i8] c"Error: sys_fork() failed while spawning worker processes\0A\00"
+
 define internal void @aot_spawn_workers(ptr %ctrl, ptr %lbuf, ptr %pids, i32 %nw) noinline {
 entry:
   %need_fork = icmp sgt i32 %nw, 1
@@ -6318,7 +6348,16 @@ fork_loop:
 do_fork:
   %pid = call i32 @sys_fork()
   %is_child = icmp eq i32 %pid, 0
-  br i1 %is_child, label %child_entry, label %fork_parent
+  br i1 %is_child, label %child_entry, label %chk_fork_err
+chk_fork_err:
+  %fork_bad = icmp slt i32 %pid, 0
+  br i1 %fork_bad, label %fork_fail, label %fork_parent
+fork_fail:
+  call void @aot_stop_workers(ptr %ctrl, ptr %pids, i32 %fi)
+  call void @io_write_cstr(i32 2, ptr @.msg_fork_fail)
+  call void @io_flush_all()
+  call void @sys_exit(i32 150)
+  unreachable
 child_entry:
   ; Reset per-process lazy scratch pointers so children never alias parent's MAP_SHARED buffers!
   store ptr null, ptr @g_dd_wbuf_p, align 8
@@ -6360,14 +6399,19 @@ do_stop:
   call i32 @sys_ulock_wake_all(ptr %p_ep)
   br label %wait_loop
 wait_loop:
-  %wi_s = phi i32 [ 1, %do_stop ], [ %wi_s1, %wait_next ]
+  %wi_s = phi i32 [ 1, %do_stop ], [ %wi_s1, %wait_inc ]
   %wdone = icmp sge i32 %wi_s, %nw
   br i1 %wdone, label %reset_ep, label %wait_next
 wait_next:
   %wi_s64 = sext i32 %wi_s to i64
   %wpp = getelementptr inbounds [128 x i32], ptr %pids, i64 0, i64 %wi_s64
   %wpid = load i32, ptr %wpp, align 4
+  %wpid_ok = icmp sgt i32 %wpid, 0
+  br i1 %wpid_ok, label %do_wait_pid, label %wait_inc
+do_wait_pid:
   call i32 @sys_wait4(i32 %wpid, ptr %wstat)
+  br label %wait_inc
+wait_inc:
   %wi_s1 = add i32 %wi_s, 1
   br label %wait_loop
 reset_ep:

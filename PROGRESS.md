@@ -1,6 +1,19 @@
 # IronTLA Progress
 
-Current version: `v0.20.0` (updated December 17, 2026).
+Current version: `v0.20.1` (updated December 17, 2026).
+
+## `v0.20.1` — Fix 3 AOT BFS Concurrency Bugs Found via Specular Lite (December 17, 2026)
+
+Fixed all 3 concurrency bugs discovered by model-checking [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll) with Specular Lite (`AotBfsBarrier.tla`, cross-checked on IronTLA and Java TLC) — 100% pure LLVM IR:
+
+1. **Helper generation departure barrier in GPU feeder (`@aot_worker_gpu_feeder` / `@aot_worker_gpu_ingest_helper`):** Added atomic `%AotCtrl` field 39 (`i32 gpu_ing_hdone`), reset to `0` in `par_start`, `pdec_pub`, and `ing_pub` before publishing `gpu_ing_gen` (`release`). Helpers (`Workers 1..2` when `nw >= 6`) increment `gpu_ing_hdone` (`atomicrmw add acq_rel`) upon exiting each batch's chunk loop. Worker 0 waits in `wait_dec` and `wait_ing` for both `gpu_ing_left <= 0` AND `gpu_ing_hdone >= need_h` (`2` when `nw >= 6`, `0` otherwise, `acquire`, yielding while spinning) before reusing `gpu_ing_cur`/`gpu_ing_sl`/`gpu_ing_left` or advancing `gpu_ing_gen`. Eliminates cross-generation cursor stealing, stale metadata reads, wrong-slot work, and the `wait_dec`/`wait_ing` deadlock.
+2. **Guard `err_inv` store on `cmpxchg` win (`@aot_worker_gpu_feeder:set_oe`):** Extracted the `cmpxchg` success flag (`extractvalue { i32, i1 } %oecas, 1`) and branched around `store atomic %oi32, ptr %p_ei release` unless the CAS won (matching `@aot_bfs_report_inv`), preventing a losing GPU feeder from overwriting the winning CPU worker's violated invariant index. Audited all other `cmpxchg` sites in `runtime/aot_bfs_runtime.ll` (all already guarded).
+3. **Handle `sys_fork() < 0` cleanly (`@aot_spawn_workers` / `@aot_stop_workers`):** On `sys_fork() < 0`, stops and reaps already-spawned workers `1..fi-1`, prints `Error: sys_fork() failed while spawning worker processes` to stderr, and exits `150` instead of storing `-1` and deadlocking the epoch barrier. Also guarded `sys_wait4` in `@aot_stop_workers` with `%wpid > 0`. Audited `@aot_gpu_daemon_start` (`L5660`, already guarded).
+
+- **Verification:**
+  - Updated `AotBfsBarrier.tla` (with deadlock checking enabled, `-workers 1`) — **7/7 configs PASS with exact IronTLA == Java TLC parity**: `MC_core_barrier` (`11`/`8`), `MC_hunt_decode_deadlock` (`599`/`347`), `MC_hunt_err_race` (`41`/`22`), `MC_hunt_fork_fail` (`13`/`9`), `MC_hunt_stale_batch` (`599`/`347`), `MC_hunt_stale_meta` (`599`/`347`), `MC_hunt_wrong_slot` (`225`/`135`).
+  - Full suite: `make check-version` (`v0.20.1`), `make verify-ir` (31/31), `make`, `make test-gpu-corpus` (25/25), `make test-runtime`, `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19).
+  - Fresh AOT CPU builds against updated `build/aot_runtime.o`: `HashDedup` (`-workers 1` `1 ms`, `-workers 6` `11 ms`, exact `1,281` gen / `256` dist / depth `9`), `Grid100M_set` (`-workers 6`, `-deadlock`, **`1,045 ms`**, exact `299,350,001` gen / `100,000,000` dist / depth `1,398`, `rc=0`).
 
 ## `v0.20.0` — Integrated Single-Binary Dynamic Vulkan GPU Compute (macOS, Windows, Linux) (December 17, 2026)
 
