@@ -52,23 +52,38 @@ make gpu
 
 <br />
 
-Measured on **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM)** comparing **IronTLA `v0.18.0`** against **Java TLC `v1.7.4`**, **[`tlz 0.6.0`](https://github.com/nevindra/tlz)**, and **[`warpspec 0.4.0`](https://github.com/praveenperera/warpspec)**, with exact distinct-state parity.
+Measured on **Mac mini (`arm64`, Apple M2 Pro 12-Core, 32 GB RAM)** with **exact distinct-state parity**, strictly matching thread count, `-deadlock`, cache state (cold vs. warm), and deduplication tier per row.
 
-| Benchmark | Distinct States | Mode | Java TLC `v1.7.4` | `tlz 0.6.0` | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **Speedup (IronTLA vs …)** |
-| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- |
-| **Golden 12 specs** (total) | 6 – 3,864 | 1T Warm | 8,602 ms | 201.6 ms¹ | 359.0 ms | **125.5 ms** (`2.5–7.3 MB`) | **68.5×** TLC &bull; **1.61×** tlz &bull; **2.86×** WS |
-| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 1T | 191.7 s | 41.5 s² | 6.73 s | **5.25 s** (`356 MB`) | **36.5×** TLC &bull; **7.90×** tlz &bull; **1.28×** WS |
-| **`3.1 Chandy-Lamport`** (`SYMMETRY` + liveness) | 604,236 | 4T | 81.0 s | 14.0 s² | 3.13 s | **2.55 s** (`359 MB`) | **31.8×** TLC &bull; **5.49×** tlz &bull; **1.23×** WS |
-| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Cold / Warm | — | 9.99 s / 10.4 s³ | 772 ms / 440 ms | **617 ms** / **118 ms** | **88.6×** tlz &bull; **3.74×** WS (warm) |
-| **`AtomicLog` `Singleton`** | 1,554,534 | Metal GPU | — | CPU-only | Fails (`rc=1`) | **168 ms** (`rc=0`) | Runs natively on Metal |
-| **`AtomicLog` `Quorum65M`** (64-bit) | 65,606,927 | 12T Warm | — | `> 180 s`³ | 6.30 s (`1.19 GB`) | **2.36 s** (`1.52 GB`) | **`> 76×`** tlz &bull; **2.67×** WS |
-| **`AtomicLog` `Quorum65M`** (`--compact`) | 65,606,927 | 12T Warm | — | — | 7.27 s (`8.31 GB`) | **2.11 s** (`999 MB`) | **3.45×** WS (`8.3×` less RAM) |
-| **`AtomicLog` `Quorum65M`** (`--fp128`) | 65,606,927 | 12T Warm | — | — | 5.59 s (`2.22 GB`) | **2.74 s** (`2.53 GB`) | **2.04×** WS |
-| **`Grid1B`** | 1,000,000,000 | 12T | — | `> 180 s`⁴ | 416.8 s (`10.89 GB`) | **24.13 s** (`8.03 GB`) | **`> 7.4×`** tlz &bull; **17.27×** WS |
-| **`AtomicLog_13B`** (depth 40, `82.6B` gen) | 13,657,895,013 | 0-flag Auto GPU+CPU+SSD | — | — | — | **3h 00m** (32 GB RAM, exact 64b) | Fits 32 GB RAM, 0 flags |
-| **`Jump3DWide_150`** (`798M` gen) | 3,375,000 | MLIR GPU | 1,463 s (`24m 23s`) | CPU-only | — | **78.0 ms** (`10.23B st/s`) | **18,751×** TLC |
+### Interleaved 3-Way CPU (`IronTLA v0.18.0` vs. `warpspec 0.4.0` vs. `tlz 0.6.0` + `zig 0.17.1`)
 
-<sub>`tlz 0.6.0` (official `tlz-macos-aarch64` + `zig 0.17.1`): ¹ Default mode (`12/12`, `11.6–13.9 MB` RSS); `-compiled` compiled `11/12` (`echo` declines `PrintT`) in `209.6 ms` warm (`2.1–13.7 MB` RSS, `6.7–11.3 s` cold compile/spec). ² `-compiled` declines (`@@` at `spec.tla:161`), ran interpreted (`117` / `140 MB` RSS). ³ `-compiled` fails `rc=150` (`FiniteSetsExt.tla:12`), ran interpreted (`275 MB` RSS; `Quorum65M` timed out at `180 s`). ⁴ `tlz -compiled` compiled in `12.39 s` and exceeded the `180 s` timeout (`~8.0 GB` RSS; no `--compact` mode); IronTLA & `warpspec` ran with `--compact`.</sub>
+Tools are rotated (`A, B, C`) in 3 interleaved rounds under identical host load (note: host had background load avg `~31` during this session, so absolute times reflect shared CPU while ratios are apples-to-apples).
+
+| Benchmark | Distinct | Mode (identical across tools) | `tlz 0.6.0` | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **IronTLA vs. …** |
+| :--- | ---: | :--- | ---: | ---: | ---: | :--- |
+| **`3.1 Chandy-Lamport`** | 604,236 | 4T Warm, `SYMMETRY` + liveness, 64-bit | 8.44 s (`141 MB`)¹ | 3.70 s (`428 MB`) | **3.20 s** (`359 MB`) | **2.64×** tlz &bull; **1.16×** WS |
+| **`AtomicLog` `Singleton`** | 1,554,534 | 12T Warm, `-deadlock`, 64-bit | 8,866 ms (`279 MB`)² | 873 ms (`104 MB`) | **243 ms** (`71 MB`) | **36.5×** tlz &bull; **3.59×** WS |
+| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Cold, `-deadlock`, dense bitmap | 11.06 s | 4.74 s (`47 MB`) | **3.67 s** (`38 MB`) | **3.01×** tlz &bull; **1.29×** WS |
+| **`Grid100M_set`** (`0..499² × 0..399`) | 100,000,000 | 12T Warm, `-deadlock`, dense bitmap | **2.21 s** (`18 MB`) | 3.70 s (`40 MB`) | 2.81 s (`21 MB`) | 0.79× tlz &bull; **1.32×** WS |
+
+<sub>¹ `tlz -compiled` declines (`@@` at `spec.tla:161`), auto-falling back to its interpreter. ² `tlz -compiled` fails (`FiniteSetsExt.tla:12`), auto-falling back to its interpreter. On `Grid100M_set`, all three tools compile to native code and use 1-bit/state dense bitmaps (`tlz` wins warm by **1.27×**; IronTLA wins cold by **3.01×**). On **Golden 12** (1T Warm, `12/12` exit-code parity, separate prior runs), IronTLA took **125.5 ms** vs. `tlz` `201.6 ms` (default, **1.61×**) vs. `warpspec` `359.0 ms` (**2.86×**) vs. Java TLC `v1.7.4` `8,602 ms` (**68.5×**).</sub>
+
+### Large-Scale & Mode-Matched CPU (`IronTLA v0.18.0` vs. `warpspec 0.4.0`, idle host)
+
+| Benchmark | Distinct | Mode (identical across tools) | `warpspec 0.4.0` | **IronTLA `v0.18.0`** | **Speedup** |
+| :--- | ---: | :--- | ---: | ---: | :--- |
+| **`3.1 Chandy-Lamport`** | 604,236 | 1T / 4T Warm, `SYMMETRY` + liveness | 6.73 s / 3.13 s | **5.25 s** / **2.55 s** | **1.28×** / **1.23×** |
+| **`AtomicLog` `Quorum65M`** | 65,606,927 | 12T Warm, 64-bit | 6.30 s (`1.19 GB`) | **2.36 s** (`1.52 GB`) | **2.67×**³ |
+| **`AtomicLog` `Quorum65M`** | 65,606,927 | 12T Warm, `--compact` | 7.27 s (`8.31 GB`) | **2.11 s** (`999 MB`) | **3.45×** (`8.3×` less RAM) |
+| **`AtomicLog` `Quorum65M`** | 65,606,927 | 12T Warm, `--fp128` | 5.59 s (`2.22 GB`) | **2.74 s** (`2.53 GB`) | **2.04×** |
+| **`Grid1B`** (`0..999³`) | 1,000,000,000 | 12T Warm, `--compact` | 416.8 s (`10.89 GB`) | **24.13 s** (`8.03 GB`) | **17.27×**⁴ |
+
+<sub>³ `tlz 0.6.0` is omitted from `--compact`/`--fp128` rows (unsupported); on `Quorum65M` 64-bit, `tlz -compiled` fails `rc=150` and its interpreter timed out at `180 s`. ⁴ `tlz 0.6.0` has no `--compact` mode; in 64-bit mode on 32 GB RAM, both IronTLA and `tlz -compiled` exceeded `180 s`.</sub>
+
+### GPU & Out-of-Core Highlights
+
+- **`AtomicLog` `Singleton` (`1.55M` distinct, Metal GPU):** IronTLA **`168 ms`** (`rc=0`) &bull; `warpspec 0.4.0 --gpu` fails (`rc=1`) &bull; `tlz 0.6.0` is CPU-only.
+- **`Jump3DWide_150` (`3.38M` distinct, `798M` gen):** IronTLA MLIR GPU **`78.0 ms`** (`10.23B st/s`) vs. Java TLC CPU `1,463 s` (`24m 23s`, **18,751×**).
+- **`AtomicLog_13B` (`13.66B` distinct, `82.6B` gen, depth 40):** IronTLA 0-flag auto GPU+CPU+SSD **`3h 00m`** (32 GB RAM, exact 64-bit).
 
 Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &bull; [`tests/bench_gpu_results.md`](tests/bench_gpu_results.md).
 
