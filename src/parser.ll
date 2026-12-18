@@ -725,7 +725,12 @@ entry:
 
 chk_kind:
   %k = call i32 @ps_kind(ptr %ps, i64 0)
-  %is_uinf = icmp eq i32 %k, 120 ; TOK_USER_INFIX (e.g. a ++ b == body)
+  %is_uinf0 = icmp eq i32 %k, 120 ; TOK_USER_INFIX (e.g. a ++ b == body)
+  %is_ceq_k = icmp eq i32 %k, 86
+  %k_sym0 = call i32 @ps_sym(ptr %ps, i64 0)
+  %has_csym = icmp ne i32 %k_sym0, 0
+  %is_ceq_def = and i1 %is_ceq_k, %has_csym
+  %is_uinf = or i1 %is_uinf0, %is_ceq_def
   br i1 %is_uinf, label %user_infix_def, label %chk_lp_op
 
 user_infix_def:
@@ -1003,7 +1008,7 @@ enter_body:
   br label %skip_labels
 
 skip_labels:
-  ; Handle TLA+ subexpression labels `Label:: expr`
+  ; Handle TLA+ subexpression labels `Label:: expr` and `Label(p1, p2, ...):: expr`
   %lk0 = call i32 @ps_kind(ptr %ps, i64 0)
   %lk1 = call i32 @ps_kind(ptr %ps, i64 1)
   %lk2 = call i32 @ps_kind(ptr %ps, i64 2)
@@ -1012,11 +1017,67 @@ skip_labels:
   %l_c2 = icmp eq i32 %lk2, 69
   %l_a  = and i1 %l_id, %l_c1
   %is_lbl = and i1 %l_a, %l_c2
-  br i1 %is_lbl, label %eat_label, label %after_labels
+  br i1 %is_lbl, label %eat_label, label %chk_param_lbl
+
+chk_param_lbl:
+  %l_lp = icmp eq i32 %lk1, 60 ; '('
+  %l_id_lp = and i1 %l_id, %l_lp
+  br i1 %l_id_lp, label %scan_plbl_init, label %after_labels
+
+scan_plbl_init:
+  br label %scan_plbl_loop
+
+scan_plbl_loop:
+  %pl_idx = phi i64 [ 2, %scan_plbl_init ], [ %pl_next, %scan_plbl_comma ]
+  %pl_pk = call i32 @ps_kind(ptr %ps, i64 %pl_idx)
+  %pl_is_id = icmp eq i32 %pl_pk, 10
+  br i1 %pl_is_id, label %scan_plbl_after_id, label %after_labels
+
+scan_plbl_after_id:
+  %pl_a1 = add i64 %pl_idx, 1
+  %pl_ak = call i32 @ps_kind(ptr %ps, i64 %pl_a1)
+  %pl_is_comma = icmp eq i32 %pl_ak, 68 ; ','
+  br i1 %pl_is_comma, label %scan_plbl_comma, label %scan_plbl_chk_rp
+
+scan_plbl_comma:
+  %pl_next = add i64 %pl_idx, 2
+  br label %scan_plbl_loop
+
+scan_plbl_chk_rp:
+  %pl_is_rp = icmp eq i32 %pl_ak, 61 ; ')'
+  br i1 %pl_is_rp, label %scan_plbl_chk_dc, label %after_labels
+
+scan_plbl_chk_dc:
+  %pl_dc1_i = add i64 %pl_idx, 2
+  %pl_dc2_i = add i64 %pl_idx, 3
+  %pl_dc1 = call i32 @ps_kind(ptr %ps, i64 %pl_dc1_i)
+  %pl_dc2 = call i32 @ps_kind(ptr %ps, i64 %pl_dc2_i)
+  %pl_is_d1 = icmp eq i32 %pl_dc1, 69
+  %pl_is_d2 = icmp eq i32 %pl_dc2, 69
+  %pl_is_dc = and i1 %pl_is_d1, %pl_is_d2
+  br i1 %pl_is_dc, label %eat_plbl_init, label %after_labels
+
+eat_plbl_init:
+  %pl_total = add i64 %pl_idx, 4
+  br label %eat_plbl_loop
+
+eat_plbl_loop:
+  %pl_ei = phi i64 [ 0, %eat_plbl_init ], [ %pl_en, %eat_plbl_step ]
+  %pl_edone = icmp sge i64 %pl_ei, %pl_total
+  br i1 %pl_edone, label %eat_label_inner, label %eat_plbl_step
+
+eat_plbl_step:
+  call void @ps_adv(ptr %ps)
+  %pl_en = add i64 %pl_ei, 1
+  br label %eat_plbl_loop
+
 eat_label:
   call void @ps_adv(ptr %ps) ; eat Label
   call void @ps_adv(ptr %ps) ; eat ':'
   call void @ps_adv(ptr %ps) ; eat ':'
+  br label %eat_label_inner
+
+eat_label_inner:
   %lbl_inner = call ptr @parse_expr_bp(ptr %ps, i32 %min_bp)
   store i32 %rd, ptr %p_rd, align 4
   %lbl_ok = icmp ne ptr %lbl_inner, null

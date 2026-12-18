@@ -16,6 +16,15 @@ Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardenin
 
 - **Verification:** All 7 local reproductions matched expected TLC exit codes and state counts (`#588` `rc=0`, `#589` `rc=0`, `#583` `rc=76`, `#584` `rc=0`, `#586` `rc=75`, `#587` `rc=12`, `#585` `rc=0`).
 
+### Post-`v1.0.7` Fixes (`model-checker-hardening` `#500`, `#503`, `#513`, `#514`)
+
+- **`#500`:** Fallback to `@eval_expr` in `@eval_unchanged_target` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) for non-variable constant targets so `UNCHANGED FALSE` and `[FALSE]_FALSE` evaluate as `TRUE` (`rc=0`, 3 gen / 2 dist). Note: `ENABLED [FALSE]_FALSE` still fails due to `#502`.
+- **`#503`:** Parse parameterized subexpression labels `Label(p1, p2, ...):: expr` in `skip_labels` ([src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll)) and mark with flag bit `1024` (`rc=0`, 2 gen / 1 dist).
+- **`#513`:** Evaluate RHS set `S` in `b_subseteq_lazy` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) even when LHS is empty so `{} \subseteq <<1>>[3]` reports `Function applied off-dom` (`rc=76`).
+- **`#514`:** Intern `:=` symbol in [src/lexer.ll](file:///Users/mio/work/irontla/src/lexer.ll) and accept it in `parse_op_def` (`user_infix_def`) in [src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll) so `__a := __b == __a = __b` parses (`rc=0`, 2 gen / 1 dist).
+- **Remaining open from `#500`-`#514`:** `#501`, `#502`, `#504`, `#505`, `#506`, `#507`, `#508`, `#509`, `#510`, `#511`, `#512`.
+- **Specular PR #320:** Rebased `feat/irontla-backend` onto `upstream/main` (`2d9e264`), resolved conflicts in `README.md` and `scripts/tlc/validate.sh`, verified `test_irontla_backend.py` (10/10 OK), pushed to `miolini/Specular` (PR #320 is now `MERGEABLE`).
+
 ## `v1.0.6` - Single-Binary Distribution with Embedded Linux GPU Runner (December 18, 2026)
 
 Embedded `irontla-gpu-runner` (~60 KB) directly inside the static `irontla-x86_64-linux` and `irontla-arm64-linux` ELF binaries via [scripts/bin2ll.sh](file:///Users/mio/work/irontla/scripts/bin2ll.sh) and [Makefile](file:///Users/mio/work/irontla/Makefile) (plus [runtime/gpu_runner_stub.ll](file:///Users/mio/work/irontla/runtime/gpu_runner_stub.ll) for other targets and standalone [ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml) builds). Updated [src/main.ll](file:///Users/mio/work/irontla/src/main.ll) (`@ensure_embedded_gpu_runner`) to detect, extract, and cache the embedded Linux GPU runner atomically at `/tmp/irontla_gpu_<hash>` when no external runner is present, so every OS and architecture ships as a single executable binary with zero companion files.

@@ -13402,7 +13402,13 @@ b_sub_loop_init:
   %sl_len_p = alloca i64, align 8
   %sl_arr = call ptr @val_set_to_array(ptr %arena, ptr %sl_lhs, ptr %sl_len_p)
   %sl_len = load i64, ptr %sl_len_p, align 8
-  br label %b_sub_loop
+  %sl_empty = icmp eq i64 %sl_len, 0
+  br i1 %sl_empty, label %b_sub_eval_rhs_only, label %b_sub_loop
+
+b_sub_eval_rhs_only:
+  %sl_rhs0 = call ptr @eval_expr(ptr %arena, ptr %env, ptr %bc1)
+  %sl_rhs0_err = icmp eq ptr %sl_rhs0, null
+  br i1 %sl_rhs0_err, label %ret_null, label %ret_true_val
 
 b_sub_loop:
   %sli = phi i64 [ 0, %b_sub_loop_init ], [ %slni, %b_sub_next ]
@@ -15423,7 +15429,7 @@ tup_next:
 
 chk_id:
   %is_id = icmp eq i32 %k, 4
-  br i1 %is_id, label %do_id, label %ret_err
+  br i1 %is_id, label %do_id, label %eval_const_target
 
 do_id:
   %p_sym = getelementptr inbounds %AstNode, ptr %target, i32 0, i32 1
@@ -15465,7 +15471,7 @@ chk_mod_op:
   %mod = load ptr, ptr %env, align 8
   %mop = call ptr @module_find_op(ptr %mod, i32 %sym)
   %has_mop = icmp ne ptr %mop, null
-  br i1 %has_mop, label %expand_op, label %ret_err
+  br i1 %has_mop, label %expand_op, label %eval_const_target
 
 expand_op:
   %op = phi ptr [ %loc, %chk_op ], [ %mop, %chk_mod_op ]
@@ -15473,6 +15479,11 @@ expand_op:
   %ob = load ptr, ptr %p_ob, align 8
   %r2 = call i32 @eval_unchanged_target(ptr %arena, ptr %env, ptr %ob, ptr %cur_partial)
   ret i32 %r2
+
+eval_const_target:
+  %cv = call ptr @eval_expr(ptr %arena, ptr %env, ptr %target)
+  %cv_ok = icmp ne ptr %cv, null
+  br i1 %cv_ok, label %ret_ok, label %ret_err
 
 ret_ok:
   ret i32 1

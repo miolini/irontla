@@ -1785,7 +1785,8 @@ chk_ceq:
   br i1 %is_ceq, label %do_ceq, label %do_col
 do_ceq:
   call void @lex_adv(ptr %ls, i64 2)
-  call void @lex_emit(ptr %ls, i32 86, i32 0, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
+  %ceq_sym = call i32 @intern_str(ptr %text_ptr, i64 2)
+  call void @lex_emit(ptr %ls, i32 86, i32 %ceq_sym, i64 0, ptr %text_ptr, i32 2, i32 %line, i32 %col)
   br label %main_loop
 do_cgt:
   call void @lex_adv(ptr %ls, i64 2)
