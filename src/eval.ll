@@ -15321,12 +15321,31 @@ err_inst:
 
 ; --- Stutter/Angle Action Expression: [A]_v (op=0) and <<A>>_v (op=1) ---
 k_stutter:
+  ; [A]_v == A \/ (v' = v), <<A>>_v == A /\ (v' /= v): evaluate A first (mch#511)
   %p_stop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %stop = load i32, ptr %p_stop, align 4
+  %is_ang = icmp ne i32 %stop, 0
   %p_st_a = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %st_a = load ptr, ptr %p_st_a, align 8
   %p_st_v = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
   %st_v = load ptr, ptr %p_st_v, align 8
+  %rv_sta = call ptr @eval_expr(ptr %arena, ptr %env, ptr %st_a)
+  %sta_err = icmp eq ptr %rv_sta, null
+  br i1 %sta_err, label %ret_null, label %ks_chk_a
+
+ks_chk_a:
+  %p_sta_b = getelementptr inbounds %Val, ptr %rv_sta, i32 0, i32 3
+  %sta_b = load i64, ptr %p_sta_b, align 8
+  %sta_t = icmp ne i64 %sta_b, 0
+  br i1 %is_ang, label %ks_ang_a, label %ks_box_a
+
+ks_box_a:
+  br i1 %sta_t, label %ret_true_val, label %ks_eval_v
+
+ks_ang_a:
+  br i1 %sta_t, label %ks_eval_v, label %ret_false_val
+
+ks_eval_v:
   %sv_cur = call ptr @eval_expr(ptr %arena, ptr %env, ptr %st_v)
   %svc_err = icmp eq ptr %sv_cur, null
   br i1 %svc_err, label %ret_null, label %ks_prime
@@ -15341,16 +15360,15 @@ ks_prime:
 ks_cmp:
   %sv_eq = call i32 @val_eq(ptr %sv_cur, ptr %sv_nxt)
   %is_same = icmp ne i32 %sv_eq, 0
-  %is_ang = icmp ne i32 %stop, 0
-  br i1 %is_same, label %ks_stutter_step, label %ks_eval_a
+  br i1 %is_same, label %ks_stutter_step, label %ks_diff_step
 
 ks_stutter_step:
   ; [A]_v is TRUE on stuttering step; <<A>>_v is FALSE on stuttering step
   br i1 %is_ang, label %ret_false_val, label %ret_true_val
 
-ks_eval_a:
-  %rv_sta = call ptr @eval_expr(ptr %arena, ptr %env, ptr %st_a)
-  ret ptr %rv_sta
+ks_diff_step:
+  ; A was TRUE for <<A>>_v and FALSE for [A]_v
+  br i1 %is_ang, label %ret_true_val, label %ret_false_val
 
 ret_true_val:
   %rtv = call ptr @val_make_bool(ptr %arena, i64 1)
@@ -16380,6 +16398,18 @@ do_stream:
   br i1 %is_stop, label %ret_ok, label %chk_vars
 
 chk_vars:
+  ; In ENABLED A, unassigned variables are existentially free (mch#502)
+  %cb_en_chk = load ptr, ptr @g_stream_cb, align 8
+  %is_en_cb = icmp eq ptr %cb_en_chk, @eval_enabled_cb
+  br i1 %is_en_cb, label %call_en_direct, label %chk_vars_full
+
+call_en_direct:
+  %en_ctx_d = load ptr, ptr @g_stream_ctx, align 8
+  %en_rc_d = call i32 @eval_enabled_cb(ptr %en_ctx_d, ptr %st)
+  store i32 1, ptr @g_stream_stop, align 4
+  ret i32 0
+
+chk_vars_full:
   %vals = load ptr, ptr %st, align 8
   %p_nv = getelementptr inbounds %State, ptr %st, i32 0, i32 1
   %nv = load i32, ptr %p_nv, align 4
@@ -16387,7 +16417,7 @@ chk_vars:
   br label %v_loop
 
 v_loop:
-  %j = phi i64 [ 0, %chk_vars ], [ %nj, %v_next ]
+  %j = phi i64 [ 0, %chk_vars_full ], [ %nj, %v_next ]
   %vdone = icmp sge i64 %j, %nv64
   br i1 %vdone, label %call_cb, label %v_body
 
