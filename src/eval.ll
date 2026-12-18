@@ -34,6 +34,7 @@
 %SubstBinding   = type { ptr, ptr }         ; { rhs_ast_node, outer_env }
 %RecFuncBinding = type { ptr, ptr, i64 }    ; { op_def, %KVEntry* memo_entries, count }
 %ThunkBinding   = type { ptr, ptr }         ; { op_def, cached_val }
+%ArgThunk       = type { ptr, ptr, ptr }    ; { expr_node, call_env, cached_val }
 %BcInst         = type { i32, i32, i64 }    ; 16B: { op, aux, imm }
 %PtrVec         = type { ptr, i64, i64 }    ; { items (ptr[]), len, cap }
 %KVVec          = type { ptr, i64, i64 }    ; { items (%KVEntry[]), len, cap }
@@ -128,6 +129,9 @@ declare i64  @main_get_max_set_size()
 @.str_err_ast      = private unnamed_addr constant [21 x i8] c"Unsupported AST node\00"
 @.str_err_op       = private unnamed_addr constant [20 x i8] c"Undefined operator\00\00"
 @.str_err_inst     = private unnamed_addr constant [28 x i8] c"Undefined module/instance\00\00\00"
+@.str_err_0pow0    = private unnamed_addr constant [18 x i8] c"0^0 is undefined.\00"
+@.str_err_negpow   = private unnamed_addr constant [52 x i8] c"The second argument of ^ should be a natural number\00"
+@.str_err_pow_ovf  = private unnamed_addr constant [26 x i8] c"Overflow when computing ^\00"
 @.str_true         = private unnamed_addr constant [5 x i8]  c"TRUE\00"
 @.str_false        = private unnamed_addr constant [6 x i8]  c"FALSE\00"
 
@@ -1349,10 +1353,19 @@ found:
   %fl = load i32, ptr %p_fl, align 4
   %is_thunk = and i32 %fl, 16
   %b_thunk = icmp ne i32 %is_thunk, 0
-  br i1 %b_thunk, label %ret_thunk, label %chk_recfn_fl
+  br i1 %b_thunk, label %ret_thunk, label %chk_athunk_fl
 
 ret_thunk:
   store i32 16, ptr %out_kind, align 4
+  ret ptr %v
+
+chk_athunk_fl:
+  %is_athunk = and i32 %fl, 128
+  %b_athunk = icmp ne i32 %is_athunk, 0
+  br i1 %b_athunk, label %ret_athunk, label %chk_recfn_fl
+
+ret_athunk:
+  store i32 128, ptr %out_kind, align 4
   ret ptr %v
 
 chk_recfn_fl:
@@ -2647,7 +2660,14 @@ entry:
   %l1_p = alloca i64, align 8
   %vec = alloca %PtrVec, align 8
   call ptr @rt_memset(ptr %vec, i8 0, i64 24)
-  %a1 = call ptr @val_set_to_array(ptr %arena, ptr %lhs, ptr %l1_p)
+  %cap_lt = load i32, ptr %lhs, align 4
+  %cap_rt = load i32, ptr %rhs, align 4
+  %cap_l_iv = icmp eq i32 %cap_lt, 8
+  %cap_r_niv = icmp ne i32 %cap_rt, 8
+  %cap_swap = and i1 %cap_l_iv, %cap_r_niv
+  %cap_iter = select i1 %cap_swap, ptr %rhs, ptr %lhs
+  %cap_oth  = select i1 %cap_swap, ptr %lhs, ptr %rhs
+  %a1 = call ptr @val_set_to_array(ptr %arena, ptr %cap_iter, ptr %l1_p)
   %l1 = load i64, ptr %l1_p, align 8
   br label %loop
 
@@ -2659,7 +2679,7 @@ loop:
 body:
   %slot = getelementptr inbounds ptr, ptr %a1, i64 %i
   %el = load ptr, ptr %slot, align 8
-  %in = call i32 @val_set_contains(ptr %rhs, ptr %el)
+  %in = call i32 @val_set_contains(ptr %cap_oth, ptr %el)
   %ok = icmp ne i32 %in, 0
   br i1 %ok, label %keep, label %next
 
@@ -3997,7 +4017,7 @@ sw_col_step:
   %sws = load i32, ptr %p_sws, align 4
   %p_swf = getelementptr inbounds %Env, ptr %sw_cur, i32 0, i32 6
   %swf = load i32, ptr %p_swf, align 4
-  %swf_loc = and i32 %swf, 78
+  %swf_loc = and i32 %swf, 206
   %swf_is_val = icmp eq i32 %swf_loc, 0
   %swv_use = select i1 %swf_is_val, ptr %swv, ptr null
   %sw_sp = getelementptr inbounds [16 x i32], ptr %sw_syms, i64 0, i64 %sw_i
@@ -4139,6 +4159,28 @@ bind_ho_op:
   ret ptr %r_ho
 
 eval_arg:
+  ; Lazy call-by-need for non-literal operator arguments (mch#508)
+  %ak_lit1 = icmp eq i32 %ak, 1
+  %ak_lit2 = icmp eq i32 %ak, 2
+  %ak_lit3 = icmp eq i32 %ak, 3
+  %ak_lit12 = or i1 %ak_lit1, %ak_lit2
+  %ak_is_lit = or i1 %ak_lit12, %ak_lit3
+  br i1 %ak_is_lit, label %eval_arg_eager, label %eval_arg_lazy
+
+eval_arg_lazy:
+  %ath = alloca %ArgThunk, align 8
+  store ptr %anode, ptr %ath, align 8
+  %ath_envp = getelementptr inbounds %ArgThunk, ptr %ath, i32 0, i32 1
+  store ptr %call_env, ptr %ath_envp, align 8
+  %ath_cvp = getelementptr inbounds %ArgThunk, ptr %ath, i32 0, i32 2
+  store ptr null, ptr %ath_cvp, align 8
+  %nenv_at = alloca %Env, align 8
+  call void @env_push(ptr %nenv_at, ptr %body_env, i32 %psym, ptr %ath, i32 128)
+  %nidx_at = add i64 %idx, 1
+  %r_at = call ptr @eval_call_op_bind(ptr %arena, ptr %call_env, ptr %nenv_at, ptr %param_syms, i64 %nparams, i64 %nidx_at, ptr %arg_nodes, i64 %argc, ptr %op_body)
+  ret ptr %r_at
+
+eval_arg_eager:
   %aval = call ptr @eval_expr(ptr %arena, ptr %call_env, ptr %anode)
   %aerr = icmp eq ptr %aval, null
   br i1 %aerr, label %ret_null, label %push_val
@@ -12427,7 +12469,7 @@ id_fl_chk:
 id_fl_hit:
   %p_flf = getelementptr inbounds %Env, ptr %fl_cur, i32 0, i32 6
   %flf = load i32, ptr %p_flf, align 4
-  %fl_special = and i32 %flf, 30
+  %fl_special = and i32 %flf, 222
   %fl_plain = icmp eq i32 %fl_special, 0
   br i1 %fl_plain, label %id_fl_ret, label %id_slow
 
@@ -12508,12 +12550,42 @@ id_slow:
   %loc_p = call ptr @env_lookup_local(ptr %env, i32 %isym, ptr %lkind_p)
   %lkind = load i32, ptr %lkind_p, align 4
   switch i32 %lkind, label %id_chk_builtin [
-    i32 1,  label %id_ret_loc_val
-    i32 2,  label %id_call_loc_op
-    i32 4,  label %id_eval_subst
-    i32 8,  label %id_eval_recfn
-    i32 16, label %id_eval_thunk
+    i32 1,   label %id_ret_loc_val
+    i32 2,   label %id_call_loc_op
+    i32 4,   label %id_eval_subst
+    i32 8,   label %id_eval_recfn
+    i32 16,  label %id_eval_thunk
+    i32 128, label %id_eval_argthunk
   ]
+
+id_eval_argthunk:
+  %at_cvp = getelementptr inbounds %ArgThunk, ptr %loc_p, i32 0, i32 2
+  %at_cv = load ptr, ptr %at_cvp, align 8
+  %at_hit = icmp ne ptr %at_cv, null
+  br i1 %at_hit, label %id_ret_atcv, label %id_eval_atcv
+
+id_ret_atcv:
+  ret ptr %at_cv
+
+id_eval_atcv:
+  %at_expr = load ptr, ptr %loc_p, align 8
+  %at_oep = getelementptr inbounds %ArgThunk, ptr %loc_p, i32 0, i32 1
+  %at_oe = load ptr, ptr %at_oep, align 8
+  %at_res = call ptr @eval_expr(ptr %arena, ptr %at_oe, ptr %at_expr)
+  %at_ok = icmp ne ptr %at_res, null
+  br i1 %at_ok, label %id_save_atcv, label %ret_null
+
+id_save_atcv:
+  %at_has_p = call i32 @ast_has_prime_or_action(ptr %at_expr)
+  %at_pure = icmp eq i32 %at_has_p, 0
+  br i1 %at_pure, label %id_store_atcv, label %id_ret_at_res
+
+id_store_atcv:
+  store ptr %at_res, ptr %at_cvp, align 8
+  br label %id_ret_at_res
+
+id_ret_at_res:
+  ret ptr %at_res
 
 id_eval_recfn:
   %rf_op = load ptr, ptr %loc_p, align 8
@@ -12578,6 +12650,24 @@ id_eval_subst:
   ret ptr %rv_sb
 
 id_chk_builtin:
+  %s_nat_b = load i32, ptr @g_sym_Nat, align 4
+  %is_nat_b = icmp eq i32 %isym, %s_nat_b
+  br i1 %is_nat_b, label %id_ret_Nat, label %id_chk_int_b
+
+id_ret_Nat:
+  %rv_nat = call ptr @val_make_interval(ptr %arena, i64 0, i64 9223372036854775807)
+  ret ptr %rv_nat
+
+id_chk_int_b:
+  %s_int_b = load i32, ptr @g_sym_Int, align 4
+  %is_int_b = icmp eq i32 %isym, %s_int_b
+  br i1 %is_int_b, label %id_ret_Int, label %id_chk_bln_b
+
+id_ret_Int:
+  %rv_int_b = call ptr @val_make_interval(ptr %arena, i64 -9223372036854775808, i64 9223372036854775807)
+  ret ptr %rv_int_b
+
+id_chk_bln_b:
   %s_bln = load i32, ptr @g_sym_BOOLEAN, align 4
   %is_bln = icmp eq i32 %isym, %s_bln
   br i1 %is_bln, label %id_ret_BOOLEAN, label %id_chk_ebag
@@ -13656,7 +13746,44 @@ b_pow:
   %pw1 = load i64, ptr %p_pw1, align 8
   %p_pw2 = getelementptr inbounds %Val, ptr %rv, i32 0, i32 3
   %pw2 = load i64, ptr %p_pw2, align 8
+  %pw1_z = icmp eq i64 %pw1, 0
+  %pw2_z = icmp eq i64 %pw2, 0
+  %is_0p0 = and i1 %pw1_z, %pw2_z
+  br i1 %is_0p0, label %err_0pow0, label %b_pow_chk_neg
+
+err_0pow0:
+  %e0p0 = call ptr @eval_err(ptr @.str_err_0pow0, i32 %line)
+  ret ptr %e0p0
+
+b_pow_chk_neg:
+  %pw2_neg = icmp slt i64 %pw2, 0
+  br i1 %pw2_neg, label %err_negpow, label %b_pow_chk_ovf
+
+err_negpow:
+  %enp = call ptr @eval_err(ptr @.str_err_negpow, i32 %line)
+  ret ptr %enp
+
+b_pow_chk_ovf:
   %pw = call i64 @tla_pow(i64 %pw1, i64 %pw2)
+  %pw1_triv0 = icmp eq i64 %pw1, 0
+  %pw1_triv1 = icmp eq i64 %pw1, 1
+  %pw1_trivm = icmp eq i64 %pw1, -1
+  %pw1_triv_a = or i1 %pw1_triv0, %pw1_triv1
+  %pw1_triv = or i1 %pw1_triv_a, %pw1_trivm
+  %pw2_huge = icmp sge i64 %pw2, 32
+  %pw_hi = icmp sgt i64 %pw, 2147483647
+  %pw_lo = icmp slt i64 %pw, -2147483648
+  %pw_o1 = or i1 %pw_hi, %pw_lo
+  %pw_o2 = or i1 %pw_o1, %pw2_huge
+  %pw_ntriv = xor i1 %pw1_triv, true
+  %pw_ovf = and i1 %pw_ntriv, %pw_o2
+  br i1 %pw_ovf, label %err_pow_ovf, label %b_pow_ok
+
+err_pow_ovf:
+  %epov = call ptr @eval_err(ptr @.str_err_pow_ovf, i32 %line)
+  ret ptr %epov
+
+b_pow_ok:
   %rv_pw = call ptr @val_make_int(ptr %arena, i64 %pw)
   ret ptr %rv_pw
 
@@ -16882,6 +17009,97 @@ ret_0:
   ret i32 0
 }
 
+; Conservative state-level predicate check (follows 0-arg ops in %env's module).
+; Returns 1 if %node definitely contains no prime/action/UNCHANGED/stutter.
+define internal i32 @ast_is_state_only(ptr %env, ptr %node, i32 %depth) {
+entry:
+  %n_null = icmp eq ptr %node, null
+  %too_d = icmp sge i32 %depth, 8
+  %bail = or i1 %n_null, %too_d
+  br i1 %bail, label %ret_no, label %chk
+
+chk:
+  %k = load i32, ptr %node, align 4
+  switch i32 %k, label %chk_children [
+    i32 1,  label %ret_yes
+    i32 2,  label %ret_yes
+    i32 3,  label %ret_yes
+    i32 4,  label %chk_id
+    i32 5,  label %ret_no
+    i32 18, label %ret_no
+    i32 45, label %ret_no
+    i32 46, label %ret_no
+    i32 40, label %chk_call
+    i32 41, label %ret_no
+  ]
+
+chk_id:
+  %p_sym = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %sym = load i32, ptr %p_sym, align 4
+  %mod = load ptr, ptr %env, align 8
+  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
+  %has_op = icmp ne ptr %op, null
+  br i1 %has_op, label %chk_id_op, label %ret_yes
+
+chk_id_op:
+  %op_b_p = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
+  %op_b = load ptr, ptr %op_b_p, align 8
+  %d1 = add i32 %depth, 1
+  %r_op = call i32 @ast_is_state_only(ptr %env, ptr %op_b, i32 %d1)
+  ret i32 %r_op
+
+chk_call:
+  %p_csym = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %csym = load i32, ptr %p_csym, align 4
+  %cmod = load ptr, ptr %env, align 8
+  %cop = call ptr @module_find_op(ptr %cmod, i32 %csym)
+  %has_cop = icmp ne ptr %cop, null
+  br i1 %has_cop, label %ret_no, label %chk_children
+
+chk_children:
+  %hp0 = call i32 @ast_has_prime_or_action(ptr %node)
+  %is_p0 = icmp ne i32 %hp0, 0
+  br i1 %is_p0, label %ret_no, label %chk_c0
+
+chk_c0:
+  %nd = add i32 %depth, 1
+  %p_c0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %p_c0, align 8
+  %c0_ok = icmp ne ptr %c0, null
+  br i1 %c0_ok, label %do_c0, label %chk_c1
+
+do_c0:
+  %r0 = call i32 @ast_is_state_only(ptr %env, ptr %c0, i32 %nd)
+  %r0_no = icmp eq i32 %r0, 0
+  br i1 %r0_no, label %ret_no, label %chk_c1
+
+chk_c1:
+  %p_c1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %p_c1, align 8
+  %c1_ok = icmp ne ptr %c1, null
+  br i1 %c1_ok, label %do_c1, label %chk_c2
+
+do_c1:
+  %r1 = call i32 @ast_is_state_only(ptr %env, ptr %c1, i32 %nd)
+  %r1_no = icmp eq i32 %r1, 0
+  br i1 %r1_no, label %ret_no, label %chk_c2
+
+chk_c2:
+  %p_c2 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %p_c2, align 8
+  %c2_ok = icmp ne ptr %c2, null
+  br i1 %c2_ok, label %do_c2, label %ret_yes
+
+do_c2:
+  %r2 = call i32 @ast_is_state_only(ptr %env, ptr %c2, i32 %nd)
+  ret i32 %r2
+
+ret_yes:
+  ret i32 1
+ret_no:
+  ret i32 0
+}
+
 define internal i32 @eval_action(ptr %arena, ptr %env, ptr %node, ptr %cur_partial, i32 %is_init, ptr %out_list) {
 entry:
   %ea_is_str = icmp eq ptr %out_list, null
@@ -16937,6 +17155,50 @@ orl_loop:
 orl_body:
   %oslot = getelementptr inbounds ptr, ptr %oli, i64 %oi
   %onode = load ptr, ptr %oslot, align 8
+  %or_ni = icmp eq i32 %is_init, 0
+  br i1 %or_ni, label %orl_chk_pure, label %orl_branch
+
+orl_chk_pure:
+  %or_so = call i32 @ast_is_state_only(ptr %env, ptr %onode, i32 0)
+  %or_pure = icmp ne i32 %or_so, 0
+  br i1 %or_pure, label %orl_eval_state, label %orl_branch
+
+orl_eval_state:
+  %or_sb = call i32 @eval_bool(ptr %arena, ptr %env, ptr %onode)
+  %or_serr = icmp slt i32 %or_sb, 0
+  br i1 %or_serr, label %ret_err, label %orl_schk
+
+orl_schk:
+  %or_st = icmp ne i32 %or_sb, 0
+  br i1 %or_st, label %orl_emit_sc, label %orl_next
+
+orl_emit_sc:
+  ; Only short-circuit remaining disjuncts if ALL remaining disjuncts are also pure state-level
+  %or_e_rc = call i32 @eval_emit_or_push(ptr %arena, ptr %out_list, ptr %cur_partial, i32 %line)
+  %or_ee = icmp slt i32 %or_e_rc, 0
+  br i1 %or_ee, label %ret_err, label %orl_chk_rem_pure
+
+orl_chk_rem_pure:
+  %or_rem_i = add i64 %oi, 1
+  br label %orl_rem_loop
+
+orl_rem_loop:
+  %ori = phi i64 [ %or_rem_i, %orl_chk_rem_pure ], [ %or_ni2, %orl_rem_next ]
+  %ordone = icmp sge i64 %ori, %olc
+  br i1 %ordone, label %ret_ok, label %orl_rem_body
+
+orl_rem_body:
+  %orslot = getelementptr inbounds ptr, ptr %oli, i64 %ori
+  %orn = load ptr, ptr %orslot, align 8
+  %or_rso = call i32 @ast_is_state_only(ptr %env, ptr %orn, i32 0)
+  %or_rpure = icmp ne i32 %or_rso, 0
+  br i1 %or_rpure, label %orl_rem_next, label %orl_next
+
+orl_rem_next:
+  %or_ni2 = add i64 %ori, 1
+  br label %orl_rem_loop
+
+orl_branch:
   %or_r = call i32 @eval_action_branch_undo(ptr %arena, ptr %env, ptr %onode, ptr %cur_partial, i32 %is_init, ptr %out_list)
   %or_err = icmp slt i32 %or_r, 0
   br i1 %or_err, label %ret_err, label %orl_next
@@ -16969,6 +17231,39 @@ ab_and:
   ret i32 %r_ba
 
 ab_or:
+  %bo_ni = icmp eq i32 %is_init, 0
+  br i1 %bo_ni, label %bo_chk_pure, label %bo_full
+
+bo_chk_pure:
+  %bo_so0 = call i32 @ast_is_state_only(ptr %env, ptr %bc0, i32 0)
+  %bo_so1 = call i32 @ast_is_state_only(ptr %env, ptr %bc1, i32 0)
+  %bo_so = and i32 %bo_so0, %bo_so1
+  %bo_pure = icmp ne i32 %bo_so, 0
+  br i1 %bo_pure, label %bo_eval_sc, label %bo_full
+
+bo_eval_sc:
+  %bo_s0 = call i32 @eval_bool(ptr %arena, ptr %env, ptr %bc0)
+  %bo_s0e = icmp slt i32 %bo_s0, 0
+  br i1 %bo_s0e, label %ret_err, label %bo_s0_chk
+
+bo_s0_chk:
+  %bo_s0t = icmp ne i32 %bo_s0, 0
+  br i1 %bo_s0t, label %bo_emit_sc, label %bo_eval_s1
+
+bo_eval_s1:
+  %bo_s1 = call i32 @eval_bool(ptr %arena, ptr %env, ptr %bc1)
+  %bo_s1e = icmp slt i32 %bo_s1, 0
+  br i1 %bo_s1e, label %ret_err, label %bo_s1_chk
+
+bo_s1_chk:
+  %bo_s1t = icmp ne i32 %bo_s1, 0
+  br i1 %bo_s1t, label %bo_emit_sc, label %ret_ok
+
+bo_emit_sc:
+  %bo_erc = call i32 @eval_emit_or_push(ptr %arena, ptr %out_list, ptr %cur_partial, i32 %line)
+  ret i32 %bo_erc
+
+bo_full:
   %bor1 = call i32 @eval_action_branch_undo(ptr %arena, ptr %env, ptr %bc0, ptr %cur_partial, i32 %is_init, ptr %out_list)
   %boe1 = icmp slt i32 %bor1, 0
   br i1 %boe1, label %ret_err, label %bo_branch2
@@ -17155,7 +17450,11 @@ acase_other:
   %p_oth = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
   %oth = load ptr, ptr %p_oth, align 8
   %has_oth = icmp ne ptr %oth, null
-  br i1 %has_oth, label %acase_eval_oth, label %ret_ok
+  br i1 %has_oth, label %acase_eval_oth, label %acase_no_arm
+
+acase_no_arm:
+  %ec_na = call ptr @eval_err(ptr @.str_err_case, i32 %line)
+  br label %ret_err
 
 acase_eval_oth:
   %r_oth = call i32 @eval_action(ptr %arena, ptr %env, ptr %oth, ptr %cur_partial, i32 %is_init, ptr %out_list)
