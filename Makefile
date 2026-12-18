@@ -4,16 +4,17 @@
 #
 # Supported targets (TARGET=...):
 #   arm64-darwin     (default) -> build/irontla                   (Apple Silicon NEON)
-#   x86_64-darwin              -> build/irontla-x86_64-darwin     (x86-64 baseline; override with X86_CPU=x86-64-v3)
+#   x86_64-darwin              -> build/irontla-x86_64-darwin     (runtime CPUID dispatch: v1/v2/v3)
 #   arm64-linux                -> build/irontla-arm64-linux       (static ELF, AArch64 NEON)
-#   x86_64-linux               -> build/irontla-x86_64-linux      (static ELF, x86-64 baseline; override with X86_CPU=x86-64-v3)
+#   x86_64-linux               -> build/irontla-x86_64-linux      (static ELF, runtime CPUID dispatch: v1/v2/v3)
 #   riscv64-linux              -> build/irontla-riscv64-linux     (static ELF, RV64GC+Zba+Zbb+V)
 #   riscv64-linux-gc           -> build/irontla-riscv64-linux-gc  (static ELF, RV64GC+Zba+Zbb, no RVV)
-#   x86_64-windows             -> build/irontla-x86_64-windows.exe (PE32+ Win64, x86-64 baseline, 0 CRT)
+#   x86_64-windows             -> build/irontla-x86_64-windows.exe (PE32+ Win64, runtime CPUID dispatch: v1/v2/v3, 0 CRT)
 #   arm64-windows              -> build/irontla-arm64-windows.exe  (PE32+ ARM64, NEON, 0 CRT)
 
 TARGET     ?= arm64-darwin
-X86_CPU    ?= x86-64
+X86_CPU    ?= multi
+X86_SINGLE_CPU := $(if $(filter multi,$(X86_CPU)),x86-64,$(X86_CPU))
 VERSION    := $(strip $(shell cat VERSION))
 
 CLANG      ?= /usr/bin/clang
@@ -26,6 +27,8 @@ LD_LLD     ?= /opt/homebrew/bin/ld.lld
 LLD_LINK   ?= /opt/homebrew/bin/lld-link
 LLVM_DLLTOOL ?= $(LLVM_BIN)/llvm-dlltool
 LLVM_NM    ?= $(LLVM_BIN)/llvm-nm
+LLVM_OBJCOPY ?= $(LLVM_BIN)/llvm-objcopy
+LLVM_DIS     ?= $(LLVM_BIN)/llvm-dis
 
 OPT_FLAGS  := --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk,_fltused -passes='internalize,default<O3>'
 LLVM_FLAGS := -O2 -fno-builtin -Wno-override-module
@@ -43,7 +46,7 @@ ifeq ($(TARGET),arm64-darwin)
   NM_CMD     := nm -u
 else ifeq ($(TARGET),x86_64-darwin)
   SYS_SRC    := runtime/sys_x86_64_darwin.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_SINGLE_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-darwin
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-darwin
   LINK_CMD    = $(CLANG) -arch x86_64 -nostdlib -lSystem -e _start
@@ -57,7 +60,7 @@ else ifeq ($(TARGET),arm64-linux)
   NM_CMD     := $(LLVM_NM) -u
 else ifeq ($(TARGET),x86_64-linux)
   SYS_SRC    := runtime/sys_x86_64_linux.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_SINGLE_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-linux
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-linux
   LINK_CMD    = $(LD_LLD) -static -nostdlib -e _start
@@ -78,7 +81,7 @@ else ifeq ($(TARGET),riscv64-linux-gc)
   NM_CMD     := $(LLVM_NM) -u
 else ifeq ($(TARGET),x86_64-windows)
   SYS_SRC    := runtime/sys_x86_64_windows.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_SINGLE_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-windows.exe
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-windows.exe
   WIN_MACH   := x64
@@ -146,6 +149,62 @@ $(T_PREFIX).opt.bc: $(T_PREFIX).bc
 $(T_PREFIX).o: $(T_PREFIX).opt.bc
 	$(LLC) $(LLC_FLAGS) $< -o $@
 
+ifeq ($(X86_CPU),multi)
+  X86_MULTI := $(filter x86_64-darwin x86_64-linux x86_64-windows,$(TARGET))
+else
+  X86_MULTI :=
+endif
+
+ifneq ($(X86_MULTI),)
+$(TARGET_BIN): $(T_PREFIX).opt.bc runtime/x86_64_cpuid.ll runtime/x86_64_dispatch_linux.ll runtime/x86_64_dispatch_darwin.ll runtime/x86_64_dispatch_windows.ll
+	@mkdir -p $(BUILD_DIR)
+	@if [ "$(TARGET)" = "x86_64-linux" ]; then \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64    -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static $< -o $(T_PREFIX).v1.o && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v2 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static $< -o $(T_PREFIX).v2.o && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v3 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static $< -o $(T_PREFIX).v3.o && \
+	  for s in 1 2 3; do \
+	    $(LLVM_OBJCOPY) --localize-symbol=_start --redefine-sym=irontla_entry=irontla_entry_v$$s $(T_PREFIX).v$$s.o; \
+	  done; \
+	  $(LLVM_LINK) runtime/x86_64_cpuid.ll runtime/x86_64_dispatch_linux.ll -o $(T_PREFIX).dispatch.bc && \
+	  $(OPT) -passes='default<O3>' $(T_PREFIX).dispatch.bc -o $(T_PREFIX).dispatch.opt.bc && \
+	  $(LLC) -O3 -mtriple=x86_64-unknown-linux-gnu -march=x86-64 -mcpu=x86-64 -filetype=obj -relocation-model=static $(T_PREFIX).dispatch.opt.bc -o $(T_PREFIX).dispatch.o && \
+	  $(LINK_CMD) $(T_PREFIX).dispatch.o $(T_PREFIX).v1.o $(T_PREFIX).v2.o $(T_PREFIX).v3.o -o $@; \
+	elif [ "$(TARGET)" = "x86_64-darwin" ]; then \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64    -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $< -o $(T_PREFIX).v1.o && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v2 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $< -o $(T_PREFIX).v2.o && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v3 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $< -o $(T_PREFIX).v3.o && \
+	  for s in 1 2 3; do \
+	    $(LLVM_OBJCOPY) --redefine-sym=_start=_irontla_entry_v$$s $(T_PREFIX).v$$s.o; \
+	  done; \
+	  $(LLVM_LINK) runtime/x86_64_cpuid.ll runtime/x86_64_dispatch_darwin.ll -o $(T_PREFIX).dispatch.bc && \
+	  $(OPT) -passes='default<O3>' $(T_PREFIX).dispatch.bc -o $(T_PREFIX).dispatch.opt.bc && \
+	  $(LLC) -O3 -mtriple=x86_64-apple-darwin -march=x86-64 -mcpu=x86-64 -filetype=obj -relocation-model=pic $(T_PREFIX).dispatch.opt.bc -o $(T_PREFIX).dispatch.o && \
+	  $(LINK_CMD) $(T_PREFIX).dispatch.o $(T_PREFIX).v1.o $(T_PREFIX).v2.o $(T_PREFIX).v3.o -o $@; \
+	else \
+	  $(LLVM_DIS) $< -o $(T_PREFIX).opt.ll && \
+	  sed 's/define void @start(/define void @irontla_entry_v1(/' $(T_PREFIX).opt.ll > $(T_PREFIX).v1.ll && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $(T_PREFIX).v1.ll -o $(T_PREFIX).v1.o && \
+	  for s in 2 3; do \
+	    awk -v s=$$s '\
+	      /^@_fltused = global i32 0/ { print "@_fltused = external global i32, align 4"; next } \
+	      /^@llvm\.used = appending global / { next } \
+	      /^define .*@(sys_thread_|sys_ulock_)/ { sub(/^define /, "define internal "); print; next } \
+	      /^define void @__chkstk\(/ { skip=1; print "declare void @__chkstk()"; next } \
+	      skip && /^\}/ { skip=0; next } \
+	      skip { next } \
+	      /^define void @start\(/ { sub(/@start\(/, "@irontla_entry_v" s "("); print; next } \
+	      { print } \
+	    ' $(T_PREFIX).opt.ll > $(T_PREFIX).v$$s.ll; \
+	  done && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v2 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $(T_PREFIX).v2.ll -o $(T_PREFIX).v2.o && \
+	  $(LLC) -O3 -march=x86-64 -mcpu=x86-64-v3 -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic $(T_PREFIX).v3.ll -o $(T_PREFIX).v3.o && \
+	  $(LLVM_LINK) runtime/x86_64_cpuid.ll runtime/x86_64_dispatch_windows.ll -o $(T_PREFIX).dispatch.bc && \
+	  $(OPT) -passes='default<O3>' $(T_PREFIX).dispatch.bc -o $(T_PREFIX).dispatch.opt.bc && \
+	  $(LLC) -O3 -mtriple=x86_64-pc-windows-msvc -march=x86-64 -mcpu=x86-64 -filetype=obj -relocation-model=pic $(T_PREFIX).dispatch.opt.bc -o $(T_PREFIX).dispatch.o && \
+	  $(LLVM_DLLTOOL) -m $(WIN_DLLM) -d runtime/kernel32.def -l $(WIN_LIB) && \
+	  $(LLD_LINK) /nologo /subsystem:console /entry:start /machine:$(WIN_MACH) /nodefaultlib $(T_PREFIX).dispatch.o $(T_PREFIX).v1.o $(T_PREFIX).v2.o $(T_PREFIX).v3.o $(WIN_LIB) /out:$@; \
+	fi
+else
 $(TARGET_BIN): $(T_PREFIX).o
 	@mkdir -p $(BUILD_DIR)
 	@if [ "$(TARGET)" = "x86_64-windows" ] || [ "$(TARGET)" = "arm64-windows" ]; then \
@@ -154,6 +213,7 @@ $(TARGET_BIN): $(T_PREFIX).o
 	else \
 	  $(LINK_CMD) $< -o $@; \
 	fi
+endif
 
 # Whole-program LTO build for runtime self-test
 $(TEST_BIN): $(RT_SRCS) runtime/test_main.ll
@@ -178,7 +238,9 @@ verify-ir:
 
 check-nostd: $(TARGET_BIN)
 	@if [ "$(TARGET)" = "x86_64-windows" ] || [ "$(TARGET)" = "arm64-windows" ]; then \
-	  BAD=$$($(NM_CMD) $(T_PREFIX).o | awk '{print $$NF}' | grep -Ev '^(__imp_)?(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA)$$' || true); \
+	  OBJS="$(T_PREFIX).o"; \
+	  if [ -n "$(X86_MULTI)" ]; then OBJS="$(T_PREFIX).dispatch.o $(T_PREFIX).v1.o $(T_PREFIX).v2.o $(T_PREFIX).v3.o"; fi; \
+	  BAD=$$($(NM_CMD) $$OBJS | awk '/:$$/ || /^$$/ {next} {print $$NF}' | grep -Ev '^(__imp_)?(irontla_entry_v[123]|irontla_x86_isa_level|__chkstk|_fltused|GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA)$$' || true); \
 	  if [ -n "$$BAD" ]; then \
 	    echo "Disallowed CRT/libc symbols in $(T_PREFIX).o:"; \
 	    echo "$$BAD"; \
@@ -251,7 +313,7 @@ $(BUILD_DIR)/irontla-gpu-runner-x86_64-linux: runtime/sys_x86_64_linux.ll $(RT_C
 	$(LD_LLD) -shared -soname libdl.so.2 $(BUILD_DIR)/stubs/dl_x86_64.o -o $(BUILD_DIR)/stubs/libdl_x86_64.so
 	$(LLVM_LINK) --override=gpu/gpu_runner_linux_dl.ll runtime/sys_x86_64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner_x86_64_linux.bc
 	$(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner_x86_64_linux.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc
-	$(LLC) -O3 -march=x86-64 -mcpu=$(X86_CPU) -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.o
+	$(LLC) -O3 -march=x86-64 -mcpu=$(X86_SINGLE_CPU) -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.o
 	$(LD_LLD) -e _start --dynamic-linker=/lib64/ld-linux-x86-64.so.2 --no-as-needed $(BUILD_DIR)/gpu_runner_x86_64_linux.o $(BUILD_DIR)/stubs/libdl_x86_64.so $(BUILD_DIR)/stubs/libc_x86_64.so -o $@
 
 $(BUILD_DIR)/irontla-gpu-runner-arm64-linux: runtime/sys_arm64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll gpu/gpu_runner_linux_dl.ll

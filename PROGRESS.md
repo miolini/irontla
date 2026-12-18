@@ -1,6 +1,15 @@
 # IronTLA Progress
 
-Current version: `v1.0.3` (updated December 18, 2026).
+Current version: `v1.0.4` (updated December 18, 2026).
+
+## `v1.0.4` - Automatic Runtime `cpuid` Multi-Tier Dispatch (`v1` / `v2` / `v3`) on `x86_64` (December 18, 2026)
+
+Added runtime `cpuid` + `xgetbv` ISA detection and multi-tier entry dispatch (`x86-64` v1 SSE2, `x86-64-v2` SSE4.2/POPCNT, `x86-64-v3` AVX2/BMI2/MOVBE/FMA/LZCNT) inside a single `x86_64` binary for `x86_64-darwin`, `x86_64-linux`, and `x86_64-windows` (`X86_CPU ?= multi`, 100% pure LLVM IR in [runtime/x86_64_cpuid.ll](file:///Users/mio/work/irontla/runtime/x86_64_cpuid.ll) and `runtime/x86_64_dispatch_*.ll`). Older CPUs (e.g. Xeon E5530 -> `v2`) and modern AVX2 CPUs (`v3`) automatically run the best supported ISA without SIGILL.
+
+- **Verification:**
+  - `make check-version` (`v1.0.4`), `make verify-ir`, `make all-targets` (8/8), `make gpu`, `make gpu-linux`, and `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`).
+  - `llvm-objdump -d` confirmed `0` post-baseline instructions in `dispatch.o` and `v1.o`, `0` post-v2 instructions in `v2.o`, and `554`-`556` `vpcmpeqb`/`vpmovmskb`/`tzcnt` instructions in `v3.o` across `x86_64-linux`, `x86_64-darwin`, and `x86_64-windows`.
+  - Rosetta 2 (`arch -x86_64 build/irontla-x86_64-darwin`) passed `-version` and `tests/fixtures/UserInfix.tla` (`3 distinct states`, `rc=0`).
 
 ## `v1.0.3` - Baseline `x86-64` (SSE2) Support for All `x86_64` Builds (December 18, 2026)
 
