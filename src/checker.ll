@@ -763,11 +763,16 @@ sp_chk_box:
 sp_chk_kind:
   %pk_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 0
   %po_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 1
+  %pfl_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 3
   %pk = load i32, ptr %pk_p, align 4
   %po = load i32, ptr %po_p, align 4
+  %pfl = load i32, ptr %pfl_p, align 4
+  %is_lbl_bit = and i32 %pfl, 1024
+  %is_unlabelled = icmp eq i32 %is_lbl_bit, 0
   %is_t46 = icmp eq i32 %pk, 46
   %is_box8 = icmp eq i32 %po, 8
-  %is_box = and i1 %is_t46, %is_box8
+  %is_box0 = and i1 %is_t46, %is_box8
+  %is_box = and i1 %is_box0, %is_unlabelled
   br i1 %is_box, label %sp_chk_inner, label %sp_cont
 
 sp_chk_inner:

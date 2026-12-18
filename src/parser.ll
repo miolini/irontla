@@ -1017,7 +1017,20 @@ eat_label:
   call void @ps_adv(ptr %ps) ; eat Label
   call void @ps_adv(ptr %ps) ; eat ':'
   call void @ps_adv(ptr %ps) ; eat ':'
-  br label %skip_labels
+  %lbl_inner = call ptr @parse_expr_bp(ptr %ps, i32 %min_bp)
+  store i32 %rd, ptr %p_rd, align 4
+  %lbl_ok = icmp ne ptr %lbl_inner, null
+  br i1 %lbl_ok, label %mark_label, label %ret_lbl
+
+mark_label:
+  %lbl_flp = getelementptr inbounds %AstNode, ptr %lbl_inner, i32 0, i32 3
+  %lbl_fl = load i32, ptr %lbl_flp, align 4
+  %lbl_fl2 = or i32 %lbl_fl, 1024
+  store i32 %lbl_fl2, ptr %lbl_flp, align 4
+  br label %ret_lbl
+
+ret_lbl:
+  ret ptr %lbl_inner
 
 after_labels:
   %k0 = call i32 @ps_kind(ptr %ps, i64 0)
