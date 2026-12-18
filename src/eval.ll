@@ -15070,11 +15070,61 @@ ret_neg1:
 
 ; Recursively assign UNCHANGED target (single var, tuple <<v1, v2>>, or 0-arg op like `vars`).
 ; Returns 1 on success, 0 on conflict (prune), -1 on error.
+define internal i32 @eval_unchanged_let_rec(ptr %arena, ptr %env, ptr %defs, i64 %ndefs, i64 %idx, ptr %body, ptr %cur_partial) {
+entry:
+  %done = icmp sge i64 %idx, %ndefs
+  br i1 %done, label %run_body, label %push_one
+
+run_body:
+  %r = call i32 @eval_unchanged_target(ptr %arena, ptr %env, ptr %body, ptr %cur_partial)
+  ret i32 %r
+
+push_one:
+  %slot = getelementptr inbounds ptr, ptr %defs, i64 %idx
+  %def = load ptr, ptr %slot, align 8
+  %dk = load i32, ptr %def, align 4
+  %is_inst = icmp eq i32 %dk, 43
+  br i1 %is_inst, label %push_inst, label %push_op
+
+push_inst:
+  %p_al = getelementptr inbounds %AstNode, ptr %def, i32 0, i32 4
+  %al64 = load i64, ptr %p_al, align 8
+  %al = trunc i64 %al64 to i32
+  %nenv_i = alloca %Env, align 8
+  call void @env_push(ptr %nenv_i, ptr %env, i32 %al, ptr %def, i32 2)
+  %ni_i = add i64 %idx, 1
+  %ri = call i32 @eval_unchanged_let_rec(ptr %arena, ptr %nenv_i, ptr %defs, i64 %ndefs, i64 %ni_i, ptr %body, ptr %cur_partial)
+  ret i32 %ri
+
+push_op:
+  %p_sym = getelementptr inbounds %AstNode, ptr %def, i32 0, i32 1
+  %sym = load i32, ptr %p_sym, align 4
+  %nenv_o = alloca %Env, align 8
+  call void @env_push(ptr %nenv_o, ptr %env, i32 %sym, ptr %def, i32 2)
+  %ni_o = add i64 %idx, 1
+  %ro = call i32 @eval_unchanged_let_rec(ptr %arena, ptr %nenv_o, ptr %defs, i64 %ndefs, i64 %ni_o, ptr %body, ptr %cur_partial)
+  ret i32 %ro
+}
+
 define internal i32 @eval_unchanged_target(ptr %arena, ptr %env, ptr %target, ptr %cur_partial) {
 entry:
   %k = load i32, ptr %target, align 4
   %is_tup = icmp eq i32 %k, 26
-  br i1 %is_tup, label %do_tuple, label %chk_id
+  br i1 %is_tup, label %do_tuple, label %chk_let
+
+chk_let:
+  %is_let = icmp eq i32 %k, 17
+  br i1 %is_let, label %do_let, label %chk_id
+
+do_let:
+  %p_ldefs = getelementptr inbounds %AstNode, ptr %target, i32 0, i32 8
+  %ldefs = load ptr, ptr %p_ldefs, align 8
+  %p_lcnt = getelementptr inbounds %AstNode, ptr %target, i32 0, i32 9
+  %lcnt = load i64, ptr %p_lcnt, align 8
+  %p_lbody = getelementptr inbounds %AstNode, ptr %target, i32 0, i32 5
+  %lbody = load ptr, ptr %p_lbody, align 8
+  %r_let = call i32 @eval_unchanged_let_rec(ptr %arena, ptr %env, ptr %ldefs, i64 %lcnt, i64 0, ptr %lbody, ptr %cur_partial)
+  ret i32 %r_let
 
 do_tuple:
   %p_items = getelementptr inbounds %AstNode, ptr %target, i32 0, i32 8
