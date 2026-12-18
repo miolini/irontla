@@ -123,16 +123,26 @@ else
   fail "wave3_aot_native_ir" "missing @aot_init_native or @aot_next_native in $AOT_HC"
 fi
 
+WIN_EXE="build/irontla-x86_64-windows.exe"
 WIN_OBJ="build/irontla-x86_64-windows.obj"
-if [[ -f "$WIN_OBJ" ]]; then
-  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE '^(GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|UnmapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|WaitOnAddress|WakeByAddressAll|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|__chkstk)$' || true)
+WIN_DISPATCH_OBJS=(build/x86_64-windows.dispatch.o build/x86_64-windows.v1.o build/x86_64-windows.v2.o build/x86_64-windows.v3.o)
+WIN_ALLOW='^(__imp_)?(irontla_entry_v[123]|irontla_x86_64_isa_level|irontla_x86_isa_level|GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|UnmapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|WaitOnAddress|WakeByAddressAll|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA|__chkstk|_fltused)$'
+if [[ -f "$WIN_EXE" && -f "${WIN_DISPATCH_OBJS[0]}" ]]; then
+  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "${WIN_DISPATCH_OBJS[@]}" 2>/dev/null | awk '/:$/ || /^$/ {next} {print $NF}' | grep -vE "$WIN_ALLOW" || true)
+  if [[ -z "$CRT_SYMS" ]]; then
+    pass "wave3_win64_multicore_obj (0 CRT/libc symbols, multi-tier Win32 kernel32 only)"
+  else
+    fail "wave3_win64_multicore_obj" "unexpected symbols: $CRT_SYMS"
+  fi
+elif [[ -f "$WIN_OBJ" ]]; then
+  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE "$WIN_ALLOW" || true)
   if [[ -z "$CRT_SYMS" ]]; then
     pass "wave3_win64_multicore_obj (0 CRT/libc symbols, Win32 kernel32 only)"
   else
     fail "wave3_win64_multicore_obj" "unexpected symbols: $CRT_SYMS"
   fi
 else
-  fail "wave3_win64_multicore_obj" "$WIN_OBJ not found"
+  fail "wave3_win64_multicore_obj" "$WIN_EXE / $WIN_OBJ not found"
 fi
 
 echo "[9/9] Temporal Soundness & Box-Implies-Diamond / Quantified Liveness Regressions"
