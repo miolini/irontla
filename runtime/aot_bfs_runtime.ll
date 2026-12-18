@@ -634,25 +634,27 @@ entry:
   ret void
 }
 
-define internal void @aot_pwrite_all(i32 %fd, ptr %buf, i64 %len, i64 %foff) noinline {
+define internal i1 @aot_pwrite_all(i32 %fd, ptr %buf, i64 %len, i64 %foff) noinline {
 entry:
   br label %loop
 loop:
   %off = phi i64 [ 0, %entry ], [ %off1, %cont ]
   %rem = sub i64 %len, %off
   %done = icmp sle i64 %rem, 0
-  br i1 %done, label %ret_end, label %step
+  br i1 %done, label %ret_ok, label %step
 step:
   %p = getelementptr inbounds i8, ptr %buf, i64 %off
   %poff = add i64 %foff, %off
   %n = call i64 @sys_pwrite(i32 %fd, ptr %p, i64 %rem, i64 %poff)
   %err = icmp sle i64 %n, 0
-  br i1 %err, label %ret_end, label %cont
+  br i1 %err, label %ret_err, label %cont
 cont:
   %off1 = add i64 %off, %n
   br label %loop
-ret_end:
-  ret void
+ret_ok:
+  ret i1 true
+ret_err:
+  ret i1 false
 }
 
 ; -----------------------------------------------------------------------------
@@ -689,10 +691,19 @@ do_fl:
   br i1 %has_ct, label %ct_ok, label %alloc_ct
 alloc_ct:
   %ct_new = call ptr @sys_mmap_shared(i64 262144)
+  %ct_bad = icmp eq ptr %ct_new, null
+  br i1 %ct_bad, label %alloc_ct_oom, label %alloc_ct_ok
+alloc_ct_oom:
+  %p_ctrl_ct = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 0
+  %ctrl_ct = load ptr, ptr %p_ctrl_ct, align 8
+  %p_ec_ct = getelementptr inbounds %AotCtrl, ptr %ctrl_ct, i32 0, i32 13
+  cmpxchg ptr %p_ec_ct, i32 0, i32 152 acq_rel monotonic, align 4
+  br label %ret_end
+alloc_ct_ok:
   store ptr %ct_new, ptr @g_dd_ctmp_p, align 8
   br label %ct_ok
 ct_ok:
-  %ctmp = phi ptr [ %ct0, %do_fl ], [ %ct_new, %alloc_ct ]
+  %ctmp = phi ptr [ %ct0, %do_fl ], [ %ct_new, %alloc_ct_ok ]
   %raw_sts = getelementptr inbounds i8, ptr %ctmp, i64 0
   %out_hdr = getelementptr inbounds i8, ptr %ctmp, i64 65536
   %out_fps = getelementptr inbounds i8, ptr %out_hdr, i64 8
@@ -748,7 +759,13 @@ do_enc:
   %ccnts = select i1 %esl_is0, ptr %ccnts_a, ptr %ccnts_b
   %cp = getelementptr inbounds i64, ptr %ccnts, i64 %part
   atomicrmw add ptr %cp, i64 %nrecs monotonic, align 8
-  call void @aot_pwrite_all(i32 %fd, ptr %out_hdr, i64 %tot_w, i64 %off_w)
+  %pw_ok = call i1 @aot_pwrite_all(i32 %fd, ptr %out_hdr, i64 %tot_w, i64 %off_w)
+  br i1 %pw_ok, label %pw_cont, label %pw_fail
+pw_fail:
+  %p_ec_fl = getelementptr inbounds %AotCtrl, ptr %ctrl_w, i32 0, i32 13
+  cmpxchg ptr %p_ec_fl, i32 0, i32 152 acq_rel monotonic, align 4
+  br label %done_cbytes
+pw_cont:
   %lb0 = load i64, ptr @g_dd_lbytes, align 8
   %lb1 = add i64 %lb0, %tot_w
   %lb_fl = icmp sge i64 %lb1, 262144
@@ -945,9 +962,16 @@ direct_rec:
   %dcc = select i1 %esl_d0, ptr %dcc_a, ptr %dcc_b
   %dcp = getelementptr inbounds i64, ptr %dcc, i64 %part
   atomicrmw add ptr %dcp, i64 1 monotonic, align 8
-  call void @aot_pwrite_all(i32 %dfd, ptr %dhdr, i64 16, i64 %doff_w)
+  %pw1 = call i1 @aot_pwrite_all(i32 %dfd, ptr %dhdr, i64 16, i64 %doff_w)
   %doff_st = add i64 %doff_w, 16
-  call void @aot_pwrite_all(i32 %dfd, ptr %st, i64 %sb, i64 %doff_st)
+  %pw2 = call i1 @aot_pwrite_all(i32 %dfd, ptr %st, i64 %sb, i64 %doff_st)
+  %pw12 = and i1 %pw1, %pw2
+  br i1 %pw12, label %dr_pw_ok, label %dr_pw_fail
+dr_pw_fail:
+  %p_ec_dr = getelementptr inbounds %AotCtrl, ptr %ctrl_dr, i32 0, i32 13
+  cmpxchg ptr %p_ec_dr, i32 0, i32 152 acq_rel monotonic, align 4
+  br label %ret_done
+dr_pw_ok:
   %p_cb_dr = getelementptr inbounds %AotCtrl, ptr %ctrl_dr, i32 0, i32 27
   atomicrmw add ptr %p_cb_dr, i64 %dtot monotonic, align 8
   br label %ret_done
@@ -2025,7 +2049,11 @@ do_store:
   %use_pw = icmp sge i32 %nfd, 0
   br i1 %use_pw, label %do_store_pw, label %do_store_mm
 do_store_pw:
-  call void @aot_pwrite_all(i32 %nfd, ptr %cbuf, i64 %clen, i64 %boff)
+  %pw_cb = call i1 @aot_pwrite_all(i32 %nfd, ptr %cbuf, i64 %clen, i64 %boff)
+  br i1 %pw_cb, label %do_store_idx, label %cb_pw_fail
+cb_pw_fail:
+  %p_ec_cb = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
+  cmpxchg ptr %p_ec_cb, i32 0, i32 152 acq_rel monotonic, align 4
   br label %do_store_idx
 do_store_mm:
   %dst = getelementptr inbounds i8, ptr %nf, i64 %boff
@@ -5102,6 +5130,7 @@ entry:
   %old_cap = load i64, ptr %p_ocap, align 8
   %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
   %new_mask = load i64, ptr %p_mask, align 8
+  %new_cap = add i64 %new_mask, 1
   %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   br label %steal
 
@@ -5135,15 +5164,26 @@ ins_start:
 
 ins_probe:
   %s = phi i64 [ %s0, %ins_start ], [ %sn, %ins_next ]
+  %pr = phi i64 [ 0, %ins_start ], [ %pr1, %ins_next ]
   %np = getelementptr inbounds i64, ptr %new_tbl, i64 %s
-  %nv = load i64, ptr %np, align 8
+  %nv = load atomic i64, ptr %np monotonic, align 8
   %emp = icmp eq i64 %nv, 0
-  br i1 %emp, label %ins_cas, label %ins_next
+  br i1 %emp, label %ins_cas, label %ins_next_chk
 
 ins_cas:
   %cas = cmpxchg ptr %np, i64 0, i64 %fp monotonic monotonic, align 8
   %ok = extractvalue { i64, i1 } %cas, 1
-  br i1 %ok, label %next_i, label %ins_next
+  br i1 %ok, label %next_i, label %ins_next_chk
+
+ins_next_chk:
+  %pr1 = add i64 %pr, 1
+  %pr_ovf = icmp uge i64 %pr1, %new_cap
+  br i1 %pr_ovf, label %ins_ovf_r, label %ins_next
+
+ins_ovf_r:
+  %p_ec_r = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
+  cmpxchg ptr %p_ec_r, i32 0, i32 152 acq_rel monotonic, align 4
+  br label %ret_end
 
 ins_next:
   %s1 = add i64 %s, 1
@@ -5175,6 +5215,7 @@ entry:
   %old_cap = load i64, ptr %p_ocap, align 8
   %p_mask = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 1
   %new_mask = load i64, ptr %p_mask, align 8
+  %new_cap = add i64 %new_mask, 1
   %p_rcur = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 16
   br label %steal
 steal:
@@ -5207,7 +5248,7 @@ ins_probe:
   %s = phi i64 [ %s0, %ins_start ], [ %sn, %ins_next ]
   %pr = phi i32 [ 0, %ins_start ], [ %pr1, %ins_next ]
   %np = getelementptr inbounds i32, ptr %new_tbl, i64 %s
-  %nv = load i32, ptr %np, align 4
+  %nv = load atomic i32, ptr %np monotonic, align 4
   %emp = icmp eq i32 %nv, 0
   br i1 %emp, label %ins_cas, label %ins_next_chk
 ins_cas:
@@ -7745,6 +7786,10 @@ do_grow_64:
   br label %do_grow_madv
 
 do_grow_madv:
+  %ec_dg = load i32, ptr %p_ec, align 4
+  %err_dg = icmp ne i32 %ec_dg, 0
+  br i1 %err_dg, label %bfs_done, label %do_grow_madv_ok
+do_grow_madv_ok:
   %old_is_fpa = icmp eq i32 %afp_old, 0
   %cur_fpa_m = load ptr, ptr @g_fp_a, align 8
   %cur_fpb_m = load ptr, ptr @g_fp_b, align 8
@@ -8043,8 +8088,8 @@ level_done_prog:
   br label %bfs_level
 
 bfs_done:
-  %final_depth = phi i64 [ %depth, %bfs_level ], [ %depth, %chk_depth ], [ %depth, %chk_batch_more ], [ %depth, %chk_lvl_err ], [ %depth, %advance_front ]
-  %qleft = phi i64 [ 0, %bfs_level ], [ %clen, %chk_depth ], [ 0, %chk_batch_more ], [ 0, %chk_lvl_err ], [ 0, %advance_front ]
+  %final_depth = phi i64 [ %depth, %bfs_level ], [ %depth, %chk_depth ], [ %depth, %chk_batch_more ], [ %depth, %chk_lvl_err ], [ %depth, %advance_front ], [ %depth, %do_grow_madv ]
+  %qleft = phi i64 [ 0, %bfs_level ], [ %clen, %chk_depth ], [ 0, %chk_batch_more ], [ 0, %chk_lvl_err ], [ 0, %advance_front ], [ %clen, %do_grow_madv ]
   ; Save checkpoint metadata ONLY on clean level-boundary completion (err_code == 0)
   %ec_ckp = load i32, ptr %p_ec, align 4
   %ec_ckp_ok = icmp eq i32 %ec_ckp, 0

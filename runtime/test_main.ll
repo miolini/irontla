@@ -66,8 +66,8 @@ declare i32  @fp_set_init_shared(ptr %set, i64 %cap_pow2)
 declare i32  @fp_set_grow_shared(ptr %set)
 declare i32  @fp_set_insert_atomic(ptr %set, i64 %fp)
 declare i32  @fp_set_contains_atomic(ptr %set, i64 %fp)
-declare void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n)
-declare void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n)
+declare i32  @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n)
+declare i32  @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n)
 
 declare i32  @intern_str(ptr %buf, i64 %len)
 declare ptr  @intern_get_str(i32 %id, ptr %out_len)
@@ -442,8 +442,8 @@ batch_run:
   %c44 = icmp eq i32 %bsrc1, 0
   call void @assert_true(i1 %c44, i64 44)
   ; Insert twice to verify growth + duplicate handling
-  call void @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
-  call void @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
+  call i32 @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
+  call i32 @fp_set_insert_batch(ptr %bset, ptr %batch_arr, i64 2000)
   %bcnt = call i64 @fp_set_count(ptr %bset)
   %c45 = icmp eq i64 %bcnt, 2000
   call void @assert_true(i1 %c45, i64 45)
@@ -456,8 +456,8 @@ batch_run:
   %bsrc2 = call i32 @fp_set_init_shared(ptr %baset, i64 8192)
   %c47 = icmp eq i32 %bsrc2, 0
   call void @assert_true(i1 %c47, i64 47)
-  call void @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
-  call void @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
+  call i32 @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
+  call i32 @fp_set_insert_batch_atomic(ptr %baset, ptr %batch_arr, i64 2000)
   %bacnt = call i64 @fp_set_count(ptr %baset)
   %c48 = icmp eq i64 %bacnt, 2000
   call void @assert_true(i1 %c48, i64 48)

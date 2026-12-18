@@ -899,7 +899,7 @@ not_found:
 ; Prefetch-Pipelined Batch Fingerprint Insert (Single-Process & Atomic)
 ; ---------------------------------------------------------------------------
 
-define void @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n) {
+define i32 @fp_set_insert_batch(ptr %set, ptr %fps, i64 %n) {
 entry:
   %empty = icmp sle i64 %n, 0
   br i1 %empty, label %done, label %pre_grow_check
@@ -923,7 +923,7 @@ grow_loop:
 do_grow:
   %grc = call i32 @fp_set_grow(ptr %set)
   %gbad = icmp slt i32 %grc, 0
-  br i1 %gbad, label %done, label %grow_loop
+  br i1 %gbad, label %ret_oom, label %grow_loop
 
 loop_init:
   %tbl        = load ptr, ptr %p_tbl, align 8
@@ -979,8 +979,8 @@ probe_start:
   br label %probe_group
 
 probe_group:
-  %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group ]
-  %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group ]
+  %g = phi i64 [ %g0, %probe_start ], [ %g_next, %next_group_go ]
+  %step = phi i64 [ 0, %probe_start ], [ %step_next, %next_group_go ]
   %base = shl i64 %g, 5
   %gp = getelementptr inbounds i8, ptr %ctrl, i64 %base
   %cvec = load <32 x i8>, ptr %gp, align 32
@@ -1013,6 +1013,9 @@ check_empty:
 
 next_group:
   %step_next = add nuw nsw i64 %step, 1
+  %step_ovf = icmp uge i64 %step_next, %num_groups
+  br i1 %step_ovf, label %ret_oom, label %next_group_go
+next_group_go:
   %g_add = add i64 %g, %step_next
   %g_next = and i64 %g_add, %gmask
   br label %probe_group
@@ -1036,10 +1039,13 @@ loop_next:
   br i1 %more, label %loop, label %done
 
 done:
-  ret void
+  ret i32 0
+
+ret_oom:
+  ret i32 -1
 }
 
-define void @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n) {
+define i32 @fp_set_insert_batch_atomic(ptr %set, ptr %fps, i64 %n) {
 entry:
   %empty = icmp sle i64 %n, 0
   br i1 %empty, label %done, label %loop_init
@@ -1053,7 +1059,7 @@ loop_init:
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %loop_init ], [ %next_i, %do_insert ]
+  %i = phi i64 [ 0, %loop_init ], [ %next_i, %do_cont ]
   %ahead_i = add nuw nsw i64 %i, 8
   %has_ahead = icmp slt i64 %ahead_i, %n
   br i1 %has_ahead, label %do_prefetch, label %do_insert
@@ -1071,12 +1077,19 @@ do_insert:
   %fp_p = getelementptr inbounds i64, ptr %fps, i64 %i
   %fp = load i64, ptr %fp_p, align 8
   %rc = call i32 @fp_set_insert_atomic(ptr %set, i64 %fp)
+  %is_full = icmp slt i32 %rc, 0
+  br i1 %is_full, label %ret_full, label %do_cont
+
+do_cont:
   %next_i = add nuw nsw i64 %i, 1
   %more = icmp slt i64 %next_i, %n
   br i1 %more, label %loop, label %done
 
 done:
-  ret void
+  ret i32 0
+
+ret_full:
+  ret i32 -1
 }
 
 ; Batch lock-free atomic insert without per-insert fpset->count contention.

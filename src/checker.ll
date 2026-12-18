@@ -213,8 +213,8 @@ declare i32  @fp_set_insert(ptr, i64)
 declare i32  @fp_set_insert_atomic(ptr, i64)
 declare i32  @fp_set_insert_atomic_nocnt(ptr, i64)
 declare i32  @fp_set_contains_atomic(ptr, i64)
-declare void @fp_set_insert_batch(ptr, ptr, i64)
-declare void @fp_set_insert_batch_atomic(ptr, ptr, i64)
+declare i32  @fp_set_insert_batch(ptr, ptr, i64)
+declare i32  @fp_set_insert_batch_atomic(ptr, ptr, i64)
 declare i64  @fp_set_insert_batch_atomic_nocnt(ptr, ptr, i64)
 declare void @fp_set_free(ptr)
 declare void @llvm.prefetch.p0(ptr, i32 immarg, i32 immarg, i32 immarg)
@@ -5702,12 +5702,14 @@ do_batch_ins:
   br i1 %is_atom, label %batch_atom, label %batch_seq
 
 batch_atom:
-  call void @fp_set_insert_batch_atomic(ptr %fpset, ptr %orbit_fps, i64 %g01n)
-  br label %restore_ok
+  %ba_rc = call i32 @fp_set_insert_batch_atomic(ptr %fpset, ptr %orbit_fps, i64 %g01n)
+  %ba_full = icmp slt i32 %ba_rc, 0
+  br i1 %ba_full, label %restore_full, label %restore_ok
 
 batch_seq:
-  call void @fp_set_insert_batch(ptr %fpset, ptr %orbit_fps, i64 %g01n)
-  br label %restore_ok
+  %bs_rc = call i32 @fp_set_insert_batch(ptr %fpset, ptr %orbit_fps, i64 %g01n)
+  %bs_full = icmp slt i32 %bs_rc, 0
+  br i1 %bs_full, label %restore_full, label %restore_ok
 
 store_out_min:
   %fin_m = load i64, ptr %min_fp_p, align 8

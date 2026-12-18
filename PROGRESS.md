@@ -1,6 +1,20 @@
 # IronTLA Progress
 
-Current version: `v1.0.0` (updated December 17, 2026).
+Current version: `v1.0.1` (updated December 17, 2026).
+
+## `v1.0.1` — Fix 5 Round 7 AOT Rehash/Flush & Batch Orbit Insert Bugs + 2 Bonus Fixes (December 17, 2026)
+
+Validated and fixed all 5 real bugs + 2 bonus findings from Round 7 Specular Lite (`AotRehashFlush.tla`) in 100% pure LLVM IR:
+
+1. **Checked `@aot_pwrite_all` return status ([runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll)):** Changed `@aot_pwrite_all` from `void` to `i1` (`false` on `sys_pwrite <= 0`) and checked all 4 callers (`@aot_dd_flush_part`, `@aot_dd_emit_cand_miss` x2, `@aot_fr_push_comp_block`), setting `ctrl->err_code = 152` via `cmpxchg` on write failure/ENOSPC instead of silently losing states.
+2. **Checked `sys_mmap_shared(262144)` for `null` (`@aot_dd_flush_part`):** Sets `ctrl->err_code = 152` and returns early on OOM instead of dereferencing `null` at `@g_dd_ctmp_p`.
+3. **Bounded probing + atomic loads in `@aot_worker_rehash` & `@aot_worker_compact_rehash`:** Switched concurrent `new_tbl` loads to `load atomic ... monotonic` (fixes bonus #1) and added a `new_cap` probe bound to `@aot_worker_rehash` that sets `err_code = 152` on overflow instead of spinning forever.
+4. **Checked `err_code != 0` before `sys_madvise_dontneed` (`do_grow_madv`):** Skips `sys_madvise_dontneed(old_fp_ptr)` and `chk_grow_fp` when compact/rehash sets `err_code = 152`, branching straight to `bfs_done`.
+5. **Propagate full/OOM errors from batch FpSet inserts ([runtime/hash.ll](file:///Users/mio/work/irontla/runtime/hash.ll), [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll), [runtime/test_main.ll](file:///Users/mio/work/irontla/runtime/test_main.ll)):** Changed `@fp_set_insert_batch` and `@fp_set_insert_batch_atomic` from `void` to `i32` (`-1` on `fp_set_grow` failure, `fp_set_insert_atomic` `-1`, or `step >= num_groups` probe overflow — fixes bonus #2), and propagated `< 0` to `restore_full` in `@checker_factored_orbit`.
+
+- **Verification:**
+  - Updated `AotRehashFlush.tla` (deadlock checking enabled, `-workers 1`): **6/6 `rc=0`** with exact IronTLA == Java TLC parity (`MC_core` `6`/`5`, `MC_hunt_pwrite_enospc` `8`/`6`, `MC_hunt_ctmp_oom` `8`/`6`, `MC_hunt_rehash_loop` `8`/`6`, `MC_hunt_compact_ovf` `8`/`6`, `MC_hunt_batch_full` `8`/`6`).
+  - Full suite: `make check-version` (`v1.0.1`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make test-gpu-corpus` (25/25), `tests/verify.sh` (12/12 golden), `tests/test_stability.sh` (19/19), `make all-targets` (8/8), `make gpu`, `make gpu-linux` (2/2), and `Grid100M_set` (`--aot-cpu -workers 6 -deadlock`, **`977 ms`**, exact `299,350,001` gen / `100,000,000` dist / depth `1,398`, `rc=0`).
 
 ## `v1.0.0` — First Stable Release (December 17, 2026)
 
