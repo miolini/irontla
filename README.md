@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v1.0.4-0ea5e9?style=flat-square" alt="Version v1.0.4" />
+  <img src="https://img.shields.io/badge/version-v1.0.5-0ea5e9?style=flat-square" alt="Version v1.0.5" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -92,7 +92,7 @@ Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &b
 ## Features
 
 - **Autonomous, Zero-Flag Execution** — Probes host CPU cores, RAM, free disk, and GPU at startup. Automatically promotes large specs to native CPU AOT or MLIR GPU, reserves 25% RAM for the OS, and spills/compresses frontiers to disk when needed.
-- **Native CPU AOT & 100B+ Scale** — Compiles TLA+ specs directly to native machine code (`build/aot_runtime.o` + piped `opt -O2 | llc -O2`) with 1-bit/state dense bitmaps, `--compact` (16/24/32-bit), portable collision-free `--fp128`, parallel `Init`, TLC-formatted violating-state output, and 2-level LSM (`L0`+`L1` + `F_NOCACHE`) SSD disk-dedup.
+- **Native CPU AOT & 100B+ Scale:** Compiles TLA+ specs directly to native machine code (embedded `aot_runtime.o` + piped `opt -O2 | llc -O2`) with 1-bit/state dense bitmaps, `--compact` (16/24/32-bit), portable collision-free `--fp128`, parallel `Init`, TLC-formatted violating-state output, and 2-level LSM (`L0`+`L1` + `F_NOCACHE`) SSD disk-dedup.
 - **Portable MLIR GPU Backend** — Lowers flat-state and packed-state specs to MLIR `gpu` dialect targeting **Vulkan / Metal (MoltenVK)**, **NVIDIA CUDA (`nvptx`)**, and **AMD ROCm (`rocdl`)**, with hybrid GPU-BFS + CPU Tarjan SCC liveness and `--gpu-report --json` diagnostics.
 - **SIMD Everywhere (`arm64` NEON, `x86-64` runtime `cpuid` dispatch v1/v2/v3, `riscv64` RVV):** 32-way AVX2 SwissTable and 256-bit `rt_memcpy`/`rt_memset`/`rt_memcmp`/`rt_strlen` on `x86-64-v3`, SSE4.2/POPCNT on `x86-64-v2`, SSE2 on baseline `x86-64`, `alwaysinline` `pause` spin-waits, and 64B cache-line alignment.
 - **Complete Drop-In TLA+ Toolchain** — Includes `tlc2.TLC`, `sany`, `pcal` (PlusCal P & C syntax), `tlatex`, interactive `repl`, `CommunityModules`, Tarjan SCC liveness/fairness (`WF`/`SF`), and a native CDCL(T) Apalache-compatible `--smt` bounded model checker.

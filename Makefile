@@ -119,7 +119,18 @@ T_PREFIX   := $(BUILD_DIR)/$(TARGET)
 
 .PHONY: all clean test-runtime verify-ir check-nostd all-targets gpu
 
-all: $(TARGET_BIN) $(BUILD_DIR)/aot_runtime.bc $(BUILD_DIR)/aot_runtime.o
+all: $(TARGET_BIN)
+
+$(T_PREFIX)_aot_rt.bc: $(SYS_SRC) runtime/mem.ll runtime/io.ll runtime/aot_bfs_runtime.ll
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_LINK) $(SYS_SRC) runtime/mem.ll runtime/io.ll runtime/aot_bfs_runtime.ll -o $@
+
+$(T_PREFIX)_aot_rt.o: $(T_PREFIX)_aot_rt.bc
+	$(OPT) --disable-simplify-libcalls -passes='default<O3>' $< -o $(T_PREFIX)_aot_rt.opt.bc
+	$(LLC) $(LLC_FLAGS) $(T_PREFIX)_aot_rt.opt.bc -o $@
+
+$(T_PREFIX)_aot_rt_embed.ll: $(T_PREFIX)_aot_rt.o scripts/bin2ll.sh
+	sh scripts/bin2ll.sh $< $@
 
 $(BUILD_DIR)/aot_runtime.bc: $(SYS_SRC) runtime/mem.ll runtime/io.ll runtime/aot_bfs_runtime.ll
 	@mkdir -p $(BUILD_DIR)
@@ -139,9 +150,9 @@ $(BUILD_DIR)/src/%.o: src/%.ll
 	$(CLANG) $(LLVM_FLAGS) -c $< -o $@
 
 # Whole-program LLVM IR LTO build for $(TARGET_BIN)
-$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS)
+$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll
 	@mkdir -p $(BUILD_DIR)
-	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) -o $@
+	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll -o $@
 
 $(T_PREFIX).opt.bc: $(T_PREFIX).bc
 	$(OPT) $(OPT_FLAGS) $< -o $@

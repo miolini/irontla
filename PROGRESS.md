@@ -1,6 +1,14 @@
 # IronTLA Progress
 
-Current version: `v1.0.4` (updated December 18, 2026).
+Current version: `v1.0.5` (updated December 18, 2026).
+
+## `v1.0.5` - Embedded Per-Target `aot_runtime.o` Inside `irontla` (December 18, 2026)
+
+Embedded each target's pre-compiled `aot_runtime.o` (~89 KB) directly inside the `irontla` binary using [scripts/bin2ll.sh](file:///Users/mio/work/irontla/scripts/bin2ll.sh) and [Makefile](file:///Users/mio/work/irontla/Makefile) (plus [runtime/aot_rt_stub.ll](file:///Users/mio/work/irontla/runtime/aot_rt_stub.ll) for standalone `.github/workflows/ci.yml` builds). Updated [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll) (`@ac_ensure_aot_rt`) to extract and cache it at `/tmp/irontla_rt_<hash>.o` instead of requiring `build/aot_runtime.o`, and fixed the Linux AOT linker entry point from `-e start` to `-e _start`. Separate `aot_runtime` release assets are no longer needed.
+
+- **Verification:**
+  - `make check-version` (`v1.0.5`), `make verify-ir`, `make all-targets` (8/8), `make gpu`, `make gpu-linux`, and `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`).
+  - Ran `build/irontla --aot-cpu -workers 2 -deadlock` from `/tmp` on `tests/gpu_corpus/HashDedup.tla` (outside the repo, with no `build/aot_runtime.o` visible): extracted `/tmp/irontla_rt_02e2bee50f897f02.o` (`89K`) and passed (`1281 states generated, 256 distinct states`, `8ms`, `rc=0`).
 
 ## `v1.0.4` - Automatic Runtime `cpuid` Multi-Tier Dispatch (`v1` / `v2` / `v3`) on `x86_64` (December 18, 2026)
 

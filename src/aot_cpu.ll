@@ -106,6 +106,8 @@
 }
 
 ; External runtime & IronTLA functions
+@g_aot_rt_len  = external constant i64
+@g_aot_rt_data = external constant [0 x i8]
 declare void @io_write_cstr(i32, ptr)
 declare void @io_write_i64(i32, i64)
 declare void @io_write_nl(i32)
@@ -8440,12 +8442,59 @@ entry:
 @.s_fl_ckp   = private unnamed_addr constant [17 x i8] c"--checkpoint-dir\00"
 @.s_fl_rcv   = private unnamed_addr constant [14 x i8] c"--recover-dir\00"
 
-; Fast separate-compilation AOT pipeline: pre-compiled build/aot_runtime.o (O3) + piped spec opt -O2 | llc -O2
+; Fast separate-compilation AOT pipeline: embedded aot_runtime.o (O3) + piped spec opt -O2 | llc -O2
+@.s_rt_pfx = private unnamed_addr constant [17 x i8] c"/tmp/irontla_rt_\00"
+@.s_rt_ext = private unnamed_addr constant [3 x i8]  c".o\00"
+@.s_rt_fb  = private unnamed_addr constant [20 x i8] c"build/aot_runtime.o\00"
 @.s_cmd1 = private unnamed_addr constant [65 x i8]  c"PATH=/opt/homebrew/opt/llvm/bin:$PATH opt -passes='default<O2>' \00"
 @.s_cmd2 = private unnamed_addr constant [102 x i8] c" | PATH=/opt/homebrew/opt/llvm/bin:$PATH llc -O2 -mcpu=native -filetype=obj -relocation-model=pic -o \00"
 @.s_cmd9 = private unnamed_addr constant [11 x i8]  c".o && { O=\00"
 @.s_cmd10= private unnamed_addr constant [7 x i8]   c".o; B=\00"
-@.s_cmd11= private unnamed_addr constant [299 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 build/aot_runtime.o -o \22$B\22; else ld.lld -e start \22$O\22 build/aot_runtime.o -o \22$B\22 || clang -nostdlib -static -e start \22$O\22 build/aot_runtime.o -o \22$B\22 || ld -e start \22$O\22 build/aot_runtime.o -o \22$B\22; fi; } 2>/dev/null\00"
+@.s_cmd10b= private unnamed_addr constant [5 x i8]  c"; R=\00"
+@.s_cmd11= private unnamed_addr constant [242 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 \22$R\22 -o \22$B\22; else ld.lld -e _start \22$O\22 \22$R\22 -o \22$B\22 || clang -nostdlib -static -e _start \22$O\22 \22$R\22 -o \22$B\22 || ld -e _start \22$O\22 \22$R\22 -o \22$B\22; fi; } 2>/dev/null\00"
+
+define internal i64 @ac_ensure_aot_rt(ptr %out_path) {
+entry:
+  %rt_len = load i64, ptr @g_aot_rt_len, align 8
+  %has_rt = icmp sgt i64 %rt_len, 0
+  br i1 %has_rt, label %mk_path, label %use_fb
+mk_path:
+  %rt_h = call i64 @ac_fnv1a_bytes(ptr @g_aot_rt_data, i64 %rt_len)
+  call ptr @rt_memcpy(ptr %out_path, ptr @.s_rt_pfx, i64 16)
+  %hp = getelementptr inbounds i8, ptr %out_path, i64 16
+  call void @ac_fmt_hex64(ptr %hp, i64 %rt_h)
+  %ep = getelementptr inbounds i8, ptr %out_path, i64 32
+  call ptr @rt_memcpy(ptr %ep, ptr @.s_rt_ext, i64 3)
+  %cfd = call i32 @sys_open(ptr %out_path, i32 0, i32 0)
+  %hit = icmp sge i32 %cfd, 0
+  br i1 %hit, label %cache_hit, label %write_rt
+cache_hit:
+  call i32 @sys_close(i32 %cfd)
+  ret i64 34
+write_rt:
+  %wfd = call i32 @sys_open(ptr %out_path, i32 1537, i32 420)
+  %wok = icmp sge i32 %wfd, 0
+  br i1 %wok, label %wloop, label %use_fb
+wloop:
+  %off = phi i64 [ 0, %write_rt ], [ %off1, %wcont ]
+  %rem = sub i64 %rt_len, %off
+  %done = icmp sle i64 %rem, 0
+  br i1 %done, label %wdone, label %wstep
+wstep:
+  %src = getelementptr inbounds i8, ptr @g_aot_rt_data, i64 %off
+  %nw = call i64 @sys_write(i32 %wfd, ptr %src, i64 %rem)
+  %good = icmp sgt i64 %nw, 0
+  br i1 %good, label %wcont, label %wdone
+wcont:
+  %off1 = add i64 %off, %nw
+  br label %wloop
+wdone:
+  call i32 @sys_close(i32 %wfd)
+  ret i64 34
+use_fb:
+  call ptr @rt_memcpy(ptr %out_path, ptr @.s_rt_fb, i64 20)
+  ret i64 19
+}
 
 define internal i64 @ac_fnv1a_bytes(ptr %data, i64 %len) {
 entry:
@@ -8595,6 +8644,9 @@ cache_hit:
   br label %run_bin
 
 do_compile:
+  ; Extract embedded aot_runtime.o to /tmp/irontla_rt_<hash>.o (cached across runs)
+  %rt_path = alloca [64 x i8], align 1
+  %rt_plen = call i64 @ac_ensure_aot_rt(ptr %rt_path)
   ; Build shell compile command in %Buf
   %cbuf = alloca %Buf, align 8
   call i32 @buf_init(ptr %cbuf, i64 1024)
@@ -8606,7 +8658,9 @@ do_compile:
   call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 6)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %binp, i64 37)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 299) ; includes NUL
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10b, i64 4)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %rt_path, i64 %rt_plen)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 242) ; includes NUL
 
   %cmd_p = load ptr, ptr %cbuf, align 8
   %envp = call ptr @sys_get_envp()
