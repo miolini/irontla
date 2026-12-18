@@ -3158,6 +3158,17 @@ mode_leadsto:
   %lt_q_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 6
   %lt_p = load ptr, ptr %lt_p_p, align 8
   %lt_q = load ptr, ptr %lt_q_p, align 8
+  %lt_pk = load i32, ptr %lt_p, align 4
+  %lt_pb = icmp eq i32 %lt_pk, 2
+  br i1 %lt_pb, label %lt_chk_false, label %lt_go
+
+lt_chk_false:
+  %lt_pvp = getelementptr inbounds %AstNode, ptr %lt_p, i32 0, i32 4
+  %lt_pv = load i64, ptr %lt_pvp, align 8
+  %lt_is_f = icmp eq i64 %lt_pv, 0
+  br i1 %lt_is_f, label %q_iter_next, label %lt_go
+
+lt_go:
   br label %eval_pred_masks
 
 chk_temp:
@@ -3445,10 +3456,10 @@ mode_ev_plain:
   br label %eval_pred_masks
 
 eval_pred_masks:
-  %lmode = phi i32 [ 2, %mode_leadsto ], [ 2, %mode_box_leadsto ], [ 2, %mode_box_impl_dia ], [ 1, %mode_ae_plain ], [ 10, %mode_ae_nested ], [ 10, %mode_conj_ae ], [ 5, %mode_ae_act ], [ 4, %mode_ea_state ], [ 6, %mode_ea_act ], [ 3, %mode_ev_plain ], [ 9, %mode_ev_nested ], [ 3, %m9_phase2 ], [ 7, %mode_impl ], [ 8, %mode_box_impl ], [ 11, %mode_p_imp_dia ], [ 12, %mode_box_impl_box ], [ 13, %mode_p_imp_box ], [ 14, %mode_box_imp_dia ], [ 15, %mode_box_impl_ea ], [ %pf_m, %mode_prop_fair ], [ 18, %mode_or_ae_act ], [ 19, %mode_p_imp_ea ]
-  %pred_p = phi ptr [ %lt_p, %mode_leadsto ], [ %blt_P, %mode_box_leadsto ], [ %bi_P, %mode_box_impl_dia ], [ %ae_p, %mode_ae_plain ], [ %aen_P, %mode_ae_nested ], [ %ca_P, %mode_conj_ae ], [ %ae_p, %mode_ae_act ], [ %ea_p, %mode_ea_state ], [ %ea_p, %mode_ea_act ], [ %c0, %mode_ev_plain ], [ %evn_P, %mode_ev_nested ], [ %pred_p, %m9_phase2 ], [ %im_P, %mode_impl ], [ %bi_P, %mode_box_impl ], [ %im_l, %mode_p_imp_dia ], [ %bi_P, %mode_box_impl_box ], [ %im_l, %mode_p_imp_box ], [ %im_lp_box, %mode_box_imp_dia ], [ %bi_P, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ %oa_P, %mode_or_ae_act ], [ %im_l, %mode_p_imp_ea ]
-  %pred_q = phi ptr [ %lt_q, %mode_leadsto ], [ %blt_Q, %mode_box_leadsto ], [ %bi_dia_q, %mode_box_impl_dia ], [ null, %mode_ae_plain ], [ %aen_Q, %mode_ae_nested ], [ %ca_Q, %mode_conj_ae ], [ null, %mode_ae_act ], [ null, %mode_ea_state ], [ null, %mode_ea_act ], [ null, %mode_ev_plain ], [ %evn_Q, %mode_ev_nested ], [ null, %m9_phase2 ], [ %im_Q, %mode_impl ], [ %bi_Q, %mode_box_impl ], [ %im_rq_dia, %mode_p_imp_dia ], [ %bi_box_q, %mode_box_impl_box ], [ %im_rq_box, %mode_p_imp_box ], [ %im_rq_dia, %mode_box_imp_dia ], [ %bi_ea_q, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ %oa_A, %mode_or_ae_act ], [ %im_rq_ea, %mode_p_imp_ea ]
-  %pred_r = phi ptr [ null, %mode_leadsto ], [ null, %mode_box_leadsto ], [ null, %mode_box_impl_dia ], [ null, %mode_ae_plain ], [ null, %mode_ae_nested ], [ null, %mode_conj_ae ], [ null, %mode_ae_act ], [ null, %mode_ea_state ], [ null, %mode_ea_act ], [ null, %mode_ev_plain ], [ null, %mode_ev_nested ], [ null, %m9_phase2 ], [ null, %mode_impl ], [ %bi_R, %mode_box_impl ], [ null, %mode_p_imp_dia ], [ null, %mode_box_impl_box ], [ null, %mode_p_imp_box ], [ null, %mode_box_imp_dia ], [ null, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ null, %mode_or_ae_act ], [ null, %mode_p_imp_ea ]
+  %lmode = phi i32 [ 2, %lt_go ], [ 2, %mode_box_leadsto ], [ 2, %mode_box_impl_dia ], [ 1, %mode_ae_plain ], [ 10, %mode_ae_nested ], [ 10, %mode_conj_ae ], [ 5, %mode_ae_act ], [ 4, %mode_ea_state ], [ 6, %mode_ea_act ], [ 3, %mode_ev_plain ], [ 9, %mode_ev_nested ], [ 3, %m9_phase2 ], [ 7, %mode_impl ], [ 8, %mode_box_impl ], [ 11, %mode_p_imp_dia ], [ 12, %mode_box_impl_box ], [ 13, %mode_p_imp_box ], [ 14, %mode_box_imp_dia ], [ 15, %mode_box_impl_ea ], [ %pf_m, %mode_prop_fair ], [ 18, %mode_or_ae_act ], [ 19, %mode_p_imp_ea ]
+  %pred_p = phi ptr [ %lt_p, %lt_go ], [ %blt_P, %mode_box_leadsto ], [ %bi_P, %mode_box_impl_dia ], [ %ae_p, %mode_ae_plain ], [ %aen_P, %mode_ae_nested ], [ %ca_P, %mode_conj_ae ], [ %ae_p, %mode_ae_act ], [ %ea_p, %mode_ea_state ], [ %ea_p, %mode_ea_act ], [ %c0, %mode_ev_plain ], [ %evn_P, %mode_ev_nested ], [ %pred_p, %m9_phase2 ], [ %im_P, %mode_impl ], [ %bi_P, %mode_box_impl ], [ %im_l, %mode_p_imp_dia ], [ %bi_P, %mode_box_impl_box ], [ %im_l, %mode_p_imp_box ], [ %im_lp_box, %mode_box_imp_dia ], [ %bi_P, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ %oa_P, %mode_or_ae_act ], [ %im_l, %mode_p_imp_ea ]
+  %pred_q = phi ptr [ %lt_q, %lt_go ], [ %blt_Q, %mode_box_leadsto ], [ %bi_dia_q, %mode_box_impl_dia ], [ null, %mode_ae_plain ], [ %aen_Q, %mode_ae_nested ], [ %ca_Q, %mode_conj_ae ], [ null, %mode_ae_act ], [ null, %mode_ea_state ], [ null, %mode_ea_act ], [ null, %mode_ev_plain ], [ %evn_Q, %mode_ev_nested ], [ null, %m9_phase2 ], [ %im_Q, %mode_impl ], [ %bi_Q, %mode_box_impl ], [ %im_rq_dia, %mode_p_imp_dia ], [ %bi_box_q, %mode_box_impl_box ], [ %im_rq_box, %mode_p_imp_box ], [ %im_rq_dia, %mode_box_imp_dia ], [ %bi_ea_q, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ %oa_A, %mode_or_ae_act ], [ %im_rq_ea, %mode_p_imp_ea ]
+  %pred_r = phi ptr [ null, %lt_go ], [ null, %mode_box_leadsto ], [ null, %mode_box_impl_dia ], [ null, %mode_ae_plain ], [ null, %mode_ae_nested ], [ null, %mode_conj_ae ], [ null, %mode_ae_act ], [ null, %mode_ea_state ], [ null, %mode_ea_act ], [ null, %mode_ev_plain ], [ null, %mode_ev_nested ], [ null, %m9_phase2 ], [ null, %mode_impl ], [ %bi_R, %mode_box_impl ], [ null, %mode_p_imp_dia ], [ null, %mode_box_impl_box ], [ null, %mode_p_imp_box ], [ null, %mode_box_imp_dia ], [ null, %mode_box_impl_ea ], [ null, %mode_prop_fair ], [ null, %mode_or_ae_act ], [ null, %mode_p_imp_ea ]
 
   ; Reject unsupported nested temporal operators inside leaf state predicates!
   %chk_pt = call i1 @checker_has_temporal(ptr %mod, ptr %pred_p, i32 0)
