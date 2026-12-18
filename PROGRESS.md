@@ -1,6 +1,26 @@
 # IronTLA Progress
 
-Current version: `v1.0.1` (updated December 17, 2026).
+Current version: `v1.0.2` (updated December 17, 2026).
+
+## `v1.0.2` — Fix 5 Round 8 GPU Runtime/Vulkan Loader Bugs + 5 Bonus Findings (December 17, 2026)
+
+Validated and fixed all 5 real bugs + 5 bonus findings from Round 8 Specular Lite (`GpuRuntimeLoader.tla`) in 100% pure LLVM IR:
+
+1. **H1 (`vk_null_fp`) — Null-guarded Vulkan instance loading & all 46 trampolines ([gpu/gpu_vk_loader.ll](file:///Users/mio/work/irontla/gpu/gpu_vk_loader.ll)):** Changed `@gpu_vk_load_instance` to return `i1` via `@vk_load_sym` across all 46 symbols; `@vkCreateInstance` now guards `%fp`, rolls back with `vkDestroyInstance` and clears `*pInstance` on missing symbols returning `-3`; all 46 wrapper trampolines now guard `icmp ne ptr %fp, null` before `tail call`.
+2. **H2 (`vk_dl_leak`) — Closed leaked `dlopen` handles, tried fallback libraries, and prevented stale globals ([gpu/gpu_vk_loader.ll](file:///Users/mio/work/irontla/gpu/gpu_vk_loader.ll)):** Added `@vk_try_lib` calling `@sys_dlclose` on missing `vkGetInstanceProcAddr` or `vkCreateInstance`, writing globals only on full success, and continuing to remaining OS candidate libraries.
+3. **H3 (`alloc_overflow`) — Overflow guards in `@g_malloc`, `@g_calloc`, and `@read_entire_file` ([gpu/gpu_runtime.ll](file:///Users/mio/work/irontla/gpu/gpu_runtime.ll), [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll)):** `@g_malloc` rejects `n > 9223372036854759424`; `@g_calloc` uses `@llvm.umul.with.overflow.i64`; `@read_entire_file` bounds `sz < 9223372036854759424` before `sz + 1`.
+4. **H4 (`cache_trunc`) — Checked write/close/rename errors and `.tmp` cleanup ([gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll), [gpu/gpu_runtime.ll](file:///Users/mio/work/irontla/gpu/gpu_runtime.ll)):** `save_vkc5` checks `@g_fwrite == ssz`, `@g_fclose == 0`, and `@g_rename == 0`, unlinking `.vkc.tmp` on any failure; `wr_out` propagates write/close errors via `cleanup` exit code; `@g_fread`/`@g_fwrite` guard `f == null`, check `sz * cnt` overflow, and retry `-EINTR` (`-4`); `@g_fputs`/`@g_fputc` return `-1` (`EOF`) on short writes.
+5. **H5 (`wintemp_oob`) — Fixed Windows `@sys_temp_dir` `GetTempPathA` length check ([runtime/sys_arm64_windows.ll](file:///Users/mio/work/irontla/runtime/sys_arm64_windows.ll), [runtime/sys_x86_64_windows.ll](file:///Users/mio/work/irontla/runtime/sys_x86_64_windows.ll)):** Added `icmp ult i32 %n, %c32` alongside `icmp ugt i32 %n, 0` so `n >= cap` falls back cleanly instead of reading/writing `buf[n - 1]` out of bounds.
+6. **Bonus B1–B5 ([gpu/gpu_runtime.ll](file:///Users/mio/work/irontla/gpu/gpu_runtime.ll), [gpu/gpu_vk_loader.ll](file:///Users/mio/work/irontla/gpu/gpu_vk_loader.ll)):**
+   - **B1 (`@gs_quoted`):** Escapes `"`, `\`, `$`, `` ` `` on POSIX targets (`sys_os_id() != 3`).
+   - **B2 (`@g_fopen`):** Supports `"r+"` (`O_RDWR`) and rejects unknown modes with `null`.
+   - **B3 (`@g_cache_dir`, `@gpu_vk_available`):** Uses `load atomic ... acquire` / `store atomic ... release` on init flags.
+   - **B4 (`@g_strtol`):** Uses overflow intrinsics, clamps to `INT64_MAX`/`INT64_MIN`, and leaves `*endp = s` on sign-only input without digits.
+   - **B5 (`@g_fseek`/`@g_ftell`/`@g_rewind`):** Guards `f == null`.
+
+- **Verification:**
+  - `make check-version` (`v1.0.2`), `make verify-ir` (31/31), `make`, `make test-runtime`, `make gpu`, `make all-targets` (8/8), and `make test-gpu-corpus` (25/25 GPU==CPU).
+  - Updated `GpuRuntimeLoader.tla` (deadlock checking enabled, `-workers 1`): **6/6 `rc=0`** with exact IronTLA == Java TLC parity (`164` generated / `55` distinct on every config).
 
 ## `v1.0.1` — Fix 5 Round 7 AOT Rehash/Flush & Batch Orbit Insert Bugs + 2 Bonus Fixes (December 17, 2026)
 

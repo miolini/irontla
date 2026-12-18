@@ -404,7 +404,9 @@ seek:
   br i1 %sok, label %tell, label %fail_c
 tell:
   %sz = call i64 @g_ftell(ptr %f)
-  %szok = icmp sge i64 %sz, 0
+  %sz_ge = icmp sge i64 %sz, 0
+  %sz_lt = icmp slt i64 %sz, 9223372036854759424
+  %szok = and i1 %sz_ge, %sz_lt
   br i1 %szok, label %alloc, label %fail_c
 alloc:
   call void @g_rewind(ptr %f)
@@ -1599,9 +1601,18 @@ save_vkc4:
   %cf_ok = icmp ne ptr %cf, null
   br i1 %cf_ok, label %save_vkc5, label %save_vkc_free
 save_vkc5:
-  call i64 @g_fwrite(ptr %sbuf, i64 1, i64 %ssz, ptr %cf)
-  call i32 @g_fclose(ptr %cf)
-  call i32 @g_rename(ptr %vkc_tmp, ptr %vkc_path)
+  %nw = call i64 @g_fwrite(ptr %sbuf, i64 1, i64 %ssz, ptr %cf)
+  %cr = call i32 @g_fclose(ptr %cf)
+  %w_ok = icmp eq i64 %nw, %ssz
+  %c_ok = icmp eq i32 %cr, 0
+  %wc_ok = and i1 %w_ok, %c_ok
+  br i1 %wc_ok, label %save_vkc_ren, label %save_vkc_unlk
+save_vkc_ren:
+  %rr = call i32 @g_rename(ptr %vkc_tmp, ptr %vkc_path)
+  %r_ok = icmp eq i32 %rr, 0
+  br i1 %r_ok, label %save_vkc_free, label %save_vkc_unlk
+save_vkc_unlk:
+  call i32 @g_unlink(ptr %vkc_tmp)
   br label %save_vkc_free
 save_vkc_free:
   call void @g_free(ptr %sbuf)
@@ -2856,11 +2867,16 @@ record_cmd:
   %fok = icmp ne ptr %fp, null
   br i1 %fok, label %wr_out, label %cleanup
 wr_out:
-  call i64 @g_fwrite(ptr %m3, i64 4, i64 %nvars1, ptr %fp)
-  call i32 @g_fclose(ptr %fp)
+  %nw = call i64 @g_fwrite(ptr %m3, i64 4, i64 %nvars1, ptr %fp)
+  %cr = call i32 @g_fclose(ptr %fp)
+  %w_ok = icmp eq i64 %nw, %nvars1
+  %c_ok = icmp eq i32 %cr, 0
+  %wc_ok = and i1 %w_ok, %c_ok
+  %w_rc = select i1 %wc_ok, i32 0, i32 1
   br label %cleanup
 
 cleanup:
+  %rc = phi i32 [ 1, %record_cmd ], [ %w_rc, %wr_out ]
   call void @vkDestroyCommandPool(ptr %dev, ptr %cpool, ptr null)
   call void @vkDestroyDescriptorPool(ptr %dev, ptr %dpool, ptr null)
   call void @vkDestroyPipeline(ptr %dev, ptr %pipe, ptr null)
@@ -2873,7 +2889,7 @@ cleanup:
   call void @destroy_buf(ptr %dev, ptr %b_cnf)
   call void @vkDestroyDevice(ptr %dev, ptr null)
   call void @vkDestroyInstance(ptr %inst, ptr null)
-  ret i32 0
+  ret i32 %rc
 }
 
 ; -----------------------------------------------------------------------------

@@ -673,7 +673,9 @@ define ptr @sys_temp_dir(ptr %buf, i64 %cap) {
 entry:
   %c32 = trunc i64 %cap to i32
   %n = call i32 @GetTempPathA(i32 %c32, ptr %buf)
-  %ok = icmp ugt i32 %n, 0
+  %ok1 = icmp ugt i32 %n, 0
+  %ok2 = icmp ult i32 %n, %c32
+  %ok = and i1 %ok1, %ok2
   br i1 %ok, label %strip, label %fb
 strip:
   %n64 = zext i32 %n to i64

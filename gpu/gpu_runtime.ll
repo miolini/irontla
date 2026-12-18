@@ -30,6 +30,8 @@ declare void @io_write_str(i32, ptr, i64)
 declare void @io_write_cstr(i32, ptr)
 declare void @io_flush(i32)
 declare void @io_flush_all()
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 
 %GStr = type { ptr, i64, i64 }
 
@@ -42,7 +44,7 @@ declare void @io_flush_all()
 
 define ptr @g_cache_dir() {
 entry:
-  %done = load i32, ptr @g_cache_dir_init, align 4
+  %done = load atomic i32, ptr @g_cache_dir_init acquire, align 4
   %is_done = icmp ne i32 %done, 0
   br i1 %is_done, label %ret_buf, label %init
 init:
@@ -53,7 +55,7 @@ init:
   call void @gs_cstr(ptr %gs, ptr %td)
   call void @gs_str(ptr %gs, ptr @.gr_s_cdir_sfx, i64 18)
   call void @gs_end(ptr %gs)
-  store i32 1, ptr @g_cache_dir_init, align 4
+  store atomic i32 1, ptr @g_cache_dir_init release, align 4
   br label %ret_buf
 ret_buf:
   ret ptr @g_cache_dir_buf
@@ -64,6 +66,9 @@ ret_buf:
 ; -----------------------------------------------------------------------------
 define ptr @g_malloc(i64 %n) {
 entry:
+  %bad = icmp ugt i64 %n, 9223372036854759424
+  br i1 %bad, label %fail, label %do_alloc
+do_alloc:
   %tot0 = add i64 %n, 16
   %tot1 = add i64 %tot0, 16383
   %aligned = and i64 %tot1, -16384
@@ -80,10 +85,16 @@ fail:
 
 define ptr @g_calloc(i64 %cnt, i64 %sz) {
 entry:
-  %n = mul i64 %cnt, %sz
+  %mr = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %cnt, i64 %sz)
+  %ov = extractvalue { i64, i1 } %mr, 1
+  br i1 %ov, label %fail, label %ok
+ok:
+  %n = extractvalue { i64, i1 } %mr, 0
   ; sys_mmap returns zero-initialized pages on all targets
   %p = call ptr @g_malloc(i64 %n)
   ret ptr %p
+fail:
+  ret ptr null
 }
 
 define void @g_free(ptr %p) {
@@ -322,6 +333,8 @@ sign:
 digits:
   %j = phi i64 [ %j0, %sign ], [ %j1, %acc ]
   %val = phi i64 [ 0, %sign ], [ %val1, %acc ]
+  %any = phi i1 [ false, %sign ], [ true, %acc ]
+  %ovf = phi i1 [ false, %sign ], [ %ovf1, %acc ]
   %dp = getelementptr inbounds i8, ptr %s, i64 %j
   %dc = load i8, ptr %dp, align 1
   %ge0 = icmp uge i8 %dc, 48
@@ -355,19 +368,31 @@ chk_b:
   %ok_d = icmp slt i64 %dv, %b
   br i1 %ok_d, label %acc, label %done
 acc:
-  %vm = mul i64 %val, %b
-  %val1 = add i64 %vm, %dv
+  %mr = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %val, i64 %b)
+  %vm = extractvalue { i64, i1 } %mr, 0
+  %m_ov = extractvalue { i64, i1 } %mr, 1
+  %ar = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %vm, i64 %dv)
+  %val1 = extractvalue { i64, i1 } %ar, 0
+  %a_ov = extractvalue { i64, i1 } %ar, 1
+  %ovf_step = or i1 %m_ov, %a_ov
+  %ovf1 = or i1 %ovf, %ovf_step
   %j1 = add i64 %j, 1
   br label %digits
 done:
   %has_ep = icmp ne ptr %endp, null
   br i1 %has_ep, label %set_ep, label %ret_v
 set_ep:
-  store ptr %dp, ptr %endp, align 8
+  %ep_val = select i1 %any, ptr %dp, ptr %s
+  store ptr %ep_val, ptr %endp, align 8
   br label %ret_v
 ret_v:
+  %max_abs = select i1 %is_neg, i64 -9223372036854775808, i64 9223372036854775807
+  %gt_max = icmp ugt i64 %val, %max_abs
+  %is_ovf = or i1 %ovf, %gt_max
   %nval = sub i64 0, %val
-  %res = select i1 %is_neg, i64 %nval, i64 %val
+  %norm = select i1 %is_neg, i64 %nval, i64 %val
+  %clamp = select i1 %is_neg, i64 -9223372036854775808, i64 9223372036854775807
+  %res = select i1 %is_ovf, i64 %clamp, i64 %norm
   ret i64 %res
 }
 
@@ -384,8 +409,21 @@ define ptr @g_fopen(ptr %path, ptr %mode) {
 entry:
   %m0 = load i8, ptr %mode, align 1
   %is_w = icmp eq i8 %m0, 119
-  ; O_RDONLY = 0; O_WRONLY|O_CREAT|O_TRUNC = 1|512|1024 = 1537
-  %fl = select i1 %is_w, i32 1537, i32 0
+  br i1 %is_w, label %open_w, label %chk_r
+open_w:
+  ; O_WRONLY|O_CREAT|O_TRUNC = 1|512|1024 = 1537
+  br label %do_open
+chk_r:
+  %is_r = icmp eq i8 %m0, 114
+  br i1 %is_r, label %open_r, label %fail
+open_r:
+  %p1 = getelementptr inbounds i8, ptr %mode, i64 1
+  %m1 = load i8, ptr %p1, align 1
+  %is_plus = icmp eq i8 %m1, 43
+  %fl_r = select i1 %is_plus, i32 2, i32 0
+  br label %do_open
+do_open:
+  %fl = phi i32 [ 1537, %open_w ], [ %fl_r, %open_r ]
   %fd = call i32 @sys_open(ptr %path, i32 %fl, i32 420)
   %ok = icmp sge i32 %fd, 0
   br i1 %ok, label %good, label %fail
@@ -414,6 +452,9 @@ ok:
 
 define i32 @g_fseek(ptr %f, i64 %off, i32 %whence) {
 entry:
+  %is_null = icmp eq ptr %f, null
+  br i1 %is_null, label %fail, label %do_seek
+do_seek:
   %enc = ptrtoint ptr %f to i64
   %fd64 = sub i64 %enc, 1
   %fd = trunc i64 %fd64 to i32
@@ -421,31 +462,49 @@ entry:
   %ok = icmp sge i64 %r, 0
   %rc = select i1 %ok, i32 0, i32 -1
   ret i32 %rc
+fail:
+  ret i32 -1
 }
 
 define i64 @g_ftell(ptr %f) {
 entry:
+  %is_null = icmp eq ptr %f, null
+  br i1 %is_null, label %fail, label %do_tell
+do_tell:
   %enc = ptrtoint ptr %f to i64
   %fd64 = sub i64 %enc, 1
   %fd = trunc i64 %fd64 to i32
   %r = call i64 @sys_lseek(i32 %fd, i64 0, i32 1)
   ret i64 %r
+fail:
+  ret i64 -1
 }
 
 define void @g_rewind(ptr %f) {
 entry:
+  %is_null = icmp eq ptr %f, null
+  br i1 %is_null, label %done, label %do_rew
+do_rew:
   %enc = ptrtoint ptr %f to i64
   %fd64 = sub i64 %enc, 1
   %fd = trunc i64 %fd64 to i32
   call i64 @sys_lseek(i32 %fd, i64 0, i32 0)
+  br label %done
+done:
   ret void
 }
 
 define i64 @g_fread(ptr %buf, i64 %sz, i64 %cnt, ptr %f) {
 entry:
-  %tot = mul i64 %sz, %cnt
+  %is_null = icmp eq ptr %f, null
+  br i1 %is_null, label %ret0, label %chk_mul
+chk_mul:
+  %mr = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %sz, i64 %cnt)
+  %ov = extractvalue { i64, i1 } %mr, 1
+  %tot = extractvalue { i64, i1 } %mr, 0
   %is0 = icmp eq i64 %tot, 0
-  br i1 %is0, label %ret0, label %start
+  %bad = or i1 %ov, %is0
+  br i1 %bad, label %ret0, label %start
 start:
   %enc = ptrtoint ptr %f to i64
   %fd64 = sub i64 %enc, 1
@@ -460,7 +519,10 @@ rd:
   %p = getelementptr inbounds i8, ptr %buf, i64 %got
   %n = call i64 @sys_read(i32 %fd, ptr %p, i64 %rem)
   %ok = icmp sgt i64 %n, 0
-  br i1 %ok, label %cont, label %fin
+  br i1 %ok, label %cont, label %chk_eintr
+chk_eintr:
+  %is_eintr = icmp eq i64 %n, -4
+  br i1 %is_eintr, label %rd, label %fin
 cont:
   %got1 = add i64 %got, %n
   br label %loop
@@ -473,9 +535,15 @@ ret0:
 
 define i64 @g_fwrite(ptr %buf, i64 %sz, i64 %cnt, ptr %f) {
 entry:
-  %tot = mul i64 %sz, %cnt
+  %is_null = icmp eq ptr %f, null
+  br i1 %is_null, label %ret0, label %chk_mul
+chk_mul:
+  %mr = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %sz, i64 %cnt)
+  %ov = extractvalue { i64, i1 } %mr, 1
+  %tot = extractvalue { i64, i1 } %mr, 0
   %is0 = icmp eq i64 %tot, 0
-  br i1 %is0, label %ret0, label %start
+  %bad = or i1 %ov, %is0
+  br i1 %bad, label %ret0, label %start
 start:
   %enc = ptrtoint ptr %f to i64
   %fd64 = sub i64 %enc, 1
@@ -490,7 +558,10 @@ wr:
   %p = getelementptr inbounds i8, ptr %buf, i64 %put
   %n = call i64 @sys_write(i32 %fd, ptr %p, i64 %rem)
   %ok = icmp sgt i64 %n, 0
-  br i1 %ok, label %cont, label %fin
+  br i1 %ok, label %cont, label %chk_eintr
+chk_eintr:
+  %is_eintr = icmp eq i64 %n, -4
+  br i1 %is_eintr, label %wr, label %fin
 cont:
   %put1 = add i64 %put, %n
   br label %loop
@@ -504,8 +575,10 @@ ret0:
 define i32 @g_fputs(ptr %s, ptr %f) {
 entry:
   %len = call i64 @rt_strlen(ptr %s)
-  call i64 @g_fwrite(ptr %s, i64 1, i64 %len, ptr %f)
-  ret i32 0
+  %nw = call i64 @g_fwrite(ptr %s, i64 1, i64 %len, ptr %f)
+  %ok = icmp eq i64 %nw, %len
+  %rc = select i1 %ok, i32 0, i32 -1
+  ret i32 %rc
 }
 
 define i32 @g_fputc(i32 %c, ptr %f) {
@@ -513,8 +586,10 @@ entry:
   %b = alloca i8, align 1
   %c8 = trunc i32 %c to i8
   store i8 %c8, ptr %b, align 1
-  call i64 @g_fwrite(ptr %b, i64 1, i64 1, ptr %f)
-  ret i32 %c
+  %nw = call i64 @g_fwrite(ptr %b, i64 1, i64 1, ptr %f)
+  %ok = icmp eq i64 %nw, 1
+  %rc = select i1 %ok, i32 %c, i32 -1
+  ret i32 %rc
 }
 
 define i32 @g_fflush(ptr %f) {
@@ -1038,8 +1113,38 @@ wr:
 
 define internal void @gs_quoted(ptr %gs, ptr %s) {
 entry:
+  %os = call i32 @sys_os_id()
+  %is_posix = icmp ne i32 %os, 3
   call void @gs_ch(ptr %gs, i8 34)
-  call void @gs_cstr(ptr %gs, ptr %s)
+  %is_null = icmp eq ptr %s, null
+  br i1 %is_null, label %close, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %p = getelementptr inbounds i8, ptr %s, i64 %i
+  %ch = load i8, ptr %p, align 1
+  %is0 = icmp eq i8 %ch, 0
+  br i1 %is0, label %close, label %chk_esc
+chk_esc:
+  br i1 %is_posix, label %chk_meta, label %emit
+chk_meta:
+  %is_q = icmp eq i8 %ch, 34
+  %is_bs = icmp eq i8 %ch, 92
+  %is_dl = icmp eq i8 %ch, 36
+  %is_bt = icmp eq i8 %ch, 96
+  %m1 = or i1 %is_q, %is_bs
+  %m2 = or i1 %is_dl, %is_bt
+  %need_esc = or i1 %m1, %m2
+  br i1 %need_esc, label %esc, label %emit
+esc:
+  call void @gs_ch(ptr %gs, i8 92)
+  br label %emit
+emit:
+  call void @gs_ch(ptr %gs, i8 %ch)
+  br label %next
+next:
+  %i1 = add i64 %i, 1
+  br label %loop
+close:
   call void @gs_ch(ptr %gs, i8 34)
   ret void
 }
