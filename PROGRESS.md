@@ -1,6 +1,15 @@
 # IronTLA Progress
 
-Current version: `v1.0.2` (updated December 17, 2026).
+Current version: `v1.0.3` (updated December 18, 2026).
+
+## `v1.0.3` - Baseline `x86-64` (SSE2) Support for All `x86_64` Builds (December 18, 2026)
+
+Lowered the default `x86_64` CPU target in [Makefile](file:///Users/mio/work/irontla/Makefile) and [.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml) from `x86-64-v3` (`+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe`) to baseline `x86-64` (SSE2), resolving [miolini/irontla#2](https://github.com/miolini/irontla/issues/2) (SIGILL on pre-AVX2 CPUs such as Intel Xeon E5530). Source builds can still opt into `X86_CPU=x86-64-v3` or `X86_CPU=native`.
+
+- **Verification:**
+  - `make check-version` (`v1.0.3`), `make TARGET=x86_64-darwin check-nostd`, `make TARGET=x86_64-linux check-nostd`, `make TARGET=x86_64-windows check-nostd`, `make build/irontla-gpu-runner-x86_64-linux`, `make`, and `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`).
+  - `llvm-objdump -d` confirmed `0` post-baseline x86-64 instructions across all 4 `x86_64` binaries (`irontla-x86_64-darwin`, `irontla-x86_64-linux`, `irontla-x86_64-windows.exe`, `irontla-gpu-runner-x86_64-linux`).
+  - `arch -x86_64 build/irontla-x86_64-darwin -version` printed `IronTLA 1.0.3 (TLC2 Version 2.19 compatible)`.
 
 ## `v1.0.2` — Fix 5 Round 8 GPU Runtime/Vulkan Loader Bugs + 5 Bonus Findings (December 17, 2026)
 

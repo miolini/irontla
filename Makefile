@@ -4,15 +4,16 @@
 #
 # Supported targets (TARGET=...):
 #   arm64-darwin     (default) -> build/irontla                   (Apple Silicon NEON)
-#   x86_64-darwin              -> build/irontla-x86_64-darwin     (x86-64-v3 AVX2/BMI2/POPCNT)
+#   x86_64-darwin              -> build/irontla-x86_64-darwin     (x86-64 baseline; override with X86_CPU=x86-64-v3)
 #   arm64-linux                -> build/irontla-arm64-linux       (static ELF, AArch64 NEON)
-#   x86_64-linux               -> build/irontla-x86_64-linux      (static ELF, x86-64-v3 AVX2/BMI2/POPCNT)
+#   x86_64-linux               -> build/irontla-x86_64-linux      (static ELF, x86-64 baseline; override with X86_CPU=x86-64-v3)
 #   riscv64-linux              -> build/irontla-riscv64-linux     (static ELF, RV64GC+Zba+Zbb+V)
 #   riscv64-linux-gc           -> build/irontla-riscv64-linux-gc  (static ELF, RV64GC+Zba+Zbb, no RVV)
-#   x86_64-windows             -> build/irontla-x86_64-windows.exe (PE32+ Win64, x86-64-v3, 0 CRT)
+#   x86_64-windows             -> build/irontla-x86_64-windows.exe (PE32+ Win64, x86-64 baseline, 0 CRT)
 #   arm64-windows              -> build/irontla-arm64-windows.exe  (PE32+ ARM64, NEON, 0 CRT)
 
 TARGET     ?= arm64-darwin
+X86_CPU    ?= x86-64
 VERSION    := $(strip $(shell cat VERSION))
 
 CLANG      ?= /usr/bin/clang
@@ -42,7 +43,7 @@ ifeq ($(TARGET),arm64-darwin)
   NM_CMD     := nm -u
 else ifeq ($(TARGET),x86_64-darwin)
   SYS_SRC    := runtime/sys_x86_64_darwin.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-darwin
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-darwin
   LINK_CMD    = $(CLANG) -arch x86_64 -nostdlib -lSystem -e _start
@@ -56,7 +57,7 @@ else ifeq ($(TARGET),arm64-linux)
   NM_CMD     := $(LLVM_NM) -u
 else ifeq ($(TARGET),x86_64-linux)
   SYS_SRC    := runtime/sys_x86_64_linux.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=static
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-linux
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-linux
   LINK_CMD    = $(LD_LLD) -static -nostdlib -e _start
@@ -77,7 +78,7 @@ else ifeq ($(TARGET),riscv64-linux-gc)
   NM_CMD     := $(LLVM_NM) -u
 else ifeq ($(TARGET),x86_64-windows)
   SYS_SRC    := runtime/sys_x86_64_windows.ll
-  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi,+bmi2,+popcnt,+lzcnt,+sse4.2,+movbe -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
+  LLC_FLAGS  := -O3 -march=x86-64 -mcpu=$(X86_CPU) -x86-align-branch-boundary=32 -x86-align-branch=fused+jcc+jmp -filetype=obj -relocation-model=pic
   TARGET_BIN := $(BUILD_DIR)/irontla-x86_64-windows.exe
   TEST_BIN   := $(BUILD_DIR)/test_runtime-x86_64-windows.exe
   WIN_MACH   := x64
@@ -250,7 +251,7 @@ $(BUILD_DIR)/irontla-gpu-runner-x86_64-linux: runtime/sys_x86_64_linux.ll $(RT_C
 	$(LD_LLD) -shared -soname libdl.so.2 $(BUILD_DIR)/stubs/dl_x86_64.o -o $(BUILD_DIR)/stubs/libdl_x86_64.so
 	$(LLVM_LINK) --override=gpu/gpu_runner_linux_dl.ll runtime/sys_x86_64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll -o $(BUILD_DIR)/gpu_runner_x86_64_linux.bc
 	$(OPT) $(OPT_FLAGS) $(BUILD_DIR)/gpu_runner_x86_64_linux.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc
-	$(LLC) -O3 -march=x86-64 -mcpu=x86-64-v3 -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.o
+	$(LLC) -O3 -march=x86-64 -mcpu=$(X86_CPU) -filetype=obj -relocation-model=pic $(BUILD_DIR)/gpu_runner_x86_64_linux.opt.bc -o $(BUILD_DIR)/gpu_runner_x86_64_linux.o
 	$(LD_LLD) -e _start --dynamic-linker=/lib64/ld-linux-x86-64.so.2 --no-as-needed $(BUILD_DIR)/gpu_runner_x86_64_linux.o $(BUILD_DIR)/stubs/libdl_x86_64.so $(BUILD_DIR)/stubs/libc_x86_64.so -o $@
 
 $(BUILD_DIR)/irontla-gpu-runner-arm64-linux: runtime/sys_arm64_linux.ll $(RT_COMMON) $(GPU_INPROC) gpu/gpu_runner_entry.ll gpu/gpu_runner_linux_dl.ll

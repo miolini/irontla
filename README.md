@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v1.0.2-0ea5e9?style=flat-square" alt="Version v1.0.2" />
+  <img src="https://img.shields.io/badge/version-v1.0.3-0ea5e9?style=flat-square" alt="Version v1.0.3" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -94,7 +94,7 @@ Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &b
 - **Autonomous, Zero-Flag Execution** — Probes host CPU cores, RAM, free disk, and GPU at startup. Automatically promotes large specs to native CPU AOT or MLIR GPU, reserves 25% RAM for the OS, and spills/compresses frontiers to disk when needed.
 - **Native CPU AOT & 100B+ Scale** — Compiles TLA+ specs directly to native machine code (`build/aot_runtime.o` + piped `opt -O2 | llc -O2`) with 1-bit/state dense bitmaps, `--compact` (16/24/32-bit), portable collision-free `--fp128`, parallel `Init`, TLC-formatted violating-state output, and 2-level LSM (`L0`+`L1` + `F_NOCACHE`) SSD disk-dedup.
 - **Portable MLIR GPU Backend** — Lowers flat-state and packed-state specs to MLIR `gpu` dialect targeting **Vulkan / Metal (MoltenVK)**, **NVIDIA CUDA (`nvptx`)**, and **AMD ROCm (`rocdl`)**, with hybrid GPU-BFS + CPU Tarjan SCC liveness and `--gpu-report --json` diagnostics.
-- **SIMD Everywhere (`arm64` NEON, `x86-64-v3` AVX2/BMI2, `riscv64` RVV)** — 32-way AVX2 SwissTable (`vpcmpeqb` + `vpmovmskb` + `tzcnt` + `blsr`), 256-bit `rt_memcpy`/`rt_memset`/`rt_memcmp`/`rt_strlen`, AVX2 RLE compression, `alwaysinline` `pause` spin-waits, and 64B cache-line alignment.
+- **SIMD Everywhere (`arm64` NEON, `x86-64` SSE2 baseline with optional `X86_CPU=x86-64-v3`, `riscv64` RVV):** SwissTable probing, vectorized `rt_memcpy`/`rt_memset`/`rt_memcmp`/`rt_strlen`, RLE compression, `alwaysinline` `pause` spin-waits, and 64B cache-line alignment.
 - **Complete Drop-In TLA+ Toolchain** — Includes `tlc2.TLC`, `sany`, `pcal` (PlusCal P & C syntax), `tlatex`, interactive `repl`, `CommunityModules`, Tarjan SCC liveness/fairness (`WF`/`SF`), and a native CDCL(T) Apalache-compatible `--smt` bounded model checker.
 
 ---
@@ -137,11 +137,11 @@ All targets build with **0 undefined libc/CRT symbols**:
 | Target | Output | ISA / ABI |
 | :--- | :--- | :--- |
 | `arm64-darwin` | `build/irontla` | Apple Silicon Mach-O, NEON, raw `svc #0x80` |
-| `x86_64-darwin` | `build/irontla-x86_64-darwin` | macOS x86-64-v3 (AVX2/BMI2), raw `syscall` |
+| `x86_64-darwin` | `build/irontla-x86_64-darwin` | macOS x86-64 baseline (override with `X86_CPU=x86-64-v3`), raw `syscall` |
 | `arm64-linux` | `build/irontla-arm64-linux` | Static ELF AArch64 (NEON/LSE), raw `svc #0` |
-| `x86_64-linux` | `build/irontla-x86_64-linux` | Static ELF x86-64-v3 (AVX2/BMI2), raw `syscall` |
+| `x86_64-linux` | `build/irontla-x86_64-linux` | Static ELF x86-64 baseline (override with `X86_CPU=x86-64-v3`), raw `syscall` |
 | `riscv64-linux` | `build/irontla-riscv64-linux` | Static ELF RV64GC + Zba/Zbb/RVV, raw `ecall` |
-| `x86_64-windows` | `build/irontla-x86_64-windows.exe` | PE32+ Win64 x86-64-v3 (`kernel32.dll` only, 0 CRT) |
+| `x86_64-windows` | `build/irontla-x86_64-windows.exe` | PE32+ Win64 x86-64 baseline (`kernel32.dll` only, 0 CRT) |
 | `arm64-windows` | `build/irontla-arm64-windows.exe` | PE32+ Windows ARM64 NEON (`kernel32.dll` only, 0 CRT) |
 | `gpu` / `gpu-linux` | Built into `irontla` (macOS/Windows); companion `irontla-gpu-runner` (Linux) | Dynamic Vulkan 1.1+ (`vkGetInstanceProcAddr`, no `-lvulkan` at link time); MLIR → SPIR-V / NVPTX / ROCDL |
 

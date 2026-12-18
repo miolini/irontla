@@ -427,8 +427,8 @@ All 12 portable `.ll` modules (`runtime/mem.ll`, `runtime/io.ll`, `runtime/hash.
 | `TARGET` | Syscall Backend | `llc` Optimization Flags | Output Binary |
 | :--- | :--- | :--- | :--- |
 | `arm64-darwin` *(default)* | `runtime/sys_arm64_darwin.ll` | `-O3 -mcpu=native -relocation-model=pic` | `build/irontla` (Mach-O arm64, NEON) |
-| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `-O3 -march=x86-64 -mattr=+avx2,+sse4.2,+popcnt,+bmi2 -relocation-model=pic` | `build/irontla-x86_64-darwin` (Mach-O x86_64) |
-| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `-O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -relocation-model=static` | `build/irontla-x86_64-linux` (static ELF via `ld.lld`) |
+| `x86_64-darwin` | `runtime/sys_x86_64_darwin.ll` | `-O3 -march=x86-64 -mcpu=$(X86_CPU) -relocation-model=pic` (`X86_CPU ?= x86-64`) | `build/irontla-x86_64-darwin` (Mach-O x86_64) |
+| `x86_64-linux` | `runtime/sys_x86_64_linux.ll` | `-O3 -march=x86-64 -mcpu=$(X86_CPU) -relocation-model=static` (`X86_CPU ?= x86-64`) | `build/irontla-x86_64-linux` (static ELF via `ld.lld`) |
 | `riscv64-linux` | `runtime/sys_riscv64_linux.ll` | `-O3 -march=riscv64 -mcpu=generic-rv64 -mattr=+m,+a,+f,+d,+c,+zba,+zbb,+v -relocation-model=static` | `build/irontla-riscv64-linux` (static ELF RV64GC+Zba+Zbb+V) |
 | `riscv64-linux-gc` | `runtime/sys_riscv64_linux.ll` | `-O3 -march=riscv64 -mcpu=generic-rv64 -mattr=+m,+a,+f,+d,+c,+zba,+zbb -relocation-model=static` | `build/irontla-riscv64-linux-gc` (static ELF RV64GC+Zba+Zbb) |
 

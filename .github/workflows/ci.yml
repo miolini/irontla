@@ -57,6 +57,6 @@ jobs:
           $src = (Get-ChildItem src/*.ll | ForEach-Object { $_.FullName })
           llvm-link @rt @src -o build/x86_64-windows.bc
           opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>' build/x86_64-windows.bc -o build/x86_64-windows.opt.bc
-          llc -O3 -march=x86-64 -mcpu=x86-64-v3 -mattr=+avx2,+bmi2,+popcnt -filetype=obj build/x86_64-windows.opt.bc -o build/irontla-x86_64-windows.obj
+          llc -O3 -march=x86-64 -mcpu=x86-64 -filetype=obj build/x86_64-windows.opt.bc -o build/irontla-x86_64-windows.obj
           lld-link /subsystem:console /entry:start /nodefaultlib kernel32.lib build/irontla-x86_64-windows.obj /out:build/irontla.exe
           ./build/irontla.exe -config tests/fixtures/UserInfix.cfg tests/fixtures/UserInfix.tla
