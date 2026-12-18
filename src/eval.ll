@@ -13154,7 +13154,55 @@ k_unary:
   %p_uc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %uc0 = load ptr, ptr %p_uc0, align 8
   %is_enab = icmp eq i32 %un_op, 6
-  br i1 %is_enab, label %u_enabled, label %u_eval_arg
+  br i1 %is_enab, label %u_enabled, label %u_chk_dom
+
+u_chk_dom:
+  %is_dom5 = icmp eq i32 %un_op, 5
+  br i1 %is_dom5, label %u_dom_lazy, label %u_eval_arg
+
+u_dom_lazy:
+  %ud_k = load i32, ptr %uc0, align 4
+  %ud_is_tup = icmp eq i32 %ud_k, 26
+  br i1 %ud_is_tup, label %u_dom_tup, label %u_dom_chk_fd
+
+u_dom_tup:
+  %ud_cnt_p = getelementptr inbounds %AstNode, ptr %uc0, i32 0, i32 9
+  %ud_cnt = load i64, ptr %ud_cnt_p, align 8
+  %ud_tup_iv = call ptr @val_make_interval(ptr %arena, i64 1, i64 %ud_cnt)
+  ret ptr %ud_tup_iv
+
+u_dom_chk_fd:
+  %ud_is_fd = icmp eq i32 %ud_k, 34
+  br i1 %ud_is_fd, label %u_dom_fd, label %u_eval_arg
+
+u_dom_fd:
+  %ud_bc_p = getelementptr inbounds %AstNode, ptr %uc0, i32 0, i32 9
+  %ud_bc = load i64, ptr %ud_bc_p, align 8
+  %ud_b1 = icmp eq i64 %ud_bc, 1
+  br i1 %ud_b1, label %u_dom_fd1, label %u_eval_arg
+
+u_dom_fd1:
+  %ud_bs_p = getelementptr inbounds %AstNode, ptr %uc0, i32 0, i32 8
+  %ud_bs = load ptr, ptr %ud_bs_p, align 8
+  %ud_b0 = load ptr, ptr %ud_bs, align 8
+  %ud_bfl_p = getelementptr inbounds %AstNode, ptr %ud_b0, i32 0, i32 3
+  %ud_bfl = load i32, ptr %ud_bfl_p, align 4
+  %ud_bnt = icmp eq i32 %ud_bfl, 0
+  %ud_bvc_p = getelementptr inbounds %AstNode, ptr %ud_b0, i32 0, i32 9
+  %ud_bvc = load i64, ptr %ud_bvc_p, align 8
+  %ud_b1v = icmp sle i64 %ud_bvc, 1
+  %ud_ok = and i1 %ud_bnt, %ud_b1v
+  br i1 %ud_ok, label %u_dom_fd_eval, label %u_eval_arg
+
+u_dom_fd_eval:
+  %ud_dp = getelementptr inbounds %AstNode, ptr %ud_b0, i32 0, i32 5
+  %ud_dast = load ptr, ptr %ud_dp, align 8
+  %ud_dnull = icmp eq ptr %ud_dast, null
+  br i1 %ud_dnull, label %u_eval_arg, label %u_dom_fd_ret
+
+u_dom_fd_ret:
+  %ud_dv = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ud_dast)
+  ret ptr %ud_dv
 
 u_enabled:
   %en_rmod = call ptr @env_root_module(ptr %env)
@@ -14395,7 +14443,107 @@ k_func_app:
   ; Check if faf is a lazy recursive function (LET or module-level f[x \in S] == ...)
   %faf_k = load i32, ptr %faf, align 4
   %faf_is_id = icmp eq i32 %faf_k, 4
-  br i1 %faf_is_id, label %fa_chk_rec, label %fa_eval_normal
+  br i1 %faf_is_id, label %fa_chk_rec, label %fa_chk_lazy
+
+fa_chk_lazy:
+  %fa_is_1a = icmp eq i64 %fac, 1
+  br i1 %fa_is_1a, label %fa_chk_tup, label %fa_eval_normal
+
+fa_chk_tup:
+  %faf_is_tup = icmp eq i32 %faf_k, 26
+  br i1 %faf_is_tup, label %fa_tup_lazy, label %fa_chk_fd_lazy
+
+fa_tup_lazy:
+  %ft_a0 = load ptr, ptr %fai, align 8
+  %ft_idx_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ft_a0)
+  %ft_inull = icmp eq ptr %ft_idx_v, null
+  br i1 %ft_inull, label %ret_null, label %fa_tup_chk_int
+
+fa_tup_chk_int:
+  %ft_itag = load i32, ptr %ft_idx_v, align 4
+  %ft_is_int = icmp eq i32 %ft_itag, 1
+  br i1 %ft_is_int, label %fa_tup_bounds, label %fa_eval_normal
+
+fa_tup_bounds:
+  %ft_iv_p = getelementptr inbounds %Val, ptr %ft_idx_v, i32 0, i32 3
+  %ft_iv = load i64, ptr %ft_iv_p, align 8
+  %ft_cnt_p = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 9
+  %ft_cnt = load i64, ptr %ft_cnt_p, align 8
+  %ft_ge1 = icmp sge i64 %ft_iv, 1
+  %ft_le = icmp sle i64 %ft_iv, %ft_cnt
+  %ft_ok = and i1 %ft_ge1, %ft_le
+  br i1 %ft_ok, label %fa_tup_elem, label %fa_eval_normal
+
+fa_tup_elem:
+  %ft_items_p = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 8
+  %ft_items = load ptr, ptr %ft_items_p, align 8
+  %ft_i0 = sub i64 %ft_iv, 1
+  %ft_ep = getelementptr inbounds ptr, ptr %ft_items, i64 %ft_i0
+  %ft_east = load ptr, ptr %ft_ep, align 8
+  %ft_res = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ft_east)
+  ret ptr %ft_res
+
+fa_chk_fd_lazy:
+  %faf_is_fd = icmp eq i32 %faf_k, 34
+  br i1 %faf_is_fd, label %fa_fd_lazy, label %fa_eval_normal
+
+fa_fd_lazy:
+  %ff_bc_p = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 9
+  %ff_bc = load i64, ptr %ff_bc_p, align 8
+  %ff_b1 = icmp eq i64 %ff_bc, 1
+  br i1 %ff_b1, label %fa_fd_b0, label %fa_eval_normal
+
+fa_fd_b0:
+  %ff_bs_p = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 8
+  %ff_bs = load ptr, ptr %ff_bs_p, align 8
+  %ff_b0 = load ptr, ptr %ff_bs, align 8
+  %ff_bfl_p = getelementptr inbounds %AstNode, ptr %ff_b0, i32 0, i32 3
+  %ff_bfl = load i32, ptr %ff_bfl_p, align 4
+  %ff_bnt = icmp eq i32 %ff_bfl, 0
+  %ff_bvc_p = getelementptr inbounds %AstNode, ptr %ff_b0, i32 0, i32 9
+  %ff_bvc = load i64, ptr %ff_bvc_p, align 8
+  %ff_b1v = icmp sle i64 %ff_bvc, 1
+  %ff_ok = and i1 %ff_bnt, %ff_b1v
+  br i1 %ff_ok, label %fa_fd_eval, label %fa_eval_normal
+
+fa_fd_eval:
+  %ff_dp = getelementptr inbounds %AstNode, ptr %ff_b0, i32 0, i32 5
+  %ff_dast = load ptr, ptr %ff_dp, align 8
+  %ff_dnull = icmp eq ptr %ff_dast, null
+  br i1 %ff_dnull, label %fa_eval_normal, label %fa_fd_do
+
+fa_fd_do:
+  %ff_a0 = load ptr, ptr %fai, align 8
+  %ff_av = call ptr @eval_expr(ptr %arena, ptr %env, ptr %ff_a0)
+  %ff_anull = icmp eq ptr %ff_av, null
+  br i1 %ff_anull, label %ret_null, label %fa_fd_chk_mem
+
+fa_fd_chk_mem:
+  %ff_in = call i32 @eval_set_member_ast(ptr %arena, ptr %env, ptr %ff_av, ptr %ff_dast)
+  %ff_merr = icmp slt i32 %ff_in, 0
+  br i1 %ff_merr, label %ret_null, label %fa_fd_chk_in
+
+fa_fd_chk_in:
+  %ff_hit = icmp eq i32 %ff_in, 1
+  br i1 %ff_hit, label %fa_fd_body, label %fa_fd_offdom
+
+fa_fd_offdom:
+  %ff_lnp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 2
+  %ff_ln = load i32, ptr %ff_lnp, align 4
+  %ff_err = call ptr @eval_err(ptr @.str_err_domain, i32 %ff_ln)
+  ret ptr null
+
+fa_fd_body:
+  %ff_sym_p = getelementptr inbounds %AstNode, ptr %ff_b0, i32 0, i32 1
+  %ff_sym = load i32, ptr %ff_sym_p, align 4
+  %ff_body_p = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 5
+  %ff_body = load ptr, ptr %ff_body_p, align 8
+  %ff_nenv = alloca %Env, align 8
+  call void @env_push(ptr %ff_nenv, ptr %env, i32 %ff_sym, ptr %ff_av, i32 0)
+  %ff_old = call ptr @loc_swap(i32 %ff_sym, ptr %ff_av)
+  %ff_res = call ptr @eval_expr(ptr %arena, ptr %ff_nenv, ptr %ff_body)
+  call void @loc_restore(i32 %ff_sym, ptr %ff_old)
+  ret ptr %ff_res
 
 fa_chk_rec:
   %p_faf_s = getelementptr inbounds %AstNode, ptr %faf, i32 0, i32 1

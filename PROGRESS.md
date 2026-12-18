@@ -2,6 +2,20 @@
 
 Current version: `v1.0.6` (updated December 18, 2026).
 
+## `main` (post-`v1.0.6`) - Fix All 7 `model-checker-hardening` Findings (`#583`-`#589`) (December 18, 2026)
+
+Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardening` in pure LLVM IR:
+
+1. **`#588` (`6458045`):** Handle `AST_LET` inside `@eval_unchanged_target` via `@eval_unchanged_let_rec` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+2. **`#589` (`d7fed0a`):** Bind operator arguments (arity > 0) as kind `2` and forward existing `SubstBinding` (kind `4`) arguments in `@eval_action_call_bind` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+3. **`#583` (`fcd8d9c`):** Evaluate remaining bound domains in `@eval_bounds_iter` when an earlier bound is empty in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+4. **`#584` (`c4b8d89`):** Short-circuit literal `FALSE ~> Q` in `mode_leadsto` without evaluating `Q` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll).
+5. **`#586` (`2dbd4b6`):** Mark labelled expressions with flag bit `1024` in [src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll) and skip the `chk_state_props` invariant fast path for labelled `[]P` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll).
+6. **`#587` (`13237f1`):** Stream `SUBSET S` lazily in action `\E` via `@eval_subset_stream_rec` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), stopping on `@g_stream_stop`.
+7. **`#585`:** Lazy `DOMAIN` on tuples and single-bound function constructors, lazy indexing on tuple literals `<<...>>[k]`, and lazy single-bound application on `[x \in S |-> e][k]` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+
+- **Verification:** All 7 local reproductions matched expected TLC exit codes and state counts (`#588` `rc=0`, `#589` `rc=0`, `#583` `rc=76`, `#584` `rc=0`, `#586` `rc=75`, `#587` `rc=12`, `#585` `rc=0`).
+
 ## `v1.0.6` - Single-Binary Distribution with Embedded Linux GPU Runner (December 18, 2026)
 
 Embedded `irontla-gpu-runner` (~60 KB) directly inside the static `irontla-x86_64-linux` and `irontla-arm64-linux` ELF binaries via [scripts/bin2ll.sh](file:///Users/mio/work/irontla/scripts/bin2ll.sh) and [Makefile](file:///Users/mio/work/irontla/Makefile) (plus [runtime/gpu_runner_stub.ll](file:///Users/mio/work/irontla/runtime/gpu_runner_stub.ll) for other targets and standalone [ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml) builds). Updated [src/main.ll](file:///Users/mio/work/irontla/src/main.ll) (`@ensure_embedded_gpu_runner`) to detect, extract, and cache the embedded Linux GPU runner atomically at `/tmp/irontla_gpu_<hash>` when no external runner is present, so every OS and architecture ships as a single executable binary with zero companion files.
