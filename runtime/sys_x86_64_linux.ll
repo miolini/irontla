@@ -271,7 +271,9 @@ entry:
     "syscall",
     "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{dirflag},~{fpsr},~{flags},~{memory}"
     (i64 202, ptr %addr, i64 0, i64 %val64, ptr null, ptr null, i64 0)
-  %ret = trunc i64 %ret64 to i32
+  %ret0 = trunc i64 %ret64 to i32
+  %is_eagain = icmp eq i32 %ret0, -11 ; -EAGAIN: *addr != val, normalize to 0 like Darwin __ulock_wait
+  %ret = select i1 %is_eagain, i32 0, i32 %ret0
   ret i32 %ret
 }
 

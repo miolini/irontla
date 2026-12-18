@@ -6003,20 +6003,10 @@ ret_ok:
 try_spec_dir:
   %sdir = call ptr @main_get_spec_dir()
   %sdir_null = icmp eq ptr %sdir, null
-  br i1 %sdir_null, label %fail, label %sdir_len_loop
-
-sdir_len_loop:
-  %di = phi i64 [ 0, %try_spec_dir ], [ %ndi, %sdir_len_step ]
-  %dp = getelementptr inbounds i8, ptr %sdir, i64 %di
-  %dc = load i8, ptr %dp, align 1
-  %dz = icmp eq i8 %dc, 0
-  br i1 %dz, label %sdir_len_done, label %sdir_len_step
-
-sdir_len_step:
-  %ndi = add i64 %di, 1
-  br label %sdir_len_loop
+  br i1 %sdir_null, label %fail, label %sdir_len_done
 
 sdir_len_done:
+  %di = call i64 @rt_strlen(ptr %sdir)
   %has_dir = icmp sgt i64 %di, 0
   br i1 %has_dir, label %find_slash, label %fail
 
