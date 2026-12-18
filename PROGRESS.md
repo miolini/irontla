@@ -16,13 +16,24 @@ Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardenin
 
 - **Verification:** All 7 local reproductions matched expected TLC exit codes and state counts (`#588` `rc=0`, `#589` `rc=0`, `#583` `rc=76`, `#584` `rc=0`, `#586` `rc=75`, `#587` `rc=12`, `#585` `rc=0`).
 
-### Post-`v1.0.7` Fixes (`model-checker-hardening` `#500`, `#503`, `#513`, `#514`)
+### Post-`v1.0.7` Fixes (`model-checker-hardening` `#500`-`#514`)
 
-- **`#500`:** Fallback to `@eval_expr` in `@eval_unchanged_target` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) for non-variable constant targets so `UNCHANGED FALSE` and `[FALSE]_FALSE` evaluate as `TRUE` (`rc=0`, 3 gen / 2 dist). Note: `ENABLED [FALSE]_FALSE` still fails due to `#502`.
-- **`#503`:** Parse parameterized subexpression labels `Label(p1, p2, ...):: expr` in `skip_labels` ([src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll)) and mark with flag bit `1024` (`rc=0`, 2 gen / 1 dist).
-- **`#513`:** Evaluate RHS set `S` in `b_subseteq_lazy` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) even when LHS is empty so `{} \subseteq <<1>>[3]` reports `Function applied off-dom` (`rc=76`).
-- **`#514`:** Intern `:=` symbol in [src/lexer.ll](file:///Users/mio/work/irontla/src/lexer.ll) and accept it in `parse_op_def` (`user_infix_def`) in [src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll) so `__a := __b == __a = __b` parses (`rc=0`, 2 gen / 1 dist).
-- **Remaining open from `#500`-`#514`:** `#501`, `#502`, `#504`, `#505`, `#506`, `#507`, `#508`, `#509`, `#510`, `#511`, `#512`.
+- **`#500` (`b836b25`, `d7998f6`):** Fallback to `@eval_expr` in `@eval_unchanged_target` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) for non-variable constant targets (`UNCHANGED FALSE` `rc=0`, `[FALSE]_FALSE` `rc=0`, `ENABLED [FALSE]_FALSE` `rc=0` with `#502`).
+- **`#501` (`d7998f6`):** Check pure state-level `PROPERTY` entries and state-level conjuncts of `PROPERTY` in `@checker_check_refine_init` ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)) (`rc=13`).
+- **`#502` (`d7998f6`):** Treat unassigned variables as existentially free in `ENABLED` callbacks inside `@eval_emit_or_push` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) (`rc=0`, 2 gen / 1 dist).
+- **`#503` (`b836b25`):** Parse parameterized subexpression labels `Label(p1, p2, ...):: expr` in `skip_labels` ([src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll)) (`rc=0`, 2 gen / 1 dist).
+- **`#504` (partial):** Added `@checker_simplify_temporal` ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)) to flatten idempotent nested temporal operators (`[]([]X)`, `<>(<>X)`, `<>[]<>X`, `[]<>[]X`); `T504` `<>(<>(x = 1))` passes (`rc=0`, 3 gen / 2 dist). General nested combinations (`<>(P ~> Q)`, `(P ~> Q) ~> R`, `[]P ~> Q`) still require a general Büchi checker.
+- **`#505` (partial):** Pre-check literal `FALSE` invariants (`rc=151`), literal `FALSE` properties (`rc=151`), and literal `TRUE` tautological properties (`rc=77`) at `bfs_setup` ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)). Arbitrary non-literal constant expressions (e.g. `1 = 2`) are not pre-checked yet.
+- **`#506` (`4d4e59f`, partial):** Reject `0^0`, negative exponents, and 32-bit overflow in `b_pow` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) (`T506` `rc=75`). `+`/`-`/`*` remain 64-bit without 32-bit overflow checks.
+- **`#507` (`4d4e59f`):** Return `Nat` (`[0, INT64_MAX]`) and `Int` (`[INT64_MIN, INT64_MAX]`) as interval values in `id_chk_builtin`, and swap operands in `@eval_set_cap` when `lhs` is a `VAL_INTERVAL` (tag `8`) ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) (`T507` `rc=0`).
+- **`#508` (`4d4e59f`):** Call-by-need lazy operator arguments via `%ArgThunk` (env flag `128`) in `@eval_call_op_bind` and `eval_ident` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)), including `id_fl_hit` mask `222` (`T508` `rc=0`).
+- **`#509` (`4d4e59f`):** Short-circuit pure state-level disjuncts in `Next` (`orl_loop` and `ab_or`) using `@ast_is_state_only` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) (`T509` `rc=0`).
+- **`#510` (`4d4e59f`):** Raise `CASE had no matching arm` (`rc=75`) in `act_case` when no arm matches and there is no `OTHER` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)).
+- **`#511` (`d7998f6`):** Evaluate `A` before `v' = v` in `k_stutter` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) (`T511` `rc=75`, off-dom error).
+- **`#512`:** Evaluate pure state predicates of `<>P` and `P ~> Q` in `chk_state_props` ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)) so errors surface during search (`T512` `rc=76`, off-dom error).
+- **`#513` (`b836b25`):** Evaluate RHS set `S` in `b_subseteq_lazy` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) when LHS is empty (`T513` `rc=76`, off-dom error).
+- **`#514` (`b836b25`):** Intern `:=` in [src/lexer.ll](file:///Users/mio/work/irontla/src/lexer.ll) and accept it in `parse_op_def` ([src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll)) (`T514` `rc=0`).
+- **Verification:** `make verify-ir`, `make build/irontla`, `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`), `make test-gpu-corpus` (`25 passed, 0 failed`), and all 17 local repro checks (`T500`, `T500b`, `T500c`, `T501`-`T514`) passed.
 - **Specular PR #320:** Rebased `feat/irontla-backend` onto `upstream/main` (`2d9e264`), resolved conflicts in `README.md` and `scripts/tlc/validate.sh`, verified `test_irontla_backend.py` (10/10 OK), pushed to `miolini/Specular` (PR #320 is now `MERGEABLE`).
 
 ## `v1.0.6` - Single-Binary Distribution with Embedded Linux GPU Runner (December 18, 2026)

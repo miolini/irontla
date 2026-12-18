@@ -401,6 +401,11 @@ declare void @eval_clear_state_cache()
 @.str_span_to = private unnamed_addr constant [10 x i8] c" to line \00"
 @.str_default_ckpt = private unnamed_addr constant [13 x i8] c"irontla.ckpt\00"
 @.str_sim_done       = private unnamed_addr constant [24 x i8] c"Simulation traces run: \00"
+@.str_err_inv_cfalse = private unnamed_addr constant [25 x i8] c"Error: The invariant of \00"
+@.str_err_is_false   = private unnamed_addr constant [21 x i8] c" is equal to FALSE\0A\00\00"
+@.str_err_prop_cf    = private unnamed_addr constant [21 x i8] c"Error: The property \00"
+@.str_err_prop_taut  = private unnamed_addr constant [26 x i8] c"Error: Temporal property \00"
+@.str_err_is_taut    = private unnamed_addr constant [17 x i8] c" is a tautology\0A\00"
 
 ; -----------------------------------------------------------------------------
 ; Helper: @checker_print_sym(i32 %fd, i32 %sym_id)
@@ -747,18 +752,18 @@ sp_init:
   br label %sp_loop
 
 sp_loop:
-  %pi = phi i64 [ 0, %sp_init ], [ %pi_n, %sp_cont ]
+  %pi = phi i64 [ 0, %sp_init ], [ %pi_n, %sp_next ]
   %psp = getelementptr inbounds i32, ptr %props, i64 %pi
   %psym = load i32, ptr %psp, align 4
   %pop = call ptr @module_find_op(ptr %mod, i32 %psym)
   %pop_null = icmp eq ptr %pop, null
-  br i1 %pop_null, label %sp_cont, label %sp_chk_box
+  br i1 %pop_null, label %sp_next, label %sp_chk_box
 
 sp_chk_box:
   %pbp = getelementptr inbounds %AstNode, ptr %pop, i32 0, i32 5
   %pbody = load ptr, ptr %pbp, align 8
   %pb_null = icmp eq ptr %pbody, null
-  br i1 %pb_null, label %sp_cont, label %sp_chk_kind
+  br i1 %pb_null, label %sp_next, label %sp_chk_kind
 
 sp_chk_kind:
   %pk_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 0
@@ -807,6 +812,68 @@ sp_viol:
   ret i32 1
 
 sp_cont:
+  ; mch#512: also evaluate state predicates of <>P and P ~> Q during search
+  %pb_ok_512 = icmp ne ptr %pbody, null
+  br i1 %pb_ok_512, label %sp_512_chk, label %sp_next
+
+sp_512_chk:
+  %s512_k = load i32, ptr %pbody, align 4
+  %s512_op_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 1
+  %s512_op = load i32, ptr %s512_op_p, align 4
+  %s512_is_dia = icmp eq i32 %s512_k, 46
+  %s512_is_o9 = icmp eq i32 %s512_op, 9
+  %s512_dia = and i1 %s512_is_dia, %s512_is_o9
+  br i1 %s512_dia, label %sp_512_eval_c0, label %sp_512_chk_lt
+
+sp_512_eval_c0:
+  %s512_c0p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 5
+  %s512_c0 = load ptr, ptr %s512_c0p, align 8
+  %s512_c0_ok = icmp ne ptr %s512_c0, null
+  br i1 %s512_c0_ok, label %sp_512_eval_c0_pure, label %sp_next
+
+sp_512_eval_c0_pure:
+  %s512_ht0 = call i1 @checker_has_temporal(ptr %mod, ptr %s512_c0, i32 0)
+  %s512_hp0 = call i1 @checker_has_prime(ptr %mod, ptr %s512_c0, i32 0)
+  %s512_t0 = or i1 %s512_ht0, %s512_hp0
+  br i1 %s512_t0, label %sp_next, label %sp_512_do_c0
+
+sp_512_do_c0:
+  %p_u512a = getelementptr inbounds %Arena, ptr %state_arena, i32 0, i32 1
+  %su512a = load i64, ptr %p_u512a, align 8
+  %r512a = call i32 @eval_bool(ptr %state_arena, ptr %env, ptr %s512_c0)
+  call void @eval_clear_state_cache()
+  store i64 %su512a, ptr %p_u512a, align 8
+  %e512a = icmp slt i32 %r512a, 0
+  br i1 %e512a, label %eval_err, label %sp_next
+
+sp_512_chk_lt:
+  %s512_b11 = icmp eq i32 %s512_k, 11
+  %s512_o28 = icmp eq i32 %s512_op, 28
+  %s512_lt = and i1 %s512_b11, %s512_o28
+  br i1 %s512_lt, label %sp_512_eval_p, label %sp_next
+
+sp_512_eval_p:
+  %s512_pp = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 5
+  %s512_p = load ptr, ptr %s512_pp, align 8
+  %s512_p_ok = icmp ne ptr %s512_p, null
+  br i1 %s512_p_ok, label %sp_512_eval_p_pure, label %sp_next
+
+sp_512_eval_p_pure:
+  %s512_htp = call i1 @checker_has_temporal(ptr %mod, ptr %s512_p, i32 0)
+  %s512_hpp = call i1 @checker_has_prime(ptr %mod, ptr %s512_p, i32 0)
+  %s512_tp = or i1 %s512_htp, %s512_hpp
+  br i1 %s512_tp, label %sp_next, label %sp_512_do_p
+
+sp_512_do_p:
+  %p_u512b = getelementptr inbounds %Arena, ptr %state_arena, i32 0, i32 1
+  %su512b = load i64, ptr %p_u512b, align 8
+  %r512b = call i32 @eval_bool(ptr %state_arena, ptr %env, ptr %s512_p)
+  call void @eval_clear_state_cache()
+  store i64 %su512b, ptr %p_u512b, align 8
+  %e512b = icmp slt i32 %r512b, 0
+  br i1 %e512b, label %eval_err, label %sp_next
+
+sp_next:
   %pi_n = add i64 %pi, 1
   %pmore = icmp slt i64 %pi_n, %pnum
   br i1 %pmore, label %sp_loop, label %all_ok
@@ -2759,6 +2826,82 @@ print_back:
 ; Builds CSR graph from (edge_u, edge_v), extracts WF/SF from SPECIFICATION,
 ; and checks []<>P, P ~> Q, <>P, <>[]P via Tarjan SCC + fairness!
 ; -----------------------------------------------------------------------------
+; Helper: simplify idempotent nested temporal operators (mch#504):
+;   []([]X) -> []X, <>(<>X) -> <>X, <>[]<>X -> []<>X, []<>[]X -> <>[]X
+define internal ptr @checker_simplify_temporal(ptr %node) {
+entry:
+  br label %loop
+
+loop:
+  %cur = phi ptr [ %node, %entry ], [ %next, %retry ]
+  %is_null = icmp eq ptr %cur, null
+  br i1 %is_null, label %done, label %chk_t
+
+chk_t:
+  %k = load i32, ptr %cur, align 4
+  %is_46 = icmp eq i32 %k, 46
+  br i1 %is_46, label %chk_op, label %done
+
+chk_op:
+  %p_op = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 1
+  %op = load i32, ptr %p_op, align 4
+  %p_c0 = getelementptr inbounds %AstNode, ptr %cur, i32 0, i32 5
+  %c0 = load ptr, ptr %p_c0, align 8
+  %c0_ok = icmp ne ptr %c0, null
+  br i1 %c0_ok, label %chk_c0, label %done
+
+chk_c0:
+  %c0_k = load i32, ptr %c0, align 4
+  %c0_46 = icmp eq i32 %c0_k, 46
+  br i1 %c0_46, label %chk_c0_op, label %done
+
+chk_c0_op:
+  %p_op1 = getelementptr inbounds %AstNode, ptr %c0, i32 0, i32 1
+  %op1 = load i32, ptr %p_op1, align 4
+  ; Same op: []([]X) -> []X or <>(<>X) -> <>X
+  %is_box_or_dia = icmp eq i32 %op, 8
+  %is_dia = icmp eq i32 %op, 9
+  %is_bd = or i1 %is_box_or_dia, %is_dia
+  %same_op = icmp eq i32 %op, %op1
+  %idem = and i1 %is_bd, %same_op
+  br i1 %idem, label %use_c0, label %chk_alt3
+
+chk_alt3:
+  ; Alternating 3-deep: <>[]<>X -> []<>X, []<>[]X -> <>[]X
+  %p_c1 = getelementptr inbounds %AstNode, ptr %c0, i32 0, i32 5
+  %c1 = load ptr, ptr %p_c1, align 8
+  %c1_ok = icmp ne ptr %c1, null
+  br i1 %c1_ok, label %chk_c1, label %done
+
+chk_c1:
+  %c1_k = load i32, ptr %c1, align 4
+  %c1_46 = icmp eq i32 %c1_k, 46
+  br i1 %c1_46, label %chk_c1_op, label %done
+
+chk_c1_op:
+  %p_op2 = getelementptr inbounds %AstNode, ptr %c1, i32 0, i32 1
+  %op2 = load i32, ptr %p_op2, align 4
+  %op1_diff = icmp ne i32 %op, %op1
+  %op2_same = icmp eq i32 %op, %op2
+  %op1_bd = icmp eq i32 %op1, 8
+  %op1_d = icmp eq i32 %op1, 9
+  %op1_ok = or i1 %op1_bd, %op1_d
+  %a1 = and i1 %is_bd, %op1_ok
+  %a2 = and i1 %op1_diff, %op2_same
+  %a3 = and i1 %a1, %a2
+  br i1 %a3, label %use_c0, label %done
+
+use_c0:
+  br label %retry
+
+retry:
+  %next = phi ptr [ %c0, %use_c0 ]
+  br label %loop
+
+done:
+  ret ptr %cur
+}
+
 define internal i32 @checker_check_liveness(
     ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %alias_body,
     ptr %states_arr, i64 %V,
@@ -3069,7 +3212,8 @@ w_iter_step:
   br label %chk_kind
 
 chk_kind:
-  %pbody = phi ptr [ %w_node, %w_iter_step ]
+  %pbody_raw = phi ptr [ %w_node, %w_iter_step ]
+  %pbody = call ptr @checker_simplify_temporal(ptr %pbody_raw)
   %pk_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 0
   %po_p = getelementptr inbounds %AstNode, ptr %pbody, i32 0, i32 1
   %pk = load i32, ptr %pk_p, align 4
@@ -7266,6 +7410,121 @@ set_next_node:
   br label %bfs_setup
 
 bfs_setup:
+  ; mch#505: pre-check constant FALSE invariants (exit 151) and constant/tautological properties (exit 151 / 77)
+  %pre_env = alloca %Env, align 8
+  call void @checker_init_env(ptr %pre_env, ptr %mod, ptr null)
+  %pre_invs_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 4
+  %pre_inum_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 5
+  %pre_invs = load ptr, ptr %pre_invs_p, align 8
+  %pre_inum = load i64, ptr %pre_inum_p, align 8
+  br label %pre_inv_loop
+
+pre_inv_loop:
+  %pre_ii = phi i64 [ 0, %bfs_setup ], [ %pre_in, %pre_inv_next ]
+  %pre_idone = icmp sge i64 %pre_ii, %pre_inum
+  br i1 %pre_idone, label %pre_prop_init, label %pre_inv_body
+
+pre_inv_body:
+  %pre_isp = getelementptr inbounds i32, ptr %pre_invs, i64 %pre_ii
+  %pre_isym = load i32, ptr %pre_isp, align 4
+  %pre_iop = call ptr @module_find_op(ptr %mod, i32 %pre_isym)
+  %pre_io_ok = icmp ne ptr %pre_iop, null
+  br i1 %pre_io_ok, label %pre_inv_chk, label %pre_inv_next
+
+pre_inv_chk:
+  %pre_ibp = getelementptr inbounds %AstNode, ptr %pre_iop, i32 0, i32 5
+  %pre_ib = load ptr, ptr %pre_ibp, align 8
+  %pre_ib_ok = icmp ne ptr %pre_ib, null
+  br i1 %pre_ib_ok, label %pre_inv_pure, label %pre_inv_next
+
+pre_inv_pure:
+  %pre_iht = call i1 @checker_has_temporal(ptr %mod, ptr %pre_ib, i32 0)
+  %pre_ihp = call i1 @checker_has_prime(ptr %mod, ptr %pre_ib, i32 0)
+  %pre_ib_k = load i32, ptr %pre_ib, align 4
+  %pre_ib_bool = icmp eq i32 %pre_ib_k, 2
+  %pre_ib_not_t = xor i1 %pre_iht, true
+  %pre_ib_not_p = xor i1 %pre_ihp, true
+  %pre_ib_tp = and i1 %pre_ib_not_t, %pre_ib_not_p
+  %pre_ib_chk = and i1 %pre_ib_bool, %pre_ib_tp
+  br i1 %pre_ib_chk, label %pre_inv_eval, label %pre_inv_next
+
+pre_inv_eval:
+  %pre_ir = call i32 @eval_bool(ptr %scratch_arena, ptr %pre_env, ptr %pre_ib)
+  %pre_if = icmp eq i32 %pre_ir, 0
+  br i1 %pre_if, label %pre_inv_false, label %pre_inv_next
+
+pre_inv_false:
+  call void @arena_destroy(ptr %scratch_arena)
+  call void @io_write_cstr(i32 2, ptr @.str_err_inv_cfalse)
+  call void @checker_print_sym(i32 2, i32 %pre_isym)
+  call void @io_write_cstr(i32 2, ptr @.str_err_is_false)
+  call void @io_flush_all()
+  ret i32 151
+
+pre_inv_next:
+  %pre_in = add i64 %pre_ii, 1
+  br label %pre_inv_loop
+
+pre_prop_init:
+  %pre_props_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 6
+  %pre_pnum_p = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
+  %pre_props = load ptr, ptr %pre_props_p, align 8
+  %pre_pnum = load i64, ptr %pre_pnum_p, align 8
+  br label %pre_prop_loop
+
+pre_prop_loop:
+  %pre_pi = phi i64 [ 0, %pre_prop_init ], [ %pre_pn, %pre_prop_next ]
+  %pre_pdone = icmp sge i64 %pre_pi, %pre_pnum
+  br i1 %pre_pdone, label %bfs_setup_go, label %pre_prop_body
+
+pre_prop_body:
+  %pre_psp = getelementptr inbounds i32, ptr %pre_props, i64 %pre_pi
+  %pre_psym = load i32, ptr %pre_psp, align 4
+  %pre_pop = call ptr @module_find_op(ptr %mod, i32 %pre_psym)
+  %pre_po_ok = icmp ne ptr %pre_pop, null
+  br i1 %pre_po_ok, label %pre_prop_chk, label %pre_prop_next
+
+pre_prop_chk:
+  %pre_pbp = getelementptr inbounds %AstNode, ptr %pre_pop, i32 0, i32 5
+  %pre_pb = load ptr, ptr %pre_pbp, align 8
+  %pre_pb_ok = icmp ne ptr %pre_pb, null
+  br i1 %pre_pb_ok, label %pre_prop_const, label %pre_prop_next
+
+pre_prop_const:
+  %pre_pb_k = load i32, ptr %pre_pb, align 4
+  %pre_pb_bool = icmp eq i32 %pre_pb_k, 2
+  br i1 %pre_pb_bool, label %pre_prop_eval, label %pre_prop_next
+
+pre_prop_eval:
+  %pre_pr = call i32 @eval_bool(ptr %scratch_arena, ptr %pre_env, ptr %pre_pb)
+  %pre_pf = icmp eq i32 %pre_pr, 0
+  br i1 %pre_pf, label %pre_prop_false, label %pre_prop_chk_t
+
+pre_prop_false:
+  call void @arena_destroy(ptr %scratch_arena)
+  call void @io_write_cstr(i32 2, ptr @.str_err_prop_cf)
+  call void @checker_print_sym(i32 2, i32 %pre_psym)
+  call void @io_write_cstr(i32 2, ptr @.str_err_is_false)
+  call void @io_flush_all()
+  ret i32 151
+
+pre_prop_chk_t:
+  %pre_pt = icmp eq i32 %pre_pr, 1
+  br i1 %pre_pt, label %pre_prop_taut, label %pre_prop_next
+
+pre_prop_taut:
+  call void @arena_destroy(ptr %scratch_arena)
+  call void @io_write_cstr(i32 2, ptr @.str_err_prop_taut)
+  call void @checker_print_sym(i32 2, i32 %pre_psym)
+  call void @io_write_cstr(i32 2, ptr @.str_err_is_taut)
+  call void @io_flush_all()
+  ret i32 77
+
+pre_prop_next:
+  %pre_pn = add i64 %pre_pi, 1
+  br label %pre_prop_loop
+
+bfs_setup_go:
   %init_node = load ptr, ptr %init_node_p, align 8
   %next_node = load ptr, ptr %next_node_p, align 8
   store ptr %next_node, ptr @g_cur_next_node, align 8
