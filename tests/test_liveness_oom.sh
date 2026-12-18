@@ -5,7 +5,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/irontla-live-oom.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-cp -R "$root/src" "$root/runtime" "$root/Makefile" "$tmp/"
+cp -R "$root/src" "$root/runtime" "$root/gpu" "$root/scripts" "$root/VERSION" "$root/Makefile" "$tmp/"
 python3 - "$tmp/src/checker.ll" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])

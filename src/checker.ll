@@ -9506,9 +9506,12 @@ chk_body:
   %bp = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
   %body = load ptr, ptr %bp, align 8
   ; mch#501: check pure state-level PROPERTY (e.g. Prop == x = 1) or state-level conjunct of /\
+  %ri_b_k0 = load i32, ptr %body, align 4
+  %ri_is_mref = icmp eq i32 %ri_b_k0, 41 ; AST_MOD_REF (e.g. M!Spec refinement)
   %ri_ht = call i1 @checker_has_temporal(ptr %mod, ptr %body, i32 0)
   %ri_hp = call i1 @checker_has_prime(ptr %mod, ptr %body, i32 0)
-  %ri_pure_b = or i1 %ri_ht, %ri_hp
+  %ri_pure_b0 = or i1 %ri_ht, %ri_hp
+  %ri_pure_b = or i1 %ri_pure_b0, %ri_is_mref
   br i1 %ri_pure_b, label %ri_chk_conj, label %ri_eval_state
 
 ri_eval_state:

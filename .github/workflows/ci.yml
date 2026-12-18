@@ -95,6 +95,6 @@ jobs:
           }
           llvm-dlltool -m i386:x86-64 -d runtime/kernel32.def -l build/kernel32-x86_64.lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          lld-link /nologo /subsystem:console /entry:start /machine:x64 /nodefaultlib /opt:ref $bcs build/kernel32-x86_64.lib /out:build/irontla.exe
+          lld-link /nologo /subsystem:console /entry:start /machine:x64 /nodefaultlib /opt:ref /include:__chkstk $bcs build/kernel32-x86_64.lib /out:build/irontla.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build/irontla.exe -config tests/fixtures/UserInfix.cfg tests/fixtures/UserInfix.tla

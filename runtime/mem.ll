@@ -218,46 +218,21 @@ eq:
 
 define i64 @rt_strlen(ptr %s) #0 {
 entry:
-  br label %align_loop
+  br label %loop
 
-align_loop:
-  %ai = phi i64 [ 0, %entry ], [ %ai_n, %align_step ]
-  %ap = getelementptr inbounds i8, ptr %s, i64 %ai
-  %addr = ptrtoint ptr %ap to i64
-  %mis = and i64 %addr, 31
-  %aligned = icmp eq i64 %mis, 0
-  br i1 %aligned, label %v32_loop, label %align_chk
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i_n, %next ]
+  %p = getelementptr inbounds i8, ptr %s, i64 %i
+  %c = load i8, ptr %p, align 1
+  %z = icmp eq i8 %c, 0
+  br i1 %z, label %done, label %next
 
-align_chk:
-  %ac = load i8, ptr %ap, align 1
-  %a_nul = icmp eq i8 %ac, 0
-  br i1 %a_nul, label %ret_align, label %align_step
+next:
+  %i_n = add nuw nsw i64 %i, 1
+  br label %loop
 
-align_step:
-  %ai_n = add nuw nsw i64 %ai, 1
-  br label %align_loop
-
-ret_align:
-  ret i64 %ai
-
-v32_loop:
-  %vi = phi i64 [ %ai, %align_loop ], [ %vi_n, %v32_next ]
-  %vp = getelementptr inbounds i8, ptr %s, i64 %vi
-  %vv = load <32 x i8>, ptr %vp, align 32
-  %vz = icmp eq <32 x i8> %vv, zeroinitializer
-  %zm = bitcast <32 x i1> %vz to i32
-  %found = icmp ne i32 %zm, 0
-  br i1 %found, label %v32_done, label %v32_next
-
-v32_next:
-  %vi_n = add nuw nsw i64 %vi, 32
-  br label %v32_loop
-
-v32_done:
-  %tz = call i32 @llvm.cttz.i32(i32 %zm, i1 true)
-  %tz64 = zext i32 %tz to i64
-  %res = add i64 %vi, %tz64
-  ret i64 %res
+done:
+  ret i64 %i
 }
 
 define i1 @rt_streq(ptr %a, i64 %alen, ptr %b, i64 %blen) #0 {
