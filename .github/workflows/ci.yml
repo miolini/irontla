@@ -8,12 +8,12 @@ on:
 
 jobs:
   macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM & lld
         run: brew install llvm lld
-      - name: Build all 6 no_std targets & verify 0 libc/CRT symbols
+      - name: Build all 8 no_std targets & verify 0 libc/CRT symbols
         run: make clean && make all-targets
       - name: Run runtime self-tests
         run: make test-runtime
@@ -49,14 +49,30 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install LLVM & lld
+        shell: pwsh
+        run: |
+          if (-not (Get-Command llvm-link -ErrorAction SilentlyContinue)) {
+            $llvmBin = "C:\Program Files\LLVM\bin"
+            if (-not (Test-Path "$llvmBin\llvm-link.exe")) {
+              choco install llvm --no-progress -y
+            }
+            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+          }
       - name: Build Win64 COFF object (0 CRT) & link native .exe with kernel32.lib
         shell: pwsh
         run: |
-          mkdir -Force build
-          $rt = @("runtime/sys_x86_64_windows.ll", "runtime/mem.ll", "runtime/io.ll", "runtime/hash.ll", "runtime/aot_rt_stub.ll", "runtime/gpu_runner_stub.ll")
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          $rt = @("runtime/sys_x86_64_windows.ll", "runtime/mem.ll", "runtime/io.ll", "runtime/hash.ll", "runtime/aot_rt_stub.ll", "runtime/gpu_runner_stub.ll", "gpu/gpu_stub.ll")
           $src = (Get-ChildItem src/*.ll | ForEach-Object { $_.FullName })
           llvm-link @rt @src -o build/x86_64-windows.bc
-          opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>' build/x86_64-windows.bc -o build/x86_64-windows.opt.bc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk,_fltused -passes='internalize,default<O3>' build/x86_64-windows.bc -o build/x86_64-windows.opt.bc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           llc -O3 -march=x86-64 -mcpu=x86-64 -filetype=obj build/x86_64-windows.opt.bc -o build/irontla-x86_64-windows.obj
-          lld-link /subsystem:console /entry:start /nodefaultlib kernel32.lib build/irontla-x86_64-windows.obj /out:build/irontla.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          llvm-dlltool -m i386:x86-64 -d runtime/kernel32.def -l build/kernel32-x86_64.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          lld-link /nologo /subsystem:console /entry:start /machine:x64 /nodefaultlib build/irontla-x86_64-windows.obj build/kernel32-x86_64.lib /out:build/irontla.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build/irontla.exe -config tests/fixtures/UserInfix.cfg tests/fixtures/UserInfix.tla
