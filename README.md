@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
+  <a href="https://github.com/miolini/irontla/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/miolini/irontla/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="https://github.com/sponsors/miolini"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor miolini on GitHub" /></a>
 </p>
 
