@@ -15438,7 +15438,45 @@ chk_var_arg2:
   %vas = load i32, ptr %p_vas, align 4
   %vavi = call i32 @env_resolve_var_idx(ptr %call_env, i32 %vas)
   %is_va = icmp sge i32 %vavi, 0
-  br i1 %is_va, label %push_prime_subst, label %eval_arg_a
+  br i1 %is_va, label %push_prime_subst, label %chk_hop_loc
+
+chk_hop_loc:
+  %hlk_p = alloca i32, align 4
+  %hloc = call ptr @env_lookup_local(ptr %call_env, i32 %vas, ptr %hlk_p)
+  %hlk = load i32, ptr %hlk_p, align 4
+  %is_hsubst = icmp eq i32 %hlk, 4
+  br i1 %is_hsubst, label %push_hsubst, label %chk_hop_loc2
+
+push_hsubst:
+  %nenv_hs = alloca %Env, align 8
+  call void @env_push(ptr %nenv_hs, ptr %body_env, i32 %psym, ptr %hloc, i32 4)
+  %nidx_hs = add i64 %idx, 1
+  %rhs = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv_hs, ptr %param_syms, i64 %nparams, i64 %nidx_hs, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  ret i32 %rhs
+
+chk_hop_loc2:
+  %is_hlop = icmp eq i32 %hlk, 2
+  br i1 %is_hlop, label %chk_hop_arity, label %chk_hop_mod
+
+chk_hop_mod:
+  %hmod = load ptr, ptr %call_env, align 8
+  %hmop = call ptr @module_find_op(ptr %hmod, i32 %vas)
+  %has_hmop = icmp ne ptr %hmop, null
+  br i1 %has_hmop, label %chk_hop_arity, label %eval_arg_a
+
+chk_hop_arity:
+  %hop = phi ptr [ %hloc, %chk_hop_loc2 ], [ %hmop, %chk_hop_mod ]
+  %p_hop_np = getelementptr inbounds %AstNode, ptr %hop, i32 0, i32 9
+  %hop_np = load i64, ptr %p_hop_np, align 8
+  %is_hop = icmp sgt i64 %hop_np, 0
+  br i1 %is_hop, label %push_hop, label %eval_arg_a
+
+push_hop:
+  %nenv_h = alloca %Env, align 8
+  call void @env_push(ptr %nenv_h, ptr %body_env, i32 %psym, ptr %hop, i32 2)
+  %nidx_h = add i64 %idx, 1
+  %rh = call i32 @eval_action_call_bind(ptr %arena, ptr %call_env, ptr %nenv_h, ptr %param_syms, i64 %nparams, i64 %nidx_h, ptr %arg_nodes, i64 %argc, ptr %op_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  ret i32 %rh
 
 push_prime_subst:
   %sb_pr = alloca %SubstBinding, align 8
