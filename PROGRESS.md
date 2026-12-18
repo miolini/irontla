@@ -35,6 +35,7 @@ Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardenin
 - **`#514` (`b836b25`):** Intern `:=` in [src/lexer.ll](file:///Users/mio/work/irontla/src/lexer.ll) and accept it in `parse_op_def` ([src/parser.ll](file:///Users/mio/work/irontla/src/parser.ll)) (`T514` `rc=0`).
 - **Verification:** `make verify-ir`, `make build/irontla`, `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`), `make test-gpu-corpus` (`25 passed, 0 failed`), and all 17 local repro checks (`T500`, `T500b`, `T500c`, `T501`-`T514`) passed.
 - **Specular PR #320:** Rebased `feat/irontla-backend` onto `upstream/main` (`2d9e264`), resolved conflicts in `README.md` and `scripts/tlc/validate.sh`, verified `test_irontla_backend.py` (10/10 OK), pushed to `miolini/Specular` (PR #320 is now `MERGEABLE`).
+- **GitHub Sponsors:** Added [.github/FUNDING.yml](file:///Users/mio/work/irontla/.github/FUNDING.yml) (`github: [miolini]`) and a Sponsor badge in [README.md](file:///Users/mio/work/irontla/README.md) linking to `https://github.com/sponsors/miolini` (HTTP 200).
 
 ## `v1.0.6` - Single-Binary Distribution with Embedded Linux GPU Runner (December 18, 2026)
 
