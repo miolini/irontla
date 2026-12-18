@@ -3364,6 +3364,54 @@ bind_one:
   ret i32 %r2
 }
 
+; Lazy streaming over SUBSET S for action \E (mode=4) — avoids O(2^|S|) materialization.
+define internal i32 @eval_subset_stream_rec(ptr %arena, ptr %env, ptr %sarr, i64 %slen, i64 %idx, ptr %cur_elems, i64 %cur_len, i32 %cur_sym, ptr %bounds, i64 %next_b, i64 %b_cnt, i64 %next_v, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %key_len, i64 %nkl_v) {
+entry:
+  %st = load i32, ptr @g_stream_stop, align 4
+  %is_st = icmp ne i32 %st, 0
+  br i1 %is_st, label %ret_0, label %chk_done
+
+chk_done:
+  %done = icmp sge i64 %idx, %slen
+  br i1 %done, label %emit, label %branch
+
+emit:
+  %sub_v = call ptr @val_make_set_presorted(ptr %arena, ptr %cur_elems, i64 %cur_len)
+  %nenv = alloca %Env, align 8
+  call void @env_push(ptr %nenv, ptr %env, i32 %cur_sym, ptr %sub_v, i32 0)
+  call void @loc_restore(i32 %cur_sym, ptr %sub_v)
+  %kslot = getelementptr inbounds ptr, ptr %key_buf, i64 %key_len
+  store ptr %sub_v, ptr %kslot, align 8
+  %er = call i32 @eval_bounds_iter(ptr %arena, ptr %nenv, ptr %bounds, i64 %next_b, i64 %b_cnt, i64 %next_v, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %nkl_v)
+  ret i32 %er
+
+branch:
+  %idx1 = add i64 %idx, 1
+  %r0 = call i32 @eval_subset_stream_rec(ptr %arena, ptr %env, ptr %sarr, i64 %slen, i64 %idx1, ptr %cur_elems, i64 %cur_len, i32 %cur_sym, ptr %bounds, i64 %next_b, i64 %b_cnt, i64 %next_v, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %key_len, i64 %nkl_v)
+  %r0_stop = icmp ne i32 %r0, 0
+  br i1 %r0_stop, label %ret_r0, label %incl
+
+ret_r0:
+  ret i32 %r0
+
+incl:
+  %st2 = load i32, ptr @g_stream_stop, align 4
+  %is_st2 = icmp ne i32 %st2, 0
+  br i1 %is_st2, label %ret_0, label %incl_go
+
+incl_go:
+  %sp = getelementptr inbounds ptr, ptr %sarr, i64 %idx
+  %sv = load ptr, ptr %sp, align 8
+  %dp = getelementptr inbounds ptr, ptr %cur_elems, i64 %cur_len
+  store ptr %sv, ptr %dp, align 8
+  %cl1 = add i64 %cur_len, 1
+  %r1 = call i32 @eval_subset_stream_rec(ptr %arena, ptr %env, ptr %sarr, i64 %slen, i64 %idx1, ptr %cur_elems, i64 %cl1, i32 %cur_sym, ptr %bounds, i64 %next_b, i64 %b_cnt, i64 %next_v, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %key_len, i64 %nkl_v)
+  ret i32 %r1
+
+ret_0:
+  ret i32 0
+}
+
 ; Return codes: 0 = continue, 2 = short-circuit FALSE (\A), 3 = short-circuit TRUE (\E/CHOOSE), -1 = error
 ; Lazy streaming over [D -> C] for \A (mode=0), \E (mode=1), CHOOSE (mode=5) — avoids O(|C|^|D|) materialization
 define internal i32 @eval_func_set_stream_rec(ptr %arena, ptr %env, ptr %darr, i64 %dlen, ptr %carr, i64 %clen, i64 %idx, ptr %cur_kvs, i32 %cur_sym, ptr %bounds, i64 %next_b, i64 %b_cnt, i64 %next_v, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %key_len, i64 %nkl_v) {
@@ -3598,7 +3646,51 @@ eval_dom:
   %m_01 = or i1 %m_is0, %m_is1
   %m_ok = or i1 %m_01, %m_is5
   %try_fs = and i1 %is_fset, %m_ok
-  br i1 %try_fs, label %fs_stream_chk, label %eval_dom_mat
+  br i1 %try_fs, label %fs_stream_chk, label %sub_stream_pre
+
+sub_stream_pre:
+  %is_un10 = icmp eq i32 %dom_k, 10
+  %m_is4 = icmp eq i32 %mode, 4
+  %try_sub = and i1 %is_un10, %m_is4
+  br i1 %try_sub, label %sub_stream_chk, label %eval_dom_mat
+
+sub_stream_chk:
+  %p_sub_op = getelementptr inbounds %AstNode, ptr %dom_ast, i32 0, i32 1
+  %sub_op = load i32, ptr %p_sub_op, align 4
+  %is_sub3 = icmp eq i32 %sub_op, 3
+  %p_sub_fl = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 3
+  %sub_fl = load i32, ptr %p_sub_fl, align 4
+  %sub_nt = icmp eq i32 %sub_fl, 0
+  %p_sub_vc = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 9
+  %sub_vc = load i64, ptr %p_sub_vc, align 8
+  %sub_1v = icmp sle i64 %sub_vc, 1
+  %sub_ok1 = and i1 %is_sub3, %sub_nt
+  %sub_go = and i1 %sub_ok1, %sub_1v
+  br i1 %sub_go, label %sub_stream_do, label %eval_dom_mat
+
+sub_stream_do:
+  %p_sub_base = getelementptr inbounds %AstNode, ptr %dom_ast, i32 0, i32 5
+  %sub_base_ast = load ptr, ptr %p_sub_base, align 8
+  %sub_bv = call ptr @eval_expr(ptr %arena, ptr %env, ptr %sub_base_ast)
+  %sub_bn = icmp eq ptr %sub_bv, null
+  br i1 %sub_bn, label %ret_err, label %sub_stream_run
+
+sub_stream_run:
+  %sub_slp = alloca i64, align 8
+  %sub_sarr = call ptr @val_set_to_array(ptr %arena, ptr %sub_bv, ptr %sub_slp)
+  %sub_slen = load i64, ptr %sub_slp, align 8
+  %sub_eb0 = shl i64 %sub_slen, 3
+  %sub_eb_nz = icmp sgt i64 %sub_eb0, 0
+  %sub_eb = select i1 %sub_eb_nz, i64 %sub_eb0, i64 8
+  %sub_elems = call ptr @arena_alloc(ptr %arena, i64 %sub_eb)
+  %p_sub_sym = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 1
+  %sub_sym = load i32, ptr %p_sub_sym, align 4
+  %sub_old = call ptr @loc_swap(i32 %sub_sym, ptr null)
+  %sub_nb = add i64 %b_idx, 1
+  %sub_nkl = add i64 %key_len, 1
+  %sub_res = call i32 @eval_subset_stream_rec(ptr %arena, ptr %env, ptr %sub_sarr, i64 %sub_slen, i64 0, ptr %sub_elems, i64 0, i32 %sub_sym, ptr %bounds, i64 %sub_nb, i64 %b_cnt, i64 0, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %key_len, i64 %sub_nkl)
+  call void @loc_restore(i32 %sub_sym, ptr %sub_old)
+  ret i32 %sub_res
 
 fs_stream_chk:
   %p_fs_fl = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 3
