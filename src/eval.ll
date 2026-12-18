@@ -3653,6 +3653,35 @@ mat_dom:
   %dlen_p = alloca i64, align 8
   %darr = call ptr @val_set_to_array(ptr %arena, ptr %dom_v, ptr %dlen_p)
   %dlen = load i64, ptr %dlen_p, align 8
+  %is_empty_d = icmp eq i64 %dlen, 0
+  %eb_start = add i64 %b_idx, 1
+  %has_more_b = icmp slt i64 %eb_start, %b_cnt
+  %chk_rem_b = and i1 %is_empty_d, %has_more_b
+  br i1 %chk_rem_b, label %empty_chk_loop, label %mat_dom_go
+
+empty_chk_loop:
+  %eb_i = phi i64 [ %eb_start, %mat_dom ], [ %eb_ni, %empty_chk_ok ]
+  %eb_done = icmp sge i64 %eb_i, %b_cnt
+  br i1 %eb_done, label %ret_cont, label %empty_chk_body
+
+empty_chk_body:
+  %eb_slot = getelementptr inbounds ptr, ptr %bounds, i64 %eb_i
+  %eb_node = load ptr, ptr %eb_slot, align 8
+  %eb_dp = getelementptr inbounds %AstNode, ptr %eb_node, i32 0, i32 5
+  %eb_dom = load ptr, ptr %eb_dp, align 8
+  %eb_dnull = icmp eq ptr %eb_dom, null
+  br i1 %eb_dnull, label %err_inf, label %empty_chk_eval
+
+empty_chk_eval:
+  %eb_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %eb_dom)
+  %eb_verr = icmp eq ptr %eb_v, null
+  br i1 %eb_verr, label %ret_err, label %empty_chk_ok
+
+empty_chk_ok:
+  %eb_ni = add i64 %eb_i, 1
+  br label %empty_chk_loop
+
+mat_dom_go:
   %p_bflags = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 3
   %bflags = load i32, ptr %p_bflags, align 4
   %is_tup_bit = and i32 %bflags, 8
@@ -3669,7 +3698,7 @@ mat_dom:
 
 ; Tuple destructuring: <<v1, ..., vk>> \in D
 tup_loop:
-  %ti = phi i64 [ 0, %mat_dom ], [ %nti, %tup_next ]
+  %ti = phi i64 [ 0, %mat_dom_go ], [ %nti, %tup_next ]
   %tdone = icmp sge i64 %ti, %dlen
   br i1 %tdone, label %ret_cont, label %tup_body
 
