@@ -114,6 +114,13 @@ else ifeq ($(TARGET),arm64-windows)
 else
   GPU_SRCS := gpu/gpu_stub.ll
 endif
+ifeq ($(TARGET),x86_64-linux)
+  GPU_RUNNER_EMBED := $(BUILD_DIR)/x86_64-linux_gpu_runner_embed.ll
+else ifeq ($(TARGET),arm64-linux)
+  GPU_RUNNER_EMBED := $(BUILD_DIR)/arm64-linux_gpu_runner_embed.ll
+else
+  GPU_RUNNER_EMBED := runtime/gpu_runner_stub.ll
+endif
 ALL_LL     := $(wildcard runtime/*.ll) $(SRC_SRCS) $(wildcard gpu/*.ll)
 T_PREFIX   := $(BUILD_DIR)/$(TARGET)
 
@@ -149,10 +156,16 @@ $(BUILD_DIR)/src/%.o: src/%.ll
 	@mkdir -p $(dir $@)
 	$(CLANG) $(LLVM_FLAGS) -c $< -o $@
 
+$(BUILD_DIR)/x86_64-linux_gpu_runner_embed.ll: $(BUILD_DIR)/irontla-gpu-runner-x86_64-linux scripts/bin2ll.sh
+	sh scripts/bin2ll.sh $< $@ g_gpu_runner
+
+$(BUILD_DIR)/arm64-linux_gpu_runner_embed.ll: $(BUILD_DIR)/irontla-gpu-runner-arm64-linux scripts/bin2ll.sh
+	sh scripts/bin2ll.sh $< $@ g_gpu_runner
+
 # Whole-program LLVM IR LTO build for $(TARGET_BIN)
-$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll
+$(T_PREFIX).bc: $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll $(GPU_RUNNER_EMBED)
 	@mkdir -p $(BUILD_DIR)
-	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll -o $@
+	$(LLVM_LINK) $(RT_SRCS) $(SRC_SRCS) $(GPU_SRCS) $(T_PREFIX)_aot_rt_embed.ll $(GPU_RUNNER_EMBED) -o $@
 
 $(T_PREFIX).opt.bc: $(T_PREFIX).bc
 	$(OPT) $(OPT_FLAGS) $< -o $@

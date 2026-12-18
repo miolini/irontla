@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           mkdir -Force build
-          $rt = @("runtime/sys_x86_64_windows.ll", "runtime/mem.ll", "runtime/io.ll", "runtime/hash.ll", "runtime/aot_rt_stub.ll")
+          $rt = @("runtime/sys_x86_64_windows.ll", "runtime/mem.ll", "runtime/io.ll", "runtime/hash.ll", "runtime/aot_rt_stub.ll", "runtime/gpu_runner_stub.ll")
           $src = (Get-ChildItem src/*.ll | ForEach-Object { $_.FullName })
           llvm-link @rt @src -o build/x86_64-windows.bc
           opt --disable-simplify-libcalls --internalize-public-api-list=start,irontla_entry,__chkstk -passes='internalize,default<O3>' build/x86_64-windows.bc -o build/x86_64-windows.opt.bc

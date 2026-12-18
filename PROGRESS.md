@@ -1,6 +1,13 @@
 # IronTLA Progress
 
-Current version: `v1.0.5` (updated December 18, 2026).
+Current version: `v1.0.6` (updated December 18, 2026).
+
+## `v1.0.6` - Single-Binary Distribution with Embedded Linux GPU Runner (December 18, 2026)
+
+Embedded `irontla-gpu-runner` (~60 KB) directly inside the static `irontla-x86_64-linux` and `irontla-arm64-linux` ELF binaries via [scripts/bin2ll.sh](file:///Users/mio/work/irontla/scripts/bin2ll.sh) and [Makefile](file:///Users/mio/work/irontla/Makefile) (plus [runtime/gpu_runner_stub.ll](file:///Users/mio/work/irontla/runtime/gpu_runner_stub.ll) for other targets and standalone [ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml) builds). Updated [src/main.ll](file:///Users/mio/work/irontla/src/main.ll) (`@ensure_embedded_gpu_runner`) to detect, extract, and cache the embedded Linux GPU runner atomically at `/tmp/irontla_gpu_<hash>` when no external runner is present, so every OS and architecture ships as a single executable binary with zero companion files.
+
+- **Verification:**
+  - `make check-version` (`v1.0.6`), `make verify-ir`, `make all-targets` (`8/8` targets, `0` undefined libc/CRT symbols), `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`), and `make test-gpu-corpus` (`25/25` GPU==CPU).
 
 ## `v1.0.5` - Embedded Per-Target `aot_runtime.o` Inside `irontla` (December 18, 2026)
 

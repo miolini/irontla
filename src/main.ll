@@ -34,13 +34,18 @@
 ; -----------------------------------------------------------------------------
 ; External Runtime & Cross-Module Declarations
 ; -----------------------------------------------------------------------------
+@g_gpu_runner_len  = external constant i64
+@g_gpu_runner_data = external constant [0 x i8]
 declare i32  @sys_ncpu()
 declare i32  @sys_open(ptr, i32, i32)
+declare i64  @sys_write(i32, ptr, i64)
 declare i32  @sys_close(i32)
 declare ptr  @sys_getenv(ptr)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
 declare i32  @sys_unlink(ptr)
+declare i32  @sys_rename(ptr, ptr)
+declare i64  @fnv1a_64(ptr, i64)
 declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
@@ -139,7 +144,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 1.0.5 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 1.0.6 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -223,12 +228,94 @@ declare void @gpu_set_ooc_mode(i32)
 @.str_arg_ooc      = private unnamed_addr constant [6 x i8]  c"--ooc\00"
 @.str_gpu_runner   = private unnamed_addr constant [19 x i8] c"irontla-gpu-runner\00"
 @.str_gpu_runner_fb = private unnamed_addr constant [27 x i8] c"./build/irontla-gpu-runner\00"
+@.str_gr_pfx       = private unnamed_addr constant [18 x i8] c"/tmp/irontla_gpu_\00"
+@.str_gr_tmp       = private unnamed_addr constant [5 x i8]  c".tmp\00"
+@.str_gr_hex       = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
 @.str_arg_backend  = private unnamed_addr constant [10 x i8] c"--backend\00"
 @.msg_mlir_ok      = private unnamed_addr constant [28 x i8] c"Emitted MLIR GPU module to \00"
 @.err_mlir_unsup   = private unnamed_addr constant [72 x i8] c"Error: Spec cannot be lowered to MLIR GPU kernel (unsupported syntax).\0A\00"
 @.msg_gpu_fb       = private unnamed_addr constant [45 x i8] c"Error: Spec not eligible for GPU execution (\00"
 @.msg_gpu_fb2      = private unnamed_addr constant [4 x i8]  c").\0A\00"
-@.msg_gpu_norun    = private unnamed_addr constant [106 x i8] c"Error: Vulkan GPU runtime not available (install Vulkan/MoltenVK, or build irontla-gpu-runner on Linux).\0A\00"
+@.msg_gpu_norun    = private unnamed_addr constant [76 x i8] c"Error: Vulkan GPU runtime not available (install Vulkan/MoltenVK drivers).\0A\00"
+
+define internal ptr @ensure_embedded_gpu_runner(ptr %buf) {
+entry:
+  %len = load i64, ptr @g_gpu_runner_len, align 8
+  %has = icmp sgt i64 %len, 0
+  br i1 %has, label %fmt, label %none
+fmt:
+  %h = call i64 @fnv1a_64(ptr @g_gpu_runner_data, i64 %len)
+  call ptr @rt_memcpy(ptr %buf, ptr @.str_gr_pfx, i64 17)
+  br label %hex_loop
+hex_loop:
+  %hi = phi i64 [ 0, %fmt ], [ %hi1, %hex_loop ]
+  %h_sub = sub i64 15, %hi
+  %sh = shl i64 %h_sub, 2
+  %nib0 = lshr i64 %h, %sh
+  %nib = and i64 %nib0, 15
+  %hp = getelementptr inbounds [17 x i8], ptr @.str_gr_hex, i64 0, i64 %nib
+  %hc = load i8, ptr %hp, align 1
+  %dst_off = add i64 17, %hi
+  %dp = getelementptr inbounds i8, ptr %buf, i64 %dst_off
+  store i8 %hc, ptr %dp, align 1
+  %hi1 = add i64 %hi, 1
+  %hmore = icmp slt i64 %hi1, 16
+  br i1 %hmore, label %hex_loop, label %hex_done
+hex_done:
+  %nul_p = getelementptr inbounds i8, ptr %buf, i64 33
+  store i8 0, ptr %nul_p, align 1
+  %cfd = call i32 @sys_open(ptr %buf, i32 0, i32 0)
+  %hit = icmp sge i32 %cfd, 0
+  br i1 %hit, label %cache_hit, label %write_tmp
+cache_hit:
+  call i32 @sys_close(i32 %cfd)
+  ret ptr %buf
+write_tmp:
+  %tbuf = alloca [64 x i8], align 1
+  call ptr @rt_memcpy(ptr %tbuf, ptr %buf, i64 33)
+  %tp_ext = getelementptr inbounds i8, ptr %tbuf, i64 33
+  call ptr @rt_memcpy(ptr %tp_ext, ptr @.str_gr_tmp, i64 5)
+  ; O_WRONLY|O_CREAT|O_TRUNC = 1537, mode 0755 = 493
+  %wfd = call i32 @sys_open(ptr %tbuf, i32 1537, i32 493)
+  %wok = icmp sge i32 %wfd, 0
+  br i1 %wok, label %wloop, label %none
+wloop:
+  %off = phi i64 [ 0, %write_tmp ], [ %off1, %wcont ]
+  %rem = sub i64 %len, %off
+  %wdone = icmp sle i64 %rem, 0
+  br i1 %wdone, label %wclose, label %wstep
+wstep:
+  %src = getelementptr inbounds i8, ptr @g_gpu_runner_data, i64 %off
+  %nw = call i64 @sys_write(i32 %wfd, ptr %src, i64 %rem)
+  %good = icmp sgt i64 %nw, 0
+  br i1 %good, label %wcont, label %wclose
+wcont:
+  %off1 = add i64 %off, %nw
+  br label %wloop
+wclose:
+  call i32 @sys_close(i32 %wfd)
+  %full = icmp eq i64 %off, %len
+  br i1 %full, label %do_ren, label %fail_unlk
+do_ren:
+  %rr = call i32 @sys_rename(ptr %tbuf, ptr %buf)
+  %rok = icmp eq i32 %rr, 0
+  br i1 %rok, label %ret_ok, label %race_chk
+race_chk:
+  call i32 @sys_unlink(ptr %tbuf)
+  %rfd = call i32 @sys_open(ptr %buf, i32 0, i32 0)
+  %r_hit = icmp sge i32 %rfd, 0
+  br i1 %r_hit, label %race_hit, label %none
+race_hit:
+  call i32 @sys_close(i32 %rfd)
+  ret ptr %buf
+fail_unlk:
+  call i32 @sys_unlink(ptr %tbuf)
+  br label %none
+ret_ok:
+  ret ptr %buf
+none:
+  ret ptr null
+}
 @.msg_gpu_ooc_fb   = private unnamed_addr constant [76 x i8] c"[IronTLA] Handing off to Hybrid GPU-Expand + CPU + disk-dedup out-of-core.\0A\00"
 @.fl_simulate      = private unnamed_addr constant [10 x i8] c"-simulate\00"
 @.fl_generate      = private unnamed_addr constant [10 x i8] c"-generate\00"
@@ -3390,7 +3477,12 @@ probe_auto_gpu_close0:
 probe_auto_gpu_fb:
   %ag_fd = call i32 @sys_open(ptr @.str_gpu_runner_fb, i32 0, i32 0)
   %ag_has_bin = icmp sge i32 %ag_fd, 0
-  br i1 %ag_has_bin, label %probe_auto_gpu_close1, label %do_run_checker
+  br i1 %ag_has_bin, label %probe_auto_gpu_close1, label %probe_auto_gpu_emb
+
+probe_auto_gpu_emb:
+  %ag_elen = load i64, ptr @g_gpu_runner_len, align 8
+  %ag_has_emb = icmp sgt i64 %ag_elen, 0
+  br i1 %ag_has_emb, label %probe_auto_gpu_elig, label %do_run_checker
 
 probe_auto_gpu_close1:
   call i32 @sys_close(i32 %ag_fd)
@@ -3532,6 +3624,8 @@ gpu_inproc:
   br label %gpu_chk_ooc_fb
 
 gpu_spawn:
+  %emb_gr_buf = alloca [64 x i8], align 1
+  %emb_gr_p = call ptr @ensure_embedded_gpu_runner(ptr %emb_gr_buf)
   %gpid = call i32 @sys_fork()
   %g_is_child = icmp eq i32 %gpid, 0
   br i1 %g_is_child, label %gpu_child, label %gpu_parent
@@ -3542,6 +3636,13 @@ gpu_child:
   ; Fallback path ./build/irontla-gpu-runner
   store ptr @.str_gpu_runner_fb, ptr %ca0, align 8
   call i64 @sys_execve(ptr @.str_gpu_runner_fb, ptr %c_argv, ptr %genvp)
+  %has_emb_gr = icmp ne ptr %emb_gr_p, null
+  br i1 %has_emb_gr, label %gpu_child_emb, label %gpu_child_fail
+gpu_child_emb:
+  store ptr %emb_gr_p, ptr %ca0, align 8
+  call i64 @sys_execve(ptr %emb_gr_p, ptr %c_argv, ptr %genvp)
+  br label %gpu_child_fail
+gpu_child_fail:
   call void @sys_exit(i32 127)
   unreachable
 
