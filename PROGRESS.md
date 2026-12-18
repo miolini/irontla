@@ -1,8 +1,8 @@
 # IronTLA Progress
 
-Current version: `v1.0.6` (updated December 18, 2026).
+Current version: `v1.0.7` (updated December 18, 2026).
 
-## `main` (post-`v1.0.6`) - Fix All 7 `model-checker-hardening` Findings (`#583`-`#589`) (December 18, 2026)
+## `v1.0.7` - Fix All 7 `model-checker-hardening` Findings (`#583`-`#589`) (December 18, 2026)
 
 Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardening` in pure LLVM IR:
 
