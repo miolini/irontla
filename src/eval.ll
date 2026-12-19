@@ -17046,6 +17046,10 @@ chk:
     i32 3,  label %ret_yes
     i32 4,  label %chk_id
     i32 5,  label %ret_no
+    i32 12, label %ret_no
+    i32 13, label %ret_no
+    i32 15, label %ret_no
+    i32 17, label %ret_no
     i32 18, label %ret_no
     i32 45, label %ret_no
     i32 46, label %ret_no
