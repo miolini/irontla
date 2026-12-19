@@ -1,6 +1,10 @@
 # IronTLA Progress
 
-Current version: `v1.0.7` (updated December 18, 2026).
+Current version: `v1.0.8` (updated December 19, 2026).
+
+## `v1.0.8` - `model-checker-hardening` `#500`-`#514`, CI Fixes, and `SplashMultiWriter` Fix (December 19, 2026)
+
+Includes all fixes since `v1.0.7`: `model-checker-hardening` `#500`-`#514` (full details below), multi-platform CI/AOT/Win64/futex fixes (`ba27505`, `337f2ff`, `abd5730`, `747c449`), and the `ast_is_state_only` regression fix for `SplashMultiWriter.tla` (`f43435c`).
 
 ## `v1.0.7` - Fix All 7 `model-checker-hardening` Findings (`#583`-`#589`) (December 18, 2026)
 
