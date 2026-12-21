@@ -6,6 +6,17 @@ Current version: `v1.0.8` (updated December 19, 2026).
 
 Includes all fixes since `v1.0.7`: `model-checker-hardening` `#500`-`#514` (full details below), multi-platform CI/AOT/Win64/futex fixes (`ba27505`, `337f2ff`, `abd5730`, `747c449`), and the `ast_is_state_only` regression fix for `SplashMultiWriter.tla` (`f43435c`).
 
+### Post-`v1.0.8` Fixes (`miolini/irontla#3` & GPU dynamic `AST_SET_ENUM`)
+
+- **`miolini/irontla#3` (CONSTRAINT / ACTION_CONSTRAINT excluded-state checking):**
+  - Disabled unsound partial-state pruning in `@eval_set_early_constraints` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) so generated counts, deadlock detection, and invariant/action-property checks see all generated successors.
+  - Updated sequential BFS (`@checker_seq_next_cb`, `stop_state_prop`, `stop_act_prop`, `succ_inv_violated`, `succ_act_prop_violated`), parallel BFS (`@checker_par_next_cb`, `par_err_12`), initial states (`init_loop`, `init_inv_violated`, `init_prop_violated`), simulation, and DFID in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) to check invariants (and implied action properties where applicable) on `CONSTRAINT`- / `ACTION_CONSTRAINT`-excluded states without adding them to `FpSet`, inflating `distinct`, or enqueuing them for expansion.
+  - Updated `@gm_emit_commit_state` in [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll) to emit an `else` branch on the `scf.if` constraint guard that evaluates all invariants on excluded successors and records violations (`ctrl[7]=12`, `ctrl[14]=inv_id`, error state).
+- **GPU dynamic `AST_SET_ENUM` in `ab_in_dyn` ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):** Added lowering for scalar `v' \in {e_0, ..., e_{k-1}}` (`1 <= k <= 16`) with dynamic expressions such as `(x + 1) % 4`, deduplicating runtime element values via pairwise `!=` guards.
+- **Regression test & Verification:**
+  - Added [tests/gpu_corpus/ConstraintInvViol.tla](file:///Users/mio/work/irontla/tests/gpu_corpus/ConstraintInvViol.tla) and [.cfg](file:///Users/mio/work/irontla/tests/gpu_corpus/ConstraintInvViol.cfg).
+  - `make verify-ir`, `make build/irontla`, `make test-runtime` (`ALL RUNTIME TESTS PASSED! cnt=150001`), `make test-gpu-corpus` (`26 passed, 0 failed`), `SplashMultiWriter.tla` (`-w 1` and `-w 4`: `387871` gen, `96296` dist, depth `24`), and 23 verification matrix cases across `Boundary.tla` (`CONSTRAINT` & `ACTION_CONSTRAINT`, CPU `-w 1`/`-w 4`, `--gpu`, `-dfid`, `-simulate`), `BoundaryInit.tla`, and `BoundaryDL.tla` all passed with exact TLC parity (`5 states generated, 2 distinct states found`, `0 -> 1 -> 2` trace, exit `12`).
+
 ## `v1.0.7` - Fix All 7 `model-checker-hardening` Findings (`#583`-`#589`) (December 18, 2026)
 
 Fixed all 7 issues filed on December 18, 2026 in `tlaplus/model-checker-hardening` in pure LLVM IR:

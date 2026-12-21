@@ -16926,49 +16926,6 @@ define void @eval_set_early_constraints(ptr %mod, ptr %cfg) {
 entry:
   store ptr %mod, ptr @g_ec_mod, align 8
   store i64 0, ptr @g_ec_cnt, align 8
-  %is_n = icmp eq ptr %cfg, null
-  br i1 %is_n, label %done, label %load_c
-load_c:
-  %p_cs = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 10
-  %cs = load ptr, ptr %p_cs, align 8
-  %p_nc = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
-  %nc = load i64, ptr %p_nc, align 8
-  %has = icmp sgt i64 %nc, 0
-  br i1 %has, label %loop, label %done
-loop:
-  %i = phi i64 [ 0, %load_c ], [ %ni, %next ]
-  %out_k = phi i64 [ 0, %load_c ], [ %nok, %next ]
-  %d1 = icmp sge i64 %i, %nc
-  %d2 = icmp sge i64 %out_k, 16
-  %dd = or i1 %d1, %d2
-  br i1 %dd, label %fin, label %body
-body:
-  %sp = getelementptr inbounds i32, ptr %cs, i64 %i
-  %sym = load i32, ptr %sp, align 4
-  %op = call ptr @module_find_op(ptr %mod, i32 %sym)
-  %has_op = icmp ne ptr %op, null
-  br i1 %has_op, label %chk_m, label %next
-chk_m:
-  %p_ob = getelementptr inbounds %AstNode, ptr %op, i32 0, i32 5
-  %ob = load ptr, ptr %p_ob, align 8
-  %mask = call i64 @eval_collect_var_mask(ptr %mod, ptr %ob, i32 0)
-  %valid = icmp sgt i64 %mask, 0
-  br i1 %valid, label %add_c, label %next
-add_c:
-  %np = getelementptr inbounds [16 x ptr], ptr @g_ec_nodes, i64 0, i64 %out_k
-  %mp = getelementptr inbounds [16 x i64], ptr @g_ec_masks, i64 0, i64 %out_k
-  store ptr %ob, ptr %np, align 8
-  store i64 %mask, ptr %mp, align 8
-  %ok1 = add i64 %out_k, 1
-  br label %next
-next:
-  %nok = phi i64 [ %out_k, %body ], [ %out_k, %chk_m ], [ %ok1, %add_c ]
-  %ni = add i64 %i, 1
-  br label %loop
-fin:
-  store i64 %out_k, ptr @g_ec_cnt, align 8
-  br label %done
-done:
   ret void
 }
 

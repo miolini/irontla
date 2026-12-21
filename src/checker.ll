@@ -2037,7 +2037,7 @@ step_choose:
   ; Check CONSTRAINT and ACTION_CONSTRAINT
   %crc = call i32 @checker_check_constraints(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %cand)
   %c_ok = icmp eq i32 %crc, 1
-  br i1 %c_ok, label %step_chk_ac, label %trace_next
+  br i1 %c_ok, label %step_chk_ac, label %sim_excl_chk
 
 step_chk_ac:
   %has_ac = icmp ne ptr %ac_body, null
@@ -2046,7 +2046,21 @@ step_chk_ac:
 do_sim_ac:
   %acrc = call i32 @eval_action_prop(ptr %scratch_arena, ptr %mod, ptr %ac_body, ptr %cur_st, ptr %cand)
   %ac_ok = icmp eq i32 %acrc, 1
-  br i1 %ac_ok, label %step_copy, label %trace_next
+  br i1 %ac_ok, label %step_copy, label %sim_excl_chk
+
+sim_excl_chk:
+  %sim_ec = call ptr @state_deep_copy_shared(ptr %state_arena, ptr %scratch_arena, ptr %cand)
+  %sim_ec_ok = icmp ne ptr %sim_ec, null
+  br i1 %sim_ec_ok, label %sim_excl_inv, label %trace_next
+
+sim_excl_inv:
+  %sim_ei = call i32 @checker_check_invariants(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %sim_ec, ptr %violated_sym)
+  %sim_ev = icmp eq i32 %sim_ei, 1
+  br i1 %sim_ev, label %sim_excl_viol, label %trace_next
+
+sim_excl_viol:
+  call i32 @buf_push_ptr(ptr %trace_buf, ptr %sim_ec)
+  br label %sim_inv_viol
 
 step_copy:
   %nxt_copy = call ptr @state_deep_copy_shared(ptr %state_arena, ptr %scratch_arena, ptr %cand)
@@ -6288,7 +6302,7 @@ entry:
 
 cs_ok:
   %ncs_pass = icmp eq i32 %ncs_rc, 1
-  br i1 %ncs_pass, label %chk_ac, label %cont_ok
+  br i1 %ncs_pass, label %chk_ac, label %excluded_chk
 
 chk_ac:
   %ac_body = load ptr, ptr %p_ac, align 8
@@ -6306,7 +6320,82 @@ do_ac:
 
 ac_chk_pass:
   %ac_pass = icmp eq i32 %ac_rc, 1
-  br i1 %ac_pass, label %chk_act_props, label %cont_ok
+  br i1 %ac_pass, label %chk_act_props, label %excluded_chk
+
+excluded_chk:
+  ; Check invariants and implied action properties even on CONSTRAINT/ACTION_CONSTRAINT-excluded successors (mch/irontla#3)
+  %ex_vsym_p = load ptr, ptr %p_vsym, align 8
+  %ex_irc = call i32 @checker_check_invariants(ptr %sc, ptr %mod, ptr %cfg, ptr %nxt_st, ptr %ex_vsym_p)
+  %ex_viol = icmp eq i32 %ex_irc, 1
+  br i1 %ex_viol, label %ex_inv_viol, label %ex_chk_ierr
+
+ex_chk_ierr:
+  %ex_ierr = icmp slt i32 %ex_irc, 0
+  br i1 %ex_ierr, label %stop_76, label %excluded_chk_ap
+
+ex_inv_viol:
+  %ex_ctf = load i32, ptr @g_continue, align 4
+  %ex_cont = icmp ne i32 %ex_ctf, 0
+  br i1 %ex_cont, label %ex_cont_viol, label %stop_state_prop
+
+ex_cont_viol:
+  %ex_dst = load ptr, ptr %p_dst, align 8
+  %ex_sb = load ptr, ptr %p_sb, align 8
+  %ex_nd = load i64, ptr %p_nd64, align 8
+  %ex_cp = call ptr @state_deep_copy_shared(ptr %ex_dst, ptr %sc, ptr %nxt_st)
+  %ex_cp_ok = icmp ne ptr %ex_cp, null
+  br i1 %ex_cp_ok, label %ex_cont_print, label %excluded_chk_ap
+
+ex_cont_print:
+  %ex_d32 = trunc i64 %ex_nd to i32
+  %ex_dp_f = getelementptr inbounds %State, ptr %ex_cp, i32 0, i32 2
+  store i32 %ex_d32, ptr %ex_dp_f, align 4
+  %ex_pp_f = getelementptr inbounds %State, ptr %ex_cp, i32 0, i32 4
+  store i64 %head, ptr %ex_pp_f, align 8
+  call i32 @buf_push_ptr(ptr %ex_sb, ptr %ex_cp)
+  %ex_vsc = load i32, ptr %ex_vsym_p, align 4
+  call void @checker_tool_start(i64 2110, i64 1)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv1)
+  call void @checker_print_sym(i32 1, i32 %ex_vsc)
+  call void @io_write_cstr(i32 1, ptr @.str_err_inv2)
+  call void @checker_tool_end(i64 2110)
+  call void @checker_tool_start(i64 2121, i64 4)
+  call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
+  call void @checker_tool_end(i64 2121)
+  %ex_al_c = load ptr, ptr %p_al, align 8
+  %ex_sbdp = getelementptr inbounds %Buf, ptr %ex_sb, i32 0, i32 0
+  %ex_sblp = getelementptr inbounds %Buf, ptr %ex_sb, i32 0, i32 1
+  %ex_sbd = load ptr, ptr %ex_sbdp, align 8
+  %ex_sbl = load i64, ptr %ex_sblp, align 8
+  %ex_sbc = ashr i64 %ex_sbl, 3
+  %ex_idx = sub i64 %ex_sbc, 1
+  call void @checker_print_trace(ptr %sc, ptr %mod, ptr %ex_al_c, ptr %ex_sbd, i64 %ex_idx)
+  %ex_sbl_pop = sub i64 %ex_sbl, 8
+  store i64 %ex_sbl_pop, ptr %ex_sblp, align 8
+  %ex_ferrp = load ptr, ptr %p_ferr, align 8
+  %ex_ferr0 = load i32, ptr %ex_ferrp, align 4
+  %ex_nofe = icmp eq i32 %ex_ferr0, 0
+  %ex_ferr1 = select i1 %ex_nofe, i32 12, i32 %ex_ferr0
+  store i32 %ex_ferr1, ptr %ex_ferrp, align 4
+  br label %excluded_chk_ap
+
+excluded_chk_ap:
+  %ex_hprp = load i32, ptr %p_hprp, align 4
+  %ex_do_ap = icmp ne i32 %ex_hprp, 0
+  br i1 %ex_do_ap, label %ex_act_props, label %cont_ok
+
+ex_act_props:
+  %ex_aprc = call i32 @checker_check_action_props(ptr %sc, ptr %mod, ptr %cfg, ptr %cur_st, ptr %nxt_st, ptr %ex_vsym_p)
+  %ex_apv = icmp eq i32 %ex_aprc, 1
+  br i1 %ex_apv, label %stop_act_prop, label %ex_ap_chk2
+
+ex_ap_chk2:
+  %ex_api = icmp eq i32 %ex_aprc, 2
+  br i1 %ex_api, label %stop_state_prop, label %ex_ap_chk3
+
+ex_ap_chk3:
+  %ex_ape = icmp slt i32 %ex_aprc, 0
+  br i1 %ex_ape, label %stop_75, label %cont_ok
 
 chk_act_props:
   %hprp = load i32, ptr %p_hprp, align 4
@@ -6565,9 +6654,6 @@ stop_sp_push:
   %sp_pp_f = getelementptr inbounds %State, ptr %sp_cp, i32 0, i32 4
   store i64 %head, ptr %sp_pp_f, align 8
   call i32 @buf_push_ptr(ptr %sp_sb, ptr %sp_cp)
-  %sp_d0 = load i64, ptr %sp_dp, align 8
-  %sp_d1 = add i64 %sp_d0, 1
-  store i64 %sp_d1, ptr %sp_dp, align 8
   br label %stop_sp_ret
 
 stop_sp_ret:
@@ -6590,9 +6676,6 @@ stop_ap_push:
   %ap_pp_f = getelementptr inbounds %State, ptr %ap_cp, i32 0, i32 4
   store i64 %head, ptr %ap_pp_f, align 8
   call i32 @buf_push_ptr(ptr %ap_sb, ptr %ap_cp)
-  %ap_d0 = load i64, ptr %ap_dp, align 8
-  %ap_d1 = add i64 %ap_d0, 1
-  store i64 %ap_d1, ptr %ap_dp, align 8
   br label %stop_ap_ret
 
 stop_ap_ret:
@@ -6657,7 +6740,69 @@ entry:
 
 cs_ok:
   %ncs_pass = icmp eq i32 %ncs_rc, 1
-  br i1 %ncs_pass, label %dedup, label %cont_ok
+  br i1 %ncs_pass, label %dedup, label %par_excl_chk
+
+par_excl_chk:
+  %pe_vsym_p = load ptr, ptr %p_vsym, align 8
+  %pe_irc = call i32 @checker_check_invariants(ptr %sc, ptr %mod, ptr %cfg, ptr %nxt_st, ptr %pe_vsym_p)
+  %pe_viol = icmp eq i32 %pe_irc, 1
+  br i1 %pe_viol, label %par_excl_viol, label %par_excl_chk_err
+
+par_excl_chk_err:
+  %pe_err = icmp slt i32 %pe_irc, 0
+  br i1 %pe_err, label %w_err_76, label %cont_ok
+
+par_excl_viol:
+  %pe_ec12 = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 3
+  %pe_cx = cmpxchg ptr %pe_ec12, i32 0, i32 12 acq_rel monotonic
+  %pe_won = extractvalue { i32, i1 } %pe_cx, 1
+  br i1 %pe_won, label %par_excl_copy, label %stop_now
+
+par_excl_copy:
+  %pe_wa = load ptr, ptr %p_wa, align 8
+  %pe_wa_p1 = getelementptr inbounds %Arena, ptr %pe_wa, i32 0, i32 1
+  %pe_wa_used = load i64, ptr %pe_wa_p1, align 8
+  %pe_need_ref = icmp sgt i64 %pe_wa_used, 3670016
+  br i1 %pe_need_ref, label %pe_refill, label %pe_do_copy
+
+pe_refill:
+  %pe_pool = load ptr, ptr %p_pool, align 8
+  %pe_r_rc = call i32 @checker_par_claim_slab(ptr %ctrl, ptr %pe_pool, ptr %pe_wa)
+  %pe_r_oom = icmp slt i32 %pe_r_rc, 0
+  br i1 %pe_r_oom, label %w_oom_slab, label %pe_do_copy
+
+pe_do_copy:
+  %pe_rec_c = load i32, ptr @g_can_pp_rec, align 4
+  %pe_full_c = icmp ne i32 %pe_rec_c, 0
+  br i1 %pe_full_c, label %pe_cp_full, label %pe_cp_sh
+
+pe_cp_full:
+  %pe_np_f = call ptr @state_deep_copy(ptr %pe_wa, ptr %nxt_st)
+  br label %pe_cp_done
+
+pe_cp_sh:
+  %pe_np_s = call ptr @state_deep_copy_shared(ptr %pe_wa, ptr %sc, ptr %nxt_st)
+  br label %pe_cp_done
+
+pe_cp_done:
+  %pe_perm = phi ptr [ %pe_np_f, %pe_cp_full ], [ %pe_np_s, %pe_cp_sh ]
+  %pe_null = icmp eq ptr %pe_perm, null
+  br i1 %pe_null, label %w_oom_copy, label %pe_store
+
+pe_store:
+  %pe_nd64 = load i64, ptr %p_nd64, align 8
+  %pe_nd32 = trunc i64 %pe_nd64 to i32
+  %pe_gidx = load i64, ptr %p_gidx, align 8
+  %pe_p_nd = getelementptr inbounds %State, ptr %pe_perm, i32 0, i32 2
+  store i32 %pe_nd32, ptr %pe_p_nd, align 4
+  %pe_p_npf = getelementptr inbounds %State, ptr %pe_perm, i32 0, i32 4
+  store i64 %pe_gidx, ptr %pe_p_npf, align 8
+  %pe_vs = load i32, ptr %pe_vsym_p, align 4
+  %pe_esym = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 4
+  %pe_est  = getelementptr inbounds %ParCtrl, ptr %ctrl, i32 0, i32 6
+  store i32 %pe_vs, ptr %pe_esym, align 4
+  store ptr %pe_perm, ptr %pe_est, align 8
+  br label %stop_now
 
 dedup:
   %sf = load ptr, ptr %p_sf, align 8
@@ -8017,7 +8162,54 @@ init_loop:
 
 init_cs_ok:
   %cs_pass = icmp eq i32 %cs_rc, 1
-  br i1 %cs_pass, label %init_count_gen, label %init_cont
+  br i1 %cs_pass, label %init_count_gen, label %init_excl_chk
+
+init_excl_chk:
+  %iex_rc = call i32 @checker_check_invariants(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %st, ptr %violated_sym)
+  %iex_v = icmp eq i32 %iex_rc, 1
+  br i1 %iex_v, label %init_excl_push_inv, label %init_excl_chk_err
+
+init_excl_chk_err:
+  %iex_e = icmp slt i32 %iex_rc, 0
+  br i1 %iex_e, label %exit_76, label %init_excl_chk_ref
+
+init_excl_chk_ref:
+  br i1 %has_props, label %init_excl_ref, label %init_cont
+
+init_excl_ref:
+  %iex_rf = call i32 @checker_check_refine_init(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %st, ptr %violated_sym)
+  %iex_rfv = icmp eq i32 %iex_rf, 1
+  br i1 %iex_rfv, label %init_excl_push_prop, label %init_excl_rfe
+
+init_excl_rfe:
+  %iex_rf_err = icmp slt i32 %iex_rf, 0
+  br i1 %iex_rf_err, label %exit_76, label %init_cont
+
+init_excl_push_inv:
+  %iex_cp1 = call ptr @state_deep_copy_shared(ptr %dst_state_arena, ptr %scratch_arena, ptr %st)
+  %iex_cp1_ok = icmp ne ptr %iex_cp1, null
+  br i1 %iex_cp1_ok, label %init_excl_do_pinv, label %exit_oom
+
+init_excl_do_pinv:
+  %iex_d1 = getelementptr inbounds %State, ptr %iex_cp1, i32 0, i32 2
+  store i32 1, ptr %iex_d1, align 4
+  %iex_p1 = getelementptr inbounds %State, ptr %iex_cp1, i32 0, i32 4
+  store i64 -1, ptr %iex_p1, align 8
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %iex_cp1)
+  br label %init_inv_violated
+
+init_excl_push_prop:
+  %iex_cp2 = call ptr @state_deep_copy_shared(ptr %dst_state_arena, ptr %scratch_arena, ptr %st)
+  %iex_cp2_ok = icmp ne ptr %iex_cp2, null
+  br i1 %iex_cp2_ok, label %init_excl_do_pprop, label %exit_oom
+
+init_excl_do_pprop:
+  %iex_d2 = getelementptr inbounds %State, ptr %iex_cp2, i32 0, i32 2
+  store i32 1, ptr %iex_d2, align 4
+  %iex_p2 = getelementptr inbounds %State, ptr %iex_cp2, i32 0, i32 4
+  store i64 -1, ptr %iex_p2, align 8
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %iex_cp2)
+  br label %init_prop_violated
 
 init_count_gen:
   ; Count every constraint-passing raw initial state toward states_generated (matches Java TLC under SYMMETRY)
@@ -8184,12 +8376,19 @@ init_prop_violated:
   call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
   call void @checker_tool_end(i64 2121)
   %p_sb_data_ip = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 0
+  %p_sb_len_ip  = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 1
   %sb_data_ip = load ptr, ptr %p_sb_data_ip, align 8
-  call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %sb_data_ip, i64 %d0)
-  call void @checker_print_stats(i64 %g1, i64 %d1, i64 %d1, i64 1)
+  %sb_len_ip  = load i64, ptr %p_sb_len_ip, align 8
+  %sb_cnt_ip  = ashr i64 %sb_len_ip, 3
+  %tr_idx_ip  = sub i64 %sb_cnt_ip, 1
+  call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %sb_data_ip, i64 %tr_idx_ip)
+  %ip_g = load i64, ptr %states_gen_p, align 8
+  %ip_d = load i64, ptr %distinct_p, align 8
+  call void @checker_print_stats(i64 %ip_g, i64 %ip_d, i64 %ip_d, i64 1)
   br label %exit_13
 
 init_inv_violated:
+  %i_in_mod = phi i1 [ true, %init_chk_invs ], [ false, %init_excl_do_pinv ]
   %vsym_init = load i32, ptr %violated_sym, align 4
   call void @checker_tool_start(i64 2110, i64 1)
   call void @io_write_cstr(i32 1, ptr @.str_err_inv1)
@@ -8200,11 +8399,23 @@ init_inv_violated:
   call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
   call void @checker_tool_end(i64 2121)
   %p_sb_data_i = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 0
+  %p_sb_len_i  = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 1
   %sb_data_i = load ptr, ptr %p_sb_data_i, align 8
-  call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %sb_data_i, i64 %d0)
+  %sb_len_i  = load i64, ptr %p_sb_len_i, align 8
+  %sb_cnt_i  = ashr i64 %sb_len_i, 3
+  %tr_idx_i  = sub i64 %sb_cnt_i, 1
+  call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %sb_data_i, i64 %tr_idx_i)
   br i1 %has_cont, label %init_inv_cont, label %init_inv_stop
 
 init_inv_cont:
+  br i1 %i_in_mod, label %init_inv_cont_keep, label %init_inv_cont_pop
+
+init_inv_cont_pop:
+  %sb_len_pop = sub i64 %sb_len_i, 8
+  store i64 %sb_len_pop, ptr %p_sb_len_i, align 8
+  br label %init_inv_cont_keep
+
+init_inv_cont_keep:
   %ife0 = load i32, ptr %first_err_p, align 4
   %ino_fe = icmp eq i32 %ife0, 0
   %ife1 = select i1 %ino_fe, i32 12, i32 %ife0
@@ -8212,7 +8423,9 @@ init_inv_cont:
   br label %init_cont
 
 init_inv_stop:
-  call void @checker_print_stats(i64 %g1, i64 %d1, i64 %d1, i64 1)
+  %ii_g = load i64, ptr %states_gen_p, align 8
+  %ii_d = load i64, ptr %distinct_p, align 8
+  call void @checker_print_stats(i64 %ii_g, i64 %ii_d, i64 %ii_d, i64 1)
   br label %exit_12
 
 init_cont:
@@ -8815,13 +9028,30 @@ par_err_12:
   call void @checker_tool_start(i64 2121, i64 4)
   call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
   call void @checker_tool_end(i64 2121)
+  %est_idx0 = load i64, ptr %err_st_idx_p, align 8
+  %est_neg = icmp slt i64 %est_idx0, 0
+  %est_has_p = icmp ne ptr %err_st_ptr, null
+  %est_push = and i1 %est_neg, %est_has_p
+  br i1 %est_push, label %par_err_12_push, label %par_err_12_print
+
+par_err_12_push:
+  call i32 @buf_push_ptr(ptr %states_buf, ptr %err_st_ptr)
+  %p12_sblp = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 1
+  %p12_sbl = load i64, ptr %p12_sblp, align 8
+  %p12_sbc = ashr i64 %p12_sbl, 3
+  %p12_idx_p = sub i64 %p12_sbc, 1
+  br label %par_err_12_print
+
+par_err_12_print:
+  %est_idx = phi i64 [ %est_idx0, %par_err_12 ], [ %p12_idx_p, %par_err_12_push ]
   %sb_d12 = load ptr, ptr %p_sb_data_par, align 8
-  %est_idx = load i64, ptr %err_st_idx_p, align 8
   call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %sb_d12, i64 %est_idx)
   %p12_g = load i64, ptr %states_gen_p, align 8
   %p12_d = load i64, ptr %distinct_p, align 8
   %p12_m = load i64, ptr %max_depth_p, align 8
-  %p12_q = sub i64 %p12_d, %cur_dist
+  %p12_q0 = sub i64 %p12_d, %cur_dist
+  %p12_qn = icmp slt i64 %p12_q0, 0
+  %p12_q = select i1 %p12_qn, i64 0, i64 %p12_q0
   call void @checker_print_stats(i64 %p12_g, i64 %p12_d, i64 %p12_q, i64 %p12_m)
   br label %exit_12
 
@@ -8995,13 +9225,18 @@ succ_act_prop_violated:
   call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
   call void @checker_tool_end(i64 2121)
   %ap_sd1 = load i64, ptr %distinct_p, align 8
-  %ap_sd0 = sub i64 %ap_sd1, 1
   %ap_sg1 = load i64, ptr %states_gen_p, align 8
   %ap_md1 = load i64, ptr %max_depth_p, align 8
   %ap_sbd = load ptr, ptr %p_sb_data, align 8
+  %ap_sblp = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 1
+  %ap_sbl = load i64, ptr %ap_sblp, align 8
+  %ap_sbc = ashr i64 %ap_sbl, 3
+  %ap_sd0 = sub i64 %ap_sbc, 1
   call void @checker_print_trace(ptr %scratch_arena, ptr %mod, ptr %alias_body, ptr %ap_sbd, i64 %ap_sd0)
   %ap_vh1 = add i64 %head, 1
-  %ap_qleft = sub i64 %ap_sd1, %ap_vh1
+  %ap_q0 = sub i64 %ap_sd1, %ap_vh1
+  %ap_qneg = icmp slt i64 %ap_q0, 0
+  %ap_qleft = select i1 %ap_qneg, i64 0, i64 %ap_q0
   call void @checker_print_stats(i64 %ap_sg1, i64 %ap_sd1, i64 %ap_qleft, i64 %ap_md1)
   br label %exit_13
 
@@ -9016,10 +9251,13 @@ succ_inv_violated:
   call void @io_write_cstr(i32 1, ptr @.str_err_behavior)
   call void @checker_tool_end(i64 2121)
   %sd1_v = load i64, ptr %distinct_p, align 8
-  %sd0_v = sub i64 %sd1_v, 1
   %sg1_v = load i64, ptr %states_gen_p, align 8
   %md1_v = load i64, ptr %max_depth_p, align 8
   %sb_data_v = load ptr, ptr %p_sb_data, align 8
+  %sb_len_pv = getelementptr inbounds %Buf, ptr %states_buf, i32 0, i32 1
+  %sb_len_v = load i64, ptr %sb_len_pv, align 8
+  %sb_cnt_v = ashr i64 %sb_len_v, 3
+  %sd0_v = sub i64 %sb_cnt_v, 1
   br i1 %use_pingpong, label %inv_no_trace_st, label %inv_full_trace
 
 inv_no_trace_st:
@@ -9038,7 +9276,9 @@ inv_full_trace:
 
 inv_print_stats:
   %vh1 = add i64 %head, 1
-  %vqleft = sub i64 %sd1_v, %vh1
+  %vq0 = sub i64 %sd1_v, %vh1
+  %vqneg = icmp slt i64 %vq0, 0
+  %vqleft = select i1 %vqneg, i64 0, i64 %vq0
   call void @checker_print_stats(i64 %sg1_v, i64 %sd1_v, i64 %vqleft, i64 %md1_v)
   br label %exit_12
 
@@ -9914,7 +10154,7 @@ take:
   store i64 %g1, ptr %gen_p, align 8
   %crc = call i32 @checker_check_constraints(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %cand)
   %c_ok = icmp eq i32 %crc, 1
-  br i1 %c_ok, label %chk_ac, label %frame_loop
+  br i1 %c_ok, label %chk_ac, label %dfid_excl_chk
 
 chk_ac:
   %has_ac = icmp ne ptr %ac_body, null
@@ -9933,7 +10173,12 @@ eval_ac:
   %acrc = call i32 @eval_action_prop(ptr %scratch_arena, ptr %mod, ptr %ac_body, ptr %pst, ptr %cand)
   call void @eval_clear_state_cache()
   %ac_pass = icmp eq i32 %acrc, 1
-  br i1 %ac_pass, label %after_ac, label %frame_loop
+  br i1 %ac_pass, label %after_ac, label %dfid_excl_chk
+
+dfid_excl_chk:
+  %df_ex_rc = call i32 @checker_check_invariants(ptr %scratch_arena, ptr %mod, ptr %cfg, ptr %cand, ptr %violated_sym)
+  %df_ex_v = icmp eq i32 %df_ex_rc, 1
+  br i1 %df_ex_v, label %inv_viol, label %frame_loop
 
 after_ac:
   %nd = add i64 %top, 1

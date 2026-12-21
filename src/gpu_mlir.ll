@@ -21311,16 +21311,12 @@ cn_and_ac:
   br label %cn_wrap
 cn_wrap:
   %r_cok_f = phi i64 [ %r_cok, %cn_chk_ac ], [ %r_cok_ac, %cn_and_ac ]
-  %r_cn_res = call i64 @gm_new_reg(ptr %ctx)
-  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
-  call void @gm_put_i64(ptr %ctx, i64 %r_cn_res)
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
   call void @gm_put_i64(ptr %ctx, i64 %r_cok_f)
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
   br label %build_idx
 
 build_idx:
-  %cn_res_v = phi i64 [ -1, %chk_constrs ], [ %r_cn_res, %cn_wrap ]
   %sym_save_nr = alloca [128 x i64], align 8
   %sym_ns_c = load i32, ptr @g_gpu_sym_nsets, align 4
   %sym_act = icmp sgt i32 %sym_ns_c, 0
@@ -21920,21 +21916,66 @@ sym_rest_nr:
   call ptr @rt_memcpy(ptr %p_snr2, ptr %sym_save_nr, i64 1024)
   br label %commit_ret_gen2
 commit_ret_gen2:
-  ; return gen_in + 1 (closing scf.if for CONSTRAINT if active)
-  %r_g1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
-  %r_gout = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %gen_in, i64 %r_g1, ptr @.g_t_i32)
   br i1 %has_cn, label %close_cn_if, label %ret_gout
 close_cn_if:
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
-  call void @gm_put_reg(ptr %ctx, i64 %r_gout)
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  ; Check invariants on CONSTRAINT/ACTION_CONSTRAINT-excluded successors (mch/irontla#3)
   call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
-  call void @gm_put_reg(ptr %ctx, i64 %gen_in)
-  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  %ex_p_ninvs = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 13
+  %ex_ninvs = load i32, ptr %ex_p_ninvs, align 4
+  %ex_ni64 = sext i32 %ex_ninvs to i64
+  br label %ex_inv_loop
+ex_inv_loop:
+  %ex_ivi = phi i64 [ 0, %close_cn_if ], [ %ex_nivi, %ex_inv_ok ]
+  %ex_ivd = icmp sge i64 %ex_ivi, %ex_ni64
+  br i1 %ex_ivd, label %close_cn_end, label %ex_inv_step
+ex_inv_step:
+  %ex_ivp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 24, i64 %ex_ivi
+  %ex_ivn = load ptr, ptr %ex_ivp, align 8
+  %r_ex_iv = call i64 @gm_emit_i1(ptr %ctx, ptr %ex_ivn, i32 1)
+  %ex_iv_good = icmp sge i64 %r_ex_iv, 0
+  br i1 %ex_iv_good, label %ex_inv_chk, label %fail
+ex_inv_chk:
+  %r_ex_t1 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  %r_ex_viol = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %r_ex_iv, i64 %r_ex_t1, ptr @.g_t_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ex_viol)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %r_ex_c12 = call i64 @gm_emit_const_i32(ptr %ctx, i64 12)
+  %r_ex_ci7 = call i64 @gm_emit_const_idx(ptr %ctx, i64 7)
+  %r_ex_eo = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ex_eo)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_max1)
+  call void @gm_put_reg(ptr %ctx, i64 %r_ex_c12)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %r_ex_ci7)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
+  %r_ex_inv_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %r_ex_inv_first = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %r_ex_eo, i64 %r_ex_inv_z, ptr @.g_t_i32)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ex_inv_first)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %ex_ivi_p1 = add i64 %ex_ivi, 1
+  %r_ex_inv_id = call i64 @gm_emit_const_i32(ptr %ctx, i64 %ex_ivi_p1)
+  %r_ex_ci14 = call i64 @gm_emit_const_idx(ptr %ctx, i64 14)
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_fa)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ex_inv_id)
+  call void @gm_put_str(ptr %ctx, ptr @.g_st_to_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %r_ex_ci14)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ld_end)
   call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
-  ret i64 %cn_res_v
+  call void @gm_emit_save_err_state(ptr %ctx, i32 1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  br label %ex_inv_ok
+ex_inv_ok:
+  %ex_nivi = add i64 %ex_ivi, 1
+  br label %ex_inv_loop
+close_cn_end:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  br label %ret_gout
 ret_gout:
+  %r_g1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
+  %r_gout = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %gen_in, i64 %r_g1, ptr @.g_t_i32)
   ret i64 %r_gout
 
 fail:
@@ -27081,12 +27122,105 @@ ab_in_sdom:
 ab_in_dyn:
   %irk = load i32, ptr %brn, align 4
   %ir_bin = icmp eq i32 %irk, 11
-  br i1 %ir_bin, label %ab_in_dd2, label %ab_in_chk_sm
+  br i1 %ir_bin, label %ab_in_dd2, label %ab_in_chk_enum
 ab_in_dd2:
   %p_irbo = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 1
   %irbo = load i32, ptr %p_irbo, align 4
   %is_idd = icmp eq i32 %irbo, 17
-  br i1 %is_idd, label %ab_in_loop, label %ab_in_chk_sm
+  br i1 %is_idd, label %ab_in_loop, label %ab_in_chk_enum
+ab_in_chk_enum:
+  ; Dynamic AST_SET_ENUM (kind 23, 1 <= k <= 16): emit each element and dedup at runtime
+  %is_senum = icmp eq i32 %irk, 23
+  br i1 %is_senum, label %ab_in_enum_chk, label %ab_in_chk_sm
+ab_in_enum_chk:
+  %p_dec = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 9
+  %dec = load i64, ptr %p_dec, align 8
+  %dec_ge1 = icmp sge i64 %dec, 1
+  %dec_le16 = icmp sle i64 %dec, 16
+  %dec_ok = and i1 %dec_ge1, %dec_le16
+  br i1 %dec_ok, label %ab_in_enum_emit, label %ab_in_chk_sm
+ab_in_enum_emit:
+  %p_dei = getelementptr inbounds %AstNode, ptr %brn, i32 0, i32 8
+  %dei = load ptr, ptr %p_dei, align 8
+  %de_regs = alloca [16 x i64], align 8
+  br label %ab_in_ee_loop
+ab_in_ee_loop:
+  %eei = phi i64 [ 0, %ab_in_enum_emit ], [ %neei, %ab_in_ee_ok ]
+  %eed = icmp sge i64 %eei, %dec
+  br i1 %eed, label %ab_in_ed_init, label %ab_in_ee_step
+ab_in_ee_step:
+  %ee_sl = getelementptr inbounds ptr, ptr %dei, i64 %eei
+  %ee_nd = load ptr, ptr %ee_sl, align 8
+  %r_ee = call i64 @gm_emit_i32(ptr %ctx, ptr %ee_nd, i32 0)
+  %ee_ok = icmp sge i64 %r_ee, 0
+  br i1 %ee_ok, label %ab_in_ee_ok, label %ab_in_chk_sm
+ab_in_ee_ok:
+  %ee_rp = getelementptr inbounds [16 x i64], ptr %de_regs, i64 0, i64 %eei
+  store i64 %r_ee, ptr %ee_rp, align 8
+  %neei = add i64 %eei, 1
+  br label %ab_in_ee_loop
+ab_in_ed_init:
+  %ed_vi64 = sext i32 %ividx to i64
+  %ed_nrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %ed_vi64
+  br label %ab_in_ed_loop
+ab_in_ed_loop:
+  %edi = phi i64 [ 0, %ab_in_ed_init ], [ %nedi, %ab_in_ed_next ]
+  %edg = phi i64 [ %gen_in, %ab_in_ed_init ], [ %edg_out, %ab_in_ed_next ]
+  %edd = icmp sge i64 %edi, %dec
+  br i1 %edd, label %ab_in_ed_done, label %ab_in_ed_step
+ab_in_ed_step:
+  %ed_rp = getelementptr inbounds [16 x i64], ptr %de_regs, i64 0, i64 %edi
+  %ed_ev = load i64, ptr %ed_rp, align 8
+  %ed_gt0 = icmp sgt i64 %edi, 0
+  br i1 %ed_gt0, label %ab_in_ed_uniq, label %ab_in_ed_body
+ab_in_ed_uniq:
+  %r_du0 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  br label %ab_in_ed_uloop
+ab_in_ed_uloop:
+  %edj = phi i64 [ 0, %ab_in_ed_uniq ], [ %nedj, %ab_in_ed_ustep ]
+  %r_du = phi i64 [ %r_du0, %ab_in_ed_uniq ], [ %r_du2, %ab_in_ed_ustep ]
+  %edjd = icmp sge i64 %edj, %edi
+  br i1 %edjd, label %ab_in_ed_uif, label %ab_in_ed_ustep
+ab_in_ed_ustep:
+  %edj_rp = getelementptr inbounds [16 x i64], ptr %de_regs, i64 0, i64 %edj
+  %edj_ev = load i64, ptr %edj_rp, align 8
+  %r_une = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_ne, i64 %ed_ev, i64 %edj_ev, ptr @.g_t_i32)
+  %r_du2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_du, i64 %r_une, ptr @.g_t_i1)
+  %nedj = add i64 %edj, 1
+  br label %ab_in_ed_uloop
+ab_in_ed_uif:
+  %r_edif = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %r_edif)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_du)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2)
+  br label %ab_in_ed_body
+ab_in_ed_body:
+  %r_uif_reg = phi i64 [ -1, %ab_in_ed_step ], [ %r_edif, %ab_in_ed_uif ]
+  store i64 %ed_ev, ptr %ed_nrp, align 8
+  %r_edb = call i64 @gm_emit_action_seq(ptr %ctx, ptr %rest, i64 %r_idx, i64 %r_cnt, i32 %is_init, i64 %edg)
+  store i64 -1, ptr %ed_nrp, align 8
+  %ok_edb = icmp sge i64 %r_edb, 0
+  br i1 %ok_edb, label %ab_in_ed_chk_c, label %fail
+ab_in_ed_chk_c:
+  br i1 %ed_gt0, label %ab_in_ed_close, label %ab_in_ed_next
+ab_in_ed_close:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %r_edb)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %edg)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  br label %ab_in_ed_next
+ab_in_ed_next:
+  %edg_out = phi i64 [ %r_edb, %ab_in_ed_chk_c ], [ %r_uif_reg, %ab_in_ed_close ]
+  %nedi = add i64 %edi, 1
+  br label %ab_in_ed_loop
+ab_in_ed_done:
+  ret i64 %edg
 ab_in_chk_sm:
   %ir_is_sm = call i1 @gm_is_set_expr(ptr %ctx, ptr %brn, i32 0)
   br i1 %ir_is_sm, label %ab_in_sm_ref, label %fail
