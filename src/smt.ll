@@ -2467,13 +2467,24 @@ do_div:
   %bz1 = icmp eq i64 %b, 0
   br i1 %bz1, label %ret_0, label %div_ok
 div_ok:
-  %r4 = sdiv i64 %a, %b
+  %q4 = sdiv i64 %a, %b
+  %rm4 = srem i64 %a, %b
+  %rn4 = icmp ne i64 %rm4, 0
+  %rl4 = icmp slt i64 %rm4, 0
+  %bl4 = icmp slt i64 %b, 0
+  %df4 = xor i1 %rl4, %bl4
+  %aj4 = and i1 %rn4, %df4
+  %aj64 = zext i1 %aj4 to i64
+  %r4 = sub i64 %q4, %aj64
   ret i64 %r4
 do_mod:
-  %bz2 = icmp eq i64 %b, 0
+  %bz2 = icmp sle i64 %b, 0
   br i1 %bz2, label %ret_0, label %mod_ok
 mod_ok:
-  %r5 = srem i64 %a, %b
+  %r5_raw = srem i64 %a, %b
+  %r5_neg = icmp slt i64 %r5_raw, 0
+  %r5_add = add i64 %r5_raw, %b
+  %r5 = select i1 %r5_neg, i64 %r5_add, i64 %r5_raw
   ret i64 %r5
 ret_0:
   ret i64 0

@@ -1879,7 +1879,7 @@ mat_done:
   ret ptr %arr
 
 not_set:
-  store i64 0, ptr %out_len, align 8
+  store i64 -1, ptr %out_len, align 8
   br label %ret_null
 ret_null:
   ret ptr null
@@ -2160,6 +2160,18 @@ bm_finish:
   ret ptr %bm_res
 
 generic:
+  %at_g = load i32, ptr %a, align 4
+  %bt_g = load i32, ptr %b, align 4
+  %a_is_s = icmp eq i32 %at_g, 4
+  %a_is_iv = icmp eq i32 %at_g, 8
+  %a_set = or i1 %a_is_s, %a_is_iv
+  %b_is_s = icmp eq i32 %bt_g, 4
+  %b_is_iv = icmp eq i32 %bt_g, 8
+  %b_set = or i1 %b_is_s, %b_is_iv
+  %g_both_set = and i1 %a_set, %b_set
+  br i1 %g_both_set, label %generic_prep, label %ret_inf_cap
+
+generic_prep:
   %la_p = alloca i64, align 8
   %aa0 = call ptr @val_set_to_array(ptr %arena, ptr %a, ptr %la_p)
   %la0_v = load i64, ptr %la_p, align 8
@@ -2179,9 +2191,9 @@ generic_go_swapped:
   br label %generic_go
 
 generic_go:
-  %aa = phi ptr [ %aa0, %generic ], [ %bb_s, %generic_go_swapped ]
-  %la = phi i64 [ %la0_v, %generic ], [ %lb_s, %generic_go_swapped ]
-  %other = phi ptr [ %b, %generic ], [ %a, %generic_go_swapped ]
+  %aa = phi ptr [ %aa0, %generic_prep ], [ %bb_s, %generic_go_swapped ]
+  %la = phi i64 [ %la0_v, %generic_prep ], [ %lb_s, %generic_go_swapped ]
+  %other = phi ptr [ %b, %generic_prep ], [ %a, %generic_go_swapped ]
   %is_empty = icmp sle i64 %la, 0
   br i1 %is_empty, label %ret_empty, label %alloc_buf
 

@@ -1,6 +1,24 @@
 # IronTLA Progress
 
-Current version: `v1.0.9` (updated December 22, 2026).
+Current version: `v1.0.10` (updated December 22, 2026).
+
+## `v1.0.10` - Soundness, Crash Safety, TLC Parity, and CI Hardening (December 22, 2026)
+
+- **Crash Safety & AOT/SMT Arithmetic Parity:**
+  - Guarded `@ac_compile_call` (`do_card`, `do_min`, `do_max`, `do_len`, `do_last`, `do_append`) in [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll) against `ac_failed`, non-`TY_SEQ` operands, and user-defined `Min`/`Max` operator shadowing so invalid calls fall back cleanly to the interpreter (`AppendNonSeq.tla` exits `75` instead of `SIGSEGV`).
+  - Fixed Euclidean `\div` (floor division) and `%` (Euclidean modulo) in both constant folding and dynamic codegen in [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll) and in [src/smt.ll](file:///Users/mio/work/irontla/src/smt.ll) (`EuclideanMod` `--aot-cpu` now matches interpreter `4` distinct states, `rc=0`).
+  - Added strict tag checks to `Len` (supporting `VAL_SEQ` and `VAL_STR`), `Head`, `Tail`, `SubSeq`, `SelectSeq`, and `IsFiniteSet` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), eliminating `SIGSEGV` on `SubSeq(42, 1, 1)` and `SelectSeq(42, ...)`.
+- **Strict Type Safety & 32-Bit TLC Arithmetic Overflow (`model-checker-hardening#506`):**
+  - Updated `@val_set_to_array` (`not_set` returns length `-1`) and `@val_set_intersect` in [src/value.ll](file:///Users/mio/work/irontla/src/value.ll), and enforced set/integer/boolean operand tag checks across `eval_set_*`, `eval_set_member_ast`, `b_cup_fast`, `b_subseteq_lazy`, `eval_expr`, and `bc_eval_bool` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+  - Enforced signed 32-bit integer range checks (`-2147483648..2147483647`) on unary `-`, `+`, `-`, `*` (with `@llvm.smul.with.overflow.i64`), and `\div` in `eval_expr` and `bc_eval_bool` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll).
+- **Lazy Record-Set Streaming (`CoffeeCan1000`):**
+  - Added `@eval_recset_stream_rec` and `recset_stream_pre` in `@eval_bounds_iter` ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)) to stream `[f1 : S1, f2 : S2, ...]` record sets lazily without hitting `maxSetSize` during set-filter construction (`CoffeeCan1000` completes in 1s with `501,500` distinct states, `rc=0`).
+- **Constant Pre-Checks (`model-checker-hardening#505`) & Nested Temporal Reductions (`model-checker-hardening#504`):**
+  - Added `@checker_is_const_level` (excluding state vars, primed/temporal nodes, `AST_MODULE_REF`, and `TLCGet`/`TLCSet`/`RandomElement`) and `@checker_has_const_false_conj` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) so arbitrary constant-level `FALSE` invariants/properties/conjuncts exit `151` and constant-level tautologies (including `\A q \in {} : ...`) exit `77`.
+  - Extended `@checker_simplify_temporal` (`[](A ~> B) -> A ~> B`) and `@checker_check_liveness` ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)) with `mode 7` (`([]P) ~> Q`, stutter-sensitive), `mode 20` (`<>(P ~> Q)`), and `mode 21` (`(P ~> Q) ~> R`).
+- **Regression Suite & CI:**
+  - Added [tests/test_hardening.sh](file:///Users/mio/work/irontla/tests/test_hardening.sh) (`62/62` pass, including `26/26` `--aot-cpu` vs interpreter parity, `CoffeeCan1000`, `TLCSailfish1`) and wired `test_final_gaps.sh`, `test_hardening.sh`, and `verify.sh` into [.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml).
+- **Verification:** `make check-version`, `make verify-ir`, `make test-runtime` (`cnt=150001`), `tests/test_hardening.sh` (`62/62`), `tests/test_stability.sh` (`19/19`), `tests/test_dropin.sh` (`25/25`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`2/2`), `tests/test_smt.sh` (`9/9`), `tests/verify.sh` (`12/12`), `make test-gpu-corpus` (`26/26` GPU==CPU), `make gpu-linux`, and `make all-targets` (`check-nostd` across all 8 targets).
 
 ## `v1.0.9` - `miolini/irontla#3`, `miolini/irontla#4`, and `model-checker-hardening` `#639`-`#640` (December 22, 2026)
 

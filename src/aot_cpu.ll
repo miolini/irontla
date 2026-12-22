@@ -1881,6 +1881,61 @@ llvm:
   ret i64 %rsel
 }
 
+define internal i64 @ac_emit_select_ne0(ptr %cg, i64 %cond_i64, i64 %true_reg, i64 %false_reg) {
+entry:
+  %ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ism, label %mlir, label %llvm
+mlir:
+  %rz = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  %cmp = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_cmpi)
+  call void @ac_cstr(ptr %cg, ptr @.s_pr_ne)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %cond_i64)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %rz)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  %rs = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rs)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.m_select)
+  call void @ac_reg(ptr %cg, i64 %cmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %true_reg)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_reg(ptr %cg, i64 %false_reg)
+  call void @ac_cstr(ptr %cg, ptr @.m_colon_i64)
+  ret i64 %rs
+llvm:
+  %rcmp = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rcmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_icmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_pr_ne)
+  call void @ac_cstr(ptr %cg, ptr @.s_i64_sp)
+  call void @ac_reg(ptr %cg, i64 %cond_i64)
+  call void @ac_cstr(ptr %cg, ptr @.s_comma_sp)
+  call void @ac_i64(ptr %cg, i64 0)
+  call void @ac_nl(ptr %cg)
+  %rsel = call i64 @ac_new_reg(ptr %cg)
+  call void @ac_cstr(ptr %cg, ptr @.s_sp2)
+  call void @ac_reg(ptr %cg, i64 %rsel)
+  call void @ac_cstr(ptr %cg, ptr @.s_eq_sp)
+  call void @ac_cstr(ptr %cg, ptr @.s_select_1)
+  call void @ac_reg(ptr %cg, i64 %rcmp)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
+  call void @ac_reg(ptr %cg, i64 %true_reg)
+  call void @ac_cstr(ptr %cg, ptr @.s_c_i64_sp)
+  call void @ac_reg(ptr %cg, i64 %false_reg)
+  call void @ac_nl(ptr %cg)
+  ret i64 %rsel
+}
+
 define internal void @ac_emit_store_u8_imm(ptr %cg, i64 %ptr_reg, i64 %bv64) {
 entry:
   %ism = call i1 @ac_is_mlir(ptr %cg)
@@ -3601,9 +3656,15 @@ chk_card:
   br i1 %is_cd, label %do_card, label %chk_min
 
 do_card:
+  %cd_n1 = icmp eq i64 %nargs, 1
+  br i1 %cd_n1, label %cd_run, label %cd_fail
+cd_run:
   %ca0 = load ptr, ptr %args, align 8
   %cset = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %ca0, ptr null, ptr %cset)
+  %cd_f = call i1 @ac_failed(ptr %cg)
+  br i1 %cd_f, label %cd_fail, label %cd_ok
+cd_ok:
   %ck_p = getelementptr inbounds %CgVal, ptr %cset, i32 0, i32 0
   %ck = load i32, ptr %ck_p, align 4
   %ck_c = icmp eq i32 %ck, 1
@@ -3613,6 +3674,9 @@ card_const:
   %cv_p = getelementptr inbounds %CgVal, ptr %cset, i32 0, i32 4
   %cv = load ptr, ptr %cv_p, align 8
   %cc = call i64 @val_set_card(ptr %cv)
+  %cc_bad = icmp slt i64 %cc, 0
+  br i1 %cc_bad, label %cd_fail, label %card_const_ok
+card_const_ok:
   %p_ar = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 1
   %ar = load ptr, ptr %p_ar, align 8
   %ccv = call ptr @val_make_int(ptr %ar, i64 %cc)
@@ -3624,6 +3688,9 @@ card_const:
 
 card_dyn:
   %cm = call i64 @ac_to_bitmask(ptr %cg, ptr %cset, ptr null)
+  %cd_f2 = call i1 @ac_failed(ptr %cg)
+  br i1 %cd_f2, label %cd_fail, label %card_dyn_ok
+card_dyn_ok:
   %cp = call i64 @ac_emit_ctpop(ptr %cg, i64 %cm)
   %cd0 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 0
   store i32 2, ptr %cd0, align 4
@@ -3632,16 +3699,34 @@ card_dyn:
   %cd4 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 4
   store ptr null, ptr %cd4, align 8
   ret void
+cd_fail:
+  call void @ac_fail(ptr %cg)
+  ret void
 
 chk_min:
   %is_mn = call i1 @ac_sym_eq_cstr(i32 %op_sym, ptr @.bn_min)
-  br i1 %is_mn, label %do_min, label %chk_max
+  br i1 %is_mn, label %do_min_chk, label %chk_max
 
+do_min_chk:
+  %mn_n1 = icmp eq i64 %nargs, 1
+  br i1 %mn_n1, label %do_min_mod, label %user_op
+do_min_mod:
+  %mn_mp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 2
+  %mn_mod = load ptr, ptr %mn_mp, align 8
+  %mn_ud = call ptr @module_find_op(ptr %mn_mod, i32 %op_sym)
+  %mn_is_u = icmp ne ptr %mn_ud, null
+  br i1 %mn_is_u, label %user_op, label %do_min
 do_min:
   %mna0 = load ptr, ptr %args, align 8
   %mnset = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %mna0, ptr null, ptr %mnset)
+  %mn_f1 = call i1 @ac_failed(ptr %cg)
+  br i1 %mn_f1, label %cd_fail, label %do_min_ok
+do_min_ok:
   %mnm = call i64 @ac_to_bitmask(ptr %cg, ptr %mnset, ptr null)
+  %mn_f2 = call i1 @ac_failed(ptr %cg)
+  br i1 %mn_f2, label %cd_fail, label %do_min_emit
+do_min_emit:
   %mnr = call i64 @ac_emit_cttz(ptr %cg, i64 %mnm)
   %mno0 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 0
   store i32 2, ptr %mno0, align 4
@@ -3653,13 +3738,28 @@ do_min:
 
 chk_max:
   %is_mx = call i1 @ac_sym_eq_cstr(i32 %op_sym, ptr @.bn_max)
-  br i1 %is_mx, label %do_max, label %chk_len
+  br i1 %is_mx, label %do_max_chk, label %chk_len
 
+do_max_chk:
+  %mx_n1 = icmp eq i64 %nargs, 1
+  br i1 %mx_n1, label %do_max_mod, label %user_op
+do_max_mod:
+  %mx_mp = getelementptr inbounds %AotCg, ptr %cg, i32 0, i32 2
+  %mx_mod = load ptr, ptr %mx_mp, align 8
+  %mx_ud = call ptr @module_find_op(ptr %mx_mod, i32 %op_sym)
+  %mx_is_u = icmp ne ptr %mx_ud, null
+  br i1 %mx_is_u, label %user_op, label %do_max
 do_max:
   %mxa0 = load ptr, ptr %args, align 8
   %mxset = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %mxa0, ptr null, ptr %mxset)
+  %mx_f1 = call i1 @ac_failed(ptr %cg)
+  br i1 %mx_f1, label %cd_fail, label %do_max_ok
+do_max_ok:
   %mxm = call i64 @ac_to_bitmask(ptr %cg, ptr %mxset, ptr null)
+  %mx_f2 = call i1 @ac_failed(ptr %cg)
+  br i1 %mx_f2, label %cd_fail, label %do_max_emit
+do_max_emit:
   %mxlz = call i64 @ac_emit_ctlz(ptr %cg, i64 %mxm)
   %mx63 = call i64 @ac_emit_const_i64(ptr %cg, i64 63)
   %mxr = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %mx63, i64 %mxlz)
@@ -3676,9 +3776,28 @@ chk_len:
   br i1 %is_ln, label %do_len, label %chk_last
 
 do_len:
+  %ln_n1 = icmp eq i64 %nargs, 1
+  br i1 %ln_n1, label %do_len_go, label %cd_fail
+do_len_go:
   %la0 = load ptr, ptr %args, align 8
   %lseq = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %la0, ptr null, ptr %lseq)
+  %ln_f = call i1 @ac_failed(ptr %cg)
+  br i1 %ln_f, label %cd_fail, label %do_len_chk
+do_len_chk:
+  %lk_v = load i32, ptr %lseq, align 4
+  %lk_ptr = icmp eq i32 %lk_v, 3
+  br i1 %lk_ptr, label %do_len_ty, label %cd_fail
+do_len_ty:
+  %lty_p = getelementptr inbounds %CgVal, ptr %lseq, i32 0, i32 4
+  %lty = load ptr, ptr %lty_p, align 8
+  %lty_nn = icmp ne ptr %lty, null
+  br i1 %lty_nn, label %do_len_seq, label %cd_fail
+do_len_seq:
+  %ltk = load i32, ptr %lty, align 4
+  %lt_is_seq = icmp eq i32 %ltk, 7
+  br i1 %lt_is_seq, label %do_len_emit, label %cd_fail
+do_len_emit:
   %lptr_p = getelementptr inbounds %CgVal, ptr %lseq, i32 0, i32 2
   %lptr = load i64, ptr %lptr_p, align 8
   ; Sequence length is u8 at byte 0 -> load via bool type (unsigned 1 byte)
@@ -3697,15 +3816,35 @@ chk_last:
   br i1 %is_ls, label %do_last, label %chk_append
 
 do_last:
+  %ls_n1 = icmp eq i64 %nargs, 1
+  br i1 %ls_n1, label %do_last_go, label %cd_fail
+do_last_go:
   %lsa0 = load ptr, ptr %args, align 8
   %lsseq = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %lsa0, ptr null, ptr %lsseq)
-  %ls_pr_p = getelementptr inbounds %CgVal, ptr %lsseq, i32 0, i32 2
-  %ls_pr = load i64, ptr %ls_pr_p, align 8
+  %ls_f = call i1 @ac_failed(ptr %cg)
+  br i1 %ls_f, label %cd_fail, label %do_last_chk
+do_last_chk:
+  %lsk_v = load i32, ptr %lsseq, align 4
+  %lsk_ptr = icmp eq i32 %lsk_v, 3
+  br i1 %lsk_ptr, label %do_last_ty, label %cd_fail
+do_last_ty:
   %ls_ty_p = getelementptr inbounds %CgVal, ptr %lsseq, i32 0, i32 4
   %ls_ty = load ptr, ptr %ls_ty_p, align 8
+  %ls_ty_nn = icmp ne ptr %ls_ty, null
+  br i1 %ls_ty_nn, label %do_last_seq, label %cd_fail
+do_last_seq:
+  %ls_tk = load i32, ptr %ls_ty, align 4
+  %ls_is_seq = icmp eq i32 %ls_tk, 7
+  br i1 %ls_is_seq, label %do_last_sub, label %cd_fail
+do_last_sub:
   %ls_sub_p = getelementptr inbounds %AotType, ptr %ls_ty, i32 0, i32 5
   %ls_sub = load ptr, ptr %ls_sub_p, align 8
+  %ls_sub_nn = icmp ne ptr %ls_sub, null
+  br i1 %ls_sub_nn, label %do_last_emit, label %cd_fail
+do_last_emit:
+  %ls_pr_p = getelementptr inbounds %CgVal, ptr %lsseq, i32 0, i32 2
+  %ls_pr = load i64, ptr %ls_pr_p, align 8
   %ls_esb_p = getelementptr inbounds %AotType, ptr %ls_sub, i32 0, i32 2
   %ls_esb = load i64, ptr %ls_esb_p, align 8
   %u8ty_ls = call ptr @ac_make_bool_type(ptr %cg)
@@ -3728,19 +3867,39 @@ chk_append:
   br i1 %is_ap, label %do_append, label %user_op
 
 do_append:
+  %ap_n2 = icmp eq i64 %nargs, 2
+  br i1 %ap_n2, label %do_append_go, label %cd_fail
+do_append_go:
   %apa0 = load ptr, ptr %args, align 8
   %apa1_p = getelementptr inbounds ptr, ptr %args, i64 1
   %apa1 = load ptr, ptr %apa1_p, align 8
   %apseq = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %apa0, ptr %hint_ty, ptr %apseq)
-  %ap_pr_p = getelementptr inbounds %CgVal, ptr %apseq, i32 0, i32 2
-  %ap_pr = load i64, ptr %ap_pr_p, align 8
+  %ap_f = call i1 @ac_failed(ptr %cg)
+  br i1 %ap_f, label %cd_fail, label %do_append_chk
+do_append_chk:
+  %apk_v = load i32, ptr %apseq, align 4
+  %apk_ptr = icmp eq i32 %apk_v, 3
+  br i1 %apk_ptr, label %do_append_ty, label %cd_fail
+do_append_ty:
   %ap_ty_p = getelementptr inbounds %CgVal, ptr %apseq, i32 0, i32 4
   %ap_ty = load ptr, ptr %ap_ty_p, align 8
-  %ap_sb_p = getelementptr inbounds %AotType, ptr %ap_ty, i32 0, i32 2
-  %ap_sb = load i64, ptr %ap_sb_p, align 8
+  %ap_ty_nn = icmp ne ptr %ap_ty, null
+  br i1 %ap_ty_nn, label %do_append_seq, label %cd_fail
+do_append_seq:
+  %ap_tk = load i32, ptr %ap_ty, align 4
+  %ap_is_seq = icmp eq i32 %ap_tk, 7
+  br i1 %ap_is_seq, label %do_append_sub, label %cd_fail
+do_append_sub:
   %ap_sub_p = getelementptr inbounds %AotType, ptr %ap_ty, i32 0, i32 5
   %ap_sub = load ptr, ptr %ap_sub_p, align 8
+  %ap_sub_nn = icmp ne ptr %ap_sub, null
+  br i1 %ap_sub_nn, label %do_append_emit, label %cd_fail
+do_append_emit:
+  %ap_pr_p = getelementptr inbounds %CgVal, ptr %apseq, i32 0, i32 2
+  %ap_pr = load i64, ptr %ap_pr_p, align 8
+  %ap_sb_p = getelementptr inbounds %AotType, ptr %ap_ty, i32 0, i32 2
+  %ap_sb = load i64, ptr %ap_sb_p, align 8
   %ap_esb_p = getelementptr inbounds %AotType, ptr %ap_sub, i32 0, i32 2
   %ap_esb = load i64, ptr %ap_esb_p, align 8
   %ap_buf = call i64 @ac_emit_alloca_bytes(ptr %cg, i64 %ap_sb)
@@ -3749,6 +3908,9 @@ do_append:
   %old_l = call i64 @ac_emit_load_scalar(ptr %cg, ptr %u8ty2, i64 %ap_buf)
   %ap_el = alloca %CgVal, align 8
   call void @ac_compile_expr(ptr %cg, ptr %scope, ptr %apa1, ptr %ap_sub, ptr %ap_el)
+  %ap_f2 = call i1 @ac_failed(ptr %cg)
+  br i1 %ap_f2, label %cd_fail, label %do_append_store
+do_append_store:
   %ap_off0 = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_mul, i64 %old_l, i64 %ap_esb)
   %ap_off = call i64 @ac_emit_binop_imm(ptr %cg, ptr @.s_op_add, i64 %ap_off0, i64 1)
   %ap_dst = call i64 @ac_emit_gep_dyn(ptr %cg, i64 %ap_buf, i64 %ap_off)
@@ -4640,13 +4802,38 @@ bf_mul:
   %fmul = mul i64 %la, %ra
   br label %bf_ret_i
 bf_div:
-  %fdiv = sdiv i64 %la, %ra
+  %fd_z = icmp eq i64 %ra, 0
+  br i1 %fd_z, label %bf_fail, label %bf_div_ok
+bf_div_ok:
+  %fd_min = icmp eq i64 %la, -9223372036854775808
+  %fd_m1 = icmp eq i64 %ra, -1
+  %fd_ov = and i1 %fd_min, %fd_m1
+  br i1 %fd_ov, label %bf_fail, label %bf_div_go
+bf_div_go:
+  %fd_q = sdiv i64 %la, %ra
+  %fd_r = srem i64 %la, %ra
+  %fd_rnz = icmp ne i64 %fd_r, 0
+  %fd_rn = icmp slt i64 %fd_r, 0
+  %fd_bn = icmp slt i64 %ra, 0
+  %fd_df = xor i1 %fd_rn, %fd_bn
+  %fd_aj = and i1 %fd_rnz, %fd_df
+  %fd_aj64 = zext i1 %fd_aj to i64
+  %fdiv = sub i64 %fd_q, %fd_aj64
   br label %bf_ret_i
 bf_mod:
-  %fmod = srem i64 %la, %ra
+  %fm_le0 = icmp sle i64 %ra, 0
+  br i1 %fm_le0, label %bf_fail, label %bf_mod_go
+bf_mod_go:
+  %fm_r = srem i64 %la, %ra
+  %fm_neg = icmp slt i64 %fm_r, 0
+  %fm_add = add i64 %fm_r, %ra
+  %fmod = select i1 %fm_neg, i64 %fm_add, i64 %fm_r
   br label %bf_ret_i
+bf_fail:
+  call void @ac_fail(ptr %cg)
+  ret void
 bf_ret_i:
-  %fi = phi i64 [ %fadd, %bf_add ], [ %fsub, %bf_sub ], [ %fmul, %bf_mul ], [ %fdiv, %bf_div ], [ %fmod, %bf_mod ]
+  %fi = phi i64 [ %fadd, %bf_add ], [ %fsub, %bf_sub ], [ %fmul, %bf_mul ], [ %fdiv, %bf_div_go ], [ %fmod, %bf_mod_go ]
   %fiv = call ptr @val_make_int(ptr %ar, i64 %fi)
   store i32 1, ptr %out_cgv, align 4
   %fi4 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 4
@@ -4881,15 +5068,52 @@ ac_mul:
   %r_mul = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_mul, i64 %al, i64 %ar_v)
   br label %ac_ret
 ac_div:
-  %r_div = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sdiv, i64 %al, i64 %ar_v)
+  %rk_div = load i32, ptr %rhs, align 4
+  %rc_div = icmp eq i32 %rk_div, 1
+  br i1 %rc_div, label %ac_div_chk, label %ac_div_emit
+ac_div_chk:
+  %rvp_div = getelementptr inbounds %CgVal, ptr %rhs, i32 0, i32 4
+  %rv_div = load ptr, ptr %rvp_div, align 8
+  %rap_div = getelementptr inbounds %Val, ptr %rv_div, i32 0, i32 3
+  %ra_div = load i64, ptr %rap_div, align 8
+  %rz_div = icmp eq i64 %ra_div, 0
+  br i1 %rz_div, label %ac_div_fail, label %ac_div_emit
+ac_div_fail:
+  call void @ac_fail(ptr %cg)
+  ret void
+ac_div_emit:
+  %dq_raw = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sdiv, i64 %al, i64 %ar_v)
+  %dr_raw = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_srem, i64 %al, i64 %ar_v)
+  %dz_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  %dr_nz = call i64 @ac_emit_icmp(ptr %cg, ptr @.s_pr_ne, i64 %dr_raw, i64 %dz_0)
+  %dr_neg = call i64 @ac_emit_icmp(ptr %cg, ptr @.s_pr_slt, i64 %dr_raw, i64 %dz_0)
+  %db_neg = call i64 @ac_emit_icmp(ptr %cg, ptr @.s_pr_slt, i64 %ar_v, i64 %dz_0)
+  %d_diff = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_xor, i64 %dr_neg, i64 %db_neg)
+  %d_adj = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_and, i64 %dr_nz, i64 %d_diff)
+  %r_div = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_sub, i64 %dq_raw, i64 %d_adj)
   br label %ac_ret
 ac_mod:
-  %r_mod = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_srem, i64 %al, i64 %ar_v)
+  %rk_mod = load i32, ptr %rhs, align 4
+  %rc_mod = icmp eq i32 %rk_mod, 1
+  br i1 %rc_mod, label %ac_mod_chk, label %ac_mod_emit
+ac_mod_chk:
+  %rvp_mod = getelementptr inbounds %CgVal, ptr %rhs, i32 0, i32 4
+  %rv_mod = load ptr, ptr %rvp_mod, align 8
+  %rap_mod = getelementptr inbounds %Val, ptr %rv_mod, i32 0, i32 3
+  %ra_mod = load i64, ptr %rap_mod, align 8
+  %rle0_mod = icmp sle i64 %ra_mod, 0
+  br i1 %rle0_mod, label %ac_div_fail, label %ac_mod_emit
+ac_mod_emit:
+  %mr_raw = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_srem, i64 %al, i64 %ar_v)
+  %mz_0 = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
+  %mr_neg = call i64 @ac_emit_icmp(ptr %cg, ptr @.s_pr_slt, i64 %mr_raw, i64 %mz_0)
+  %mr_plus = call i64 @ac_emit_binop(ptr %cg, ptr @.s_op_add, i64 %mr_raw, i64 %ar_v)
+  %r_mod = call i64 @ac_emit_select_ne0(ptr %cg, i64 %mr_neg, i64 %mr_plus, i64 %mr_raw)
   br label %ac_ret
 ac_ret:
   %r_fin = phi i64 [ %r_eq, %ac_eq ], [ %r_ne, %ac_ne ], [ %r_lt, %ac_lt ], [ %r_le, %ac_le ],
                    [ %r_gt, %ac_gt ], [ %r_ge, %ac_ge ], [ %r_add, %ac_add ], [ %r_sub, %ac_sub ],
-                   [ %r_mul, %ac_mul ], [ %r_div, %ac_div ], [ %r_mod, %ac_mod ]
+                   [ %r_mul, %ac_mul ], [ %r_div, %ac_div_emit ], [ %r_mod, %ac_mod_emit ]
   store i32 2, ptr %out_cgv, align 4
   %ac2 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 2
   store i64 %r_fin, ptr %ac2, align 8

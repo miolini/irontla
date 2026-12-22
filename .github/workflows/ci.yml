@@ -23,13 +23,16 @@ jobs:
             mkdir -p vendor
             git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
           fi
-      - name: Run test suites (dropin, gaps, wave3, stability, liveness OOM)
+      - name: Run test suites (dropin, gaps, wave3, final_gaps, hardening, stability, liveness OOM, verify)
         run: |
           ./tests/test_dropin.sh
           ./tests/test_all_gaps.sh
           ./tests/test_wave3.sh
+          ./tests/test_final_gaps.sh
+          ./tests/test_hardening.sh
           ./tests/test_stability.sh
           ./tests/test_liveness_oom.sh
+          ./tests/verify.sh
 
   linux-x86_64-and-riscv64:
     runs-on: ubuntu-24.04
@@ -51,6 +54,7 @@ jobs:
           fi
           LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=x86_64-linux test-runtime
           IRONTLA_BIN=./build/irontla-x86_64-linux ./tests/test_stability.sh --bin ./build/irontla-x86_64-linux
+          IRONTLA_BIN=./build/irontla-x86_64-linux ./tests/test_hardening.sh --bin ./build/irontla-x86_64-linux
       - name: Run riscv64-linux-gc binary under qemu-riscv64
         run: |
           qemu-riscv64 ./build/irontla-riscv64-linux-gc -h || true
