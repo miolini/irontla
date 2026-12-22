@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v1.0.11` (updated December 22, 2026).
+Current version: `v1.1.0` (updated December 22, 2026).
+
+## `v1.1.0` - Model-Checker Hardening Conformance, Liveness/Action Property Parity, and Lazy Evaluation Fixes (December 22, 2026)
+
+- **Temporal Liveness, Fairness, and Action Property Parity ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll), [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Fixed `@checker_next_cb` (`on_dup`, `rec_dup_edge`, `do_rec_dup`) so `ACTION_CONSTRAINT` / `action_prop` checks also run when transitioning to already-seen states.
+  - Added `@g_allow_unassigned` / `@eval_set_allow_unassigned` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) and fairness error propagation in `checker_fair_en_cb` (`u_fb_run`) in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) for `WF_`/`SF_` enabledness evaluation (`MCPaxos` and `MCAlternatingBit` now pass).
+  - Fixed `@checker_expand_prop` and `@checker_has_prime` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) for nested temporal formulas (`[](P ~> Q)`, `[](P => <>Q)`, `(<>(P) ~> Q)`).
+- **Lazy Evaluation, Scoping, and Built-In Completeness ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added `@g_sym_Seq` (`111 -> %bi_seq_set`) to `eval_builtin_id` and `eval_builtin_call`, and updated `unc_cmp`, `ks_cmp`, and `as_cmp` to use `@eval_val_eq_force`.
+  - Added `STRING` (11), `Any` (12), and `Real` (13) lazy sets to `id_chk_builtin` and `eval_val_in`, and restored `@eval_set_member_ast` dispatch in `b_in` / `b_notin`.
+  - Allowed caching eager values (`(flags & 16) == 0`) in `id_save_atcv` and `id_eval_tcv` under `ENV_FLAG_KEEP_LAZY` (`TLCSailfish1`).
+  - Cloned `%ThunkBinding` (16), `%OperatorClosure` (64), and `%SubstBinding` (4) in `env_clone_arena`, fixed `AST_BOUND_VAR.items` (`i32*`) and tuple-destructuring checks `(flags & 8)` in `eval_lazy_func_apply` and `ls_filter`, and guarded `eval_bool` and `eval_leaf_fast` (`lf_ident`, `lf_field`) against `ENV_FLAG_NO_LOC_FAST | ENV_FLAG_SUBST` (`288`), fixing `MCEcho` (`75` distinct states, `116` generated, depth `16`, `0.02s`).
+- **32-Case Conformance Suite ([tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Added regression coverage for all 32 `tlaplus/model-checker-hardening` findings (`54 passed, 0 failed`) and wired `tests/test_corpus117.sh` into [.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml).
+- **Verification:** `make check-version`, `make verify-ir`, `make test-runtime` (`cnt=150001`), `tests/verify.sh` (`12/12`), `tests/test_corpus117.sh` (`54/54`), `tests/test_dropin.sh` (`25/25`), `tests/test_hardening.sh` (`103/103`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`PASS`), `tests/test_smt.sh` (`9/9`), `tests/test_stability.sh` (`19/19`), `make check-nostd`, and `make test-gpu-corpus` (`26/26` GPU==CPU).
 
 ## `v1.0.11` - End-to-End Built-In Hardening, Function-as-Sequence Parity, AOT/GPU Arithmetic Traps, and Examples Coverage (December 22, 2026)
 

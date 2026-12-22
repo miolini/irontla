@@ -30,6 +30,7 @@ jobs:
           ./tests/test_wave3.sh
           ./tests/test_final_gaps.sh
           ./tests/test_hardening.sh
+          ./tests/test_corpus117.sh
           ./tests/test_stability.sh
           ./tests/test_liveness_oom.sh
           ./tests/verify.sh

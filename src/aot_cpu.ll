@@ -4350,6 +4350,12 @@ dispatch:
 e_int:
   %iv_p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
   %iv = load i64, ptr %iv_p, align 8
+  %iv_lo = icmp slt i64 %iv, -2147483648
+  %iv_hi = icmp sgt i64 %iv, 2147483647
+  %iv_ovf = or i1 %iv_lo, %iv_hi
+  br i1 %iv_ovf, label %fail_e, label %e_int_ok
+
+e_int_ok:
   %vi = call ptr @val_make_int(ptr %ar, i64 %iv)
   store i32 1, ptr %out_cgv, align 4
   %oi4 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 4
@@ -4523,6 +4529,33 @@ id_fb_ok:
 e_unary:
   %u_c0_p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %u_c0 = load ptr, ptr %u_c0_p, align 8
+  ; Handle -2147483648 literal directly before e_int rejects 2147483648
+  %u_is_neg2 = icmp eq i32 %op, 2
+  br i1 %u_is_neg2, label %u_chk_min32, label %u_chk_un
+
+u_chk_min32:
+  %u_c0_nn = icmp ne ptr %u_c0, null
+  br i1 %u_c0_nn, label %u_chk_min32_k, label %u_chk_un
+
+u_chk_min32_k:
+  %u_c0_k = load i32, ptr %u_c0, align 4
+  %u_c0_int = icmp eq i32 %u_c0_k, 1
+  br i1 %u_c0_int, label %u_chk_min32_v, label %u_chk_un
+
+u_chk_min32_v:
+  %u_c0_ivp = getelementptr inbounds %AstNode, ptr %u_c0, i32 0, i32 4
+  %u_c0_iv = load i64, ptr %u_c0_ivp, align 8
+  %u_is_m32 = icmp eq i64 %u_c0_iv, 2147483648
+  br i1 %u_is_m32, label %u_ret_m32, label %u_chk_un
+
+u_ret_m32:
+  %vi_m32 = call ptr @val_make_int(ptr %ar, i64 -2147483648)
+  store i32 1, ptr %out_cgv, align 4
+  %om32_4 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 4
+  store ptr %vi_m32, ptr %om32_4, align 8
+  ret void
+
+u_chk_un:
   ; UOP_UNION (4) over AST_SET_MAP (25): UNION { e(x) : x \in S }
   %is_un = icmp eq i32 %op, 4
   br i1 %is_un, label %u_union, label %u_eval_arg

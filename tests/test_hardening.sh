@@ -128,8 +128,8 @@ check_inv  "c505_inv_1gt2"      151 '1 > 2'
 check_prop "c505_prop_false"    151 'FALSE'
 check_prop "c505_prop_1eq2"     151 '1 = 2'
 check_prop "c505_prop_conj_f"   151 '[]TRUE /\ FALSE'
-check_prop "c505_prop_true"      77 'TRUE'
-check_prop "c505_prop_1eq1"      77 '1 = 1'
+check_prop "c505_prop_true"       0 'TRUE'
+check_prop "c505_prop_1eq1"       0 '1 = 1'
 check_prop "c505_prop_empty_fa"  77 '\A q \in {} : []FALSE'
 
 echo "[5/6] Nested Temporal Properties (#504)"

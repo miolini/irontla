@@ -26,6 +26,8 @@
 %AstNode   = type { i32, i32, i32, i32, i64, ptr, ptr, ptr, ptr, i64 }                  ; 64B
 %KVEntry   = type { ptr, ptr }                                                          ; 16B
 %Val       = type { i32, i32, i64, i64, i64, ptr }                                      ; 40B
+%LazyFuncObj = type { ptr, ptr, ptr, i64, ptr, i32, i32 }                                ; 48B: { ast, env, dom_vals, ndoms, mat_cache, is_inf, line }
+%LazySetObj  = type { i32, i32, ptr, ptr, ptr, ptr, i64 }                                ; 48B: { subkind, flags, p0, p1, p2, p3, count }
 %State     = type { ptr, i32, i32, i64, i64 }                                           ; 32B
 %StateList = type { ptr, i64, i64 }                                                     ; 24B
 %Env       = type { ptr, ptr, ptr, ptr, ptr, i32, i32 }                                 ; 48B
@@ -90,6 +92,7 @@ declare void @io_write_nl(i32)
 @.str_null    = private unnamed_addr constant [5 x i8] c"NULL\00", align 1
 @.str_empty_s = private unnamed_addr constant [3 x i8] c"{}\00", align 1
 @.str_dotdot  = private unnamed_addr constant [3 x i8] c"..\00", align 1
+@.str_lazy_val = private unnamed_addr constant [7 x i8] c"<lazy>\00", align 1
 @.str_comma   = private unnamed_addr constant [3 x i8] c", \00", align 1
 @.str_lseq    = private unnamed_addr constant [3 x i8] c"<<\00", align 1
 @.str_rseq    = private unnamed_addr constant [3 x i8] c">>\00", align 1
@@ -135,6 +138,9 @@ define internal i32 @val_rank_of(ptr %v) {
 entry:
   %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
   %tag = load i32, ptr %p_tag, align 4
+  %is_ls = icmp eq i32 %tag, 10
+  br i1 %is_ls, label %ret_inf, label %chk_iv_t
+chk_iv_t:
   %is_iv = icmp eq i32 %tag, 8
   br i1 %is_iv, label %chk_inf, label %norm
 chk_inf:
@@ -154,7 +160,8 @@ norm:
 ; Internal Helper: Canonical Equivalence-Class Rank for %Val.tag
 ;   VAL_BOOL(0)->0, VAL_INT(1)->1, VAL_STR(2)->2, VAL_MODEL(3)->3,
 ;   VAL_SET(4)|VAL_INTERVAL(8)->4,
-;   VAL_SEQ(5)|VAL_RECORD(6)|VAL_FUNC(7)->5
+;   VAL_SEQ(5)|VAL_RECORD(6)|VAL_FUNC(7)|VAL_LAZY_FUNC(9)->5,
+;   VAL_LAZY_SET(10)->6
 ; =============================================================================
 define internal i32 @val_tag_rank(i32 %tag) {
 entry:
@@ -168,6 +175,8 @@ entry:
     i32 5, label %r5
     i32 6, label %r5
     i32 7, label %r5
+    i32 9, label %r5
+    i32 10, label %r6
   ]
 r0:
   ret i32 0
@@ -181,8 +190,134 @@ r4:
   ret i32 4
 r5:
   ret i32 5
+r6:
+  ret i32 6
 other:
   ret i32 %tag
+}
+
+define internal i1 @val_elem_has_lazy_or_inf(ptr %v) alwaysinline {
+entry:
+  %isn = icmp eq ptr %v, null
+  br i1 %isn, label %ret_f, label %chk
+chk:
+  %t = load i32, ptr %v, align 4
+  %is_9 = icmp eq i32 %t, 9
+  %is_10 = icmp eq i32 %t, 10
+  %is_lazy_t = or i1 %is_9, %is_10
+  br i1 %is_lazy_t, label %ret_t, label %chk_fl
+chk_fl:
+  %p_fl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %fl = load i32, ptr %p_fl, align 4
+  %b = and i32 %fl, 24
+  %has = icmp ne i32 %b, 0
+  ret i1 %has
+ret_t:
+  ret i1 true
+ret_f:
+  ret i1 false
+}
+
+define internal i32 @val_scan_arr_lazy(ptr %arr, i64 %len) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %len
+  br i1 %done, label %ret_0, label %body
+body:
+  %slot = getelementptr inbounds ptr, ptr %arr, i64 %i
+  %el = load ptr, ptr %slot, align 8
+  %h = call i1 @val_elem_has_lazy_or_inf(ptr %el)
+  br i1 %h, label %ret_16, label %next
+next:
+  %ni = add i64 %i, 1
+  br label %loop
+ret_16:
+  ret i32 16
+ret_0:
+  ret i32 0
+}
+
+define internal i32 @val_scan_kv_lazy(ptr %entries, i64 %len) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %next ]
+  %done = icmp sge i64 %i, %len
+  br i1 %done, label %ret_0, label %body
+body:
+  %pk = getelementptr inbounds %KVEntry, ptr %entries, i64 %i, i32 0
+  %pv = getelementptr inbounds %KVEntry, ptr %entries, i64 %i, i32 1
+  %k = load ptr, ptr %pk, align 8
+  %v = load ptr, ptr %pv, align 8
+  %hk = call i1 @val_elem_has_lazy_or_inf(ptr %k)
+  %hv = call i1 @val_elem_has_lazy_or_inf(ptr %v)
+  %h = or i1 %hk, %hv
+  br i1 %h, label %ret_16, label %next
+next:
+  %ni = add i64 %i, 1
+  br label %loop
+ret_16:
+  ret i32 16
+ret_0:
+  ret i32 0
+}
+
+define ptr @val_make_lazy_func(ptr %arena, ptr %ast, ptr %env, ptr %dom_vals, i64 %ndoms, i32 %is_inf, i32 %line) {
+entry:
+  %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %obj = call ptr @arena_alloc(ptr %arena, i64 48)
+  %o0 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 0
+  %o1 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 1
+  %o2 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 2
+  %o3 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 3
+  %o4 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 4
+  %o5 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 5
+  %o6 = getelementptr inbounds %LazyFuncObj, ptr %obj, i32 0, i32 6
+  store ptr %ast, ptr %o0, align 8
+  store ptr %env, ptr %o1, align 8
+  store ptr %dom_vals, ptr %o2, align 8
+  store i64 %ndoms, ptr %o3, align 8
+  store ptr null, ptr %o4, align 8
+  store i32 %is_inf, ptr %o5, align 4
+  store i32 %line, ptr %o6, align 4
+  %p_t = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  %p_f = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %p_d = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
+  %inf_bit = icmp ne i32 %is_inf, 0
+  %fl = select i1 %inf_bit, i32 24, i32 16
+  store i32 9, ptr %p_t, align 4
+  store i32 %fl, ptr %p_f, align 4
+  store ptr %obj, ptr %p_d, align 8
+  ret ptr %v
+}
+
+define ptr @val_make_lazy_set(ptr %arena, i32 %subkind, ptr %p0, ptr %p1, ptr %p2, ptr %p3, i64 %count) {
+entry:
+  %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %obj = call ptr @arena_alloc(ptr %arena, i64 48)
+  %o0 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 0
+  %o1 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 1
+  %o2 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 2
+  %o3 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 3
+  %o4 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 4
+  %o5 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 5
+  %o6 = getelementptr inbounds %LazySetObj, ptr %obj, i32 0, i32 6
+  store i32 %subkind, ptr %o0, align 4
+  store i32 0, ptr %o1, align 4
+  store ptr %p0, ptr %o2, align 8
+  store ptr %p1, ptr %o3, align 8
+  store ptr %p2, ptr %o4, align 8
+  store ptr %p3, ptr %o5, align 8
+  store i64 %count, ptr %o6, align 8
+  %p_t = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  %p_f = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %p_d = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
+  store i32 10, ptr %p_t, align 4
+  store i32 24, ptr %p_f, align 4
+  store ptr %obj, ptr %p_d, align 8
+  ret ptr %v
 }
 
 ; =============================================================================
@@ -604,6 +739,9 @@ dedup_step:
   br label %dedup_loop
 
 store_set:
+  %set_lfl = call i32 @val_scan_arr_lazy(ptr %buf, i64 %w)
+  %p_sfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 %set_lfl, ptr %p_sfl, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %w, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
@@ -640,6 +778,9 @@ do_copy:
   br i1 %buf_null, label %oom, label %copy_it
 copy_it:
   call ptr @rt_memcpy(ptr %buf, ptr %elems, i64 %bytes)
+  %seq_lfl = call i32 @val_scan_arr_lazy(ptr %buf, i64 %len)
+  %p_qfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 %seq_lfl, ptr %p_qfl, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %len, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
@@ -673,6 +814,9 @@ do_copy:
 copy_it:
   call ptr @rt_memcpy(ptr %buf, ptr %entries, i64 %bytes)
   call void @sort_kv(ptr %buf, i64 %len)
+  %kv_lfl = call i32 @val_scan_kv_lazy(ptr %buf, i64 %len)
+  %p_kvfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 %kv_lfl, ptr %p_kvfl, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %len, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
@@ -1014,6 +1158,173 @@ same_rank:
   ]
 
 cmp_inf_set:
+  %inf_same_t = icmp eq i32 %ta, %tb
+  br i1 %inf_same_t, label %cmp_inf_chk_ls, label %cmp_inf_diff
+
+cmp_inf_diff:
+  store i32 1, ptr @g_val_cmp_err, align 4
+  ret i32 -1
+
+cmp_inf_chk_ls:
+  %inf_is_ls = icmp eq i32 %ta, 10
+  br i1 %inf_is_ls, label %cmp_lazy_set, label %cmp_inf_iv
+
+cmp_lazy_set:
+  %p_oa = getelementptr inbounds %Val, ptr %a, i32 0, i32 5
+  %p_ob = getelementptr inbounds %Val, ptr %b, i32 0, i32 5
+  %oa = load ptr, ptr %p_oa, align 8
+  %ob = load ptr, ptr %p_ob, align 8
+  %ska = load i32, ptr %oa, align 4
+  %skb = load i32, ptr %ob, align 4
+  %sk_eq = icmp eq i32 %ska, %skb
+  br i1 %sk_eq, label %cls_sw, label %cmp_inf_diff
+
+cls_sw:
+  switch i32 %ska, label %cmp_inf_diff [
+    i32 2,  label %cls_cross
+    i32 3,  label %cls_recset
+    i32 4,  label %cls_pair
+    i32 5,  label %cls_single
+    i32 10, label %cls_single
+  ]
+
+cls_single:
+  %cs_pa = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 2
+  %cs_pb = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 2
+  %cs_a = load ptr, ptr %cs_pa, align 8
+  %cs_b = load ptr, ptr %cs_pb, align 8
+  %cs_r = call i32 @val_cmp(ptr %cs_a, ptr %cs_b)
+  ret i32 %cs_r
+
+cls_pair:
+  %cp_p0a = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 2
+  %cp_p0b = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 2
+  %cp_a0 = load ptr, ptr %cp_p0a, align 8
+  %cp_b0 = load ptr, ptr %cp_p0b, align 8
+  %cp_r0 = call i32 @val_cmp(ptr %cp_a0, ptr %cp_b0)
+  %cp_eq0 = icmp eq i32 %cp_r0, 0
+  %cp_ce0 = load i32, ptr @g_val_cmp_err, align 4
+  %cp_ok0 = icmp eq i32 %cp_ce0, 0
+  %cp_go1 = and i1 %cp_eq0, %cp_ok0
+  br i1 %cp_go1, label %cls_pair1, label %cls_ret_r0
+
+cls_ret_r0:
+  ret i32 %cp_r0
+
+cls_pair1:
+  %cp_p1a = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 3
+  %cp_p1b = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 3
+  %cp_a1 = load ptr, ptr %cp_p1a, align 8
+  %cp_b1 = load ptr, ptr %cp_p1b, align 8
+  %cp_r1 = call i32 @val_cmp(ptr %cp_a1, ptr %cp_b1)
+  ret i32 %cp_r1
+
+cls_cross:
+  %cc_ca_p = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 6
+  %cc_cb_p = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 6
+  %cc_ca = load i64, ptr %cc_ca_p, align 8
+  %cc_cb = load i64, ptr %cc_cb_p, align 8
+  %cc_ceq = icmp eq i64 %cc_ca, %cc_cb
+  br i1 %cc_ceq, label %cls_cross_loop_init, label %cls_cross_cne
+
+cls_cross_cne:
+  %cc_clt = icmp slt i64 %cc_ca, %cc_cb
+  %cc_cr = select i1 %cc_clt, i32 -1, i32 1
+  ret i32 %cc_cr
+
+cls_cross_loop_init:
+  %cc_pa_p = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 2
+  %cc_pb_p = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 2
+  %cc_pa = load ptr, ptr %cc_pa_p, align 8
+  %cc_pb = load ptr, ptr %cc_pb_p, align 8
+  br label %cls_cross_loop
+
+cls_cross_loop:
+  %cci = phi i64 [ 0, %cls_cross_loop_init ], [ %ccni, %cls_cross_next ]
+  %ccdone = icmp sge i64 %cci, %cc_ca
+  br i1 %ccdone, label %ret_eq, label %cls_cross_body
+
+cls_cross_body:
+  %ccsa = getelementptr inbounds ptr, ptr %cc_pa, i64 %cci
+  %ccsb = getelementptr inbounds ptr, ptr %cc_pb, i64 %cci
+  %cca = load ptr, ptr %ccsa, align 8
+  %ccb = load ptr, ptr %ccsb, align 8
+  %ccr = call i32 @val_cmp(ptr %cca, ptr %ccb)
+  %cceq = icmp eq i32 %ccr, 0
+  %ccce = load i32, ptr @g_val_cmp_err, align 4
+  %ccok = icmp eq i32 %ccce, 0
+  %ccgo = and i1 %cceq, %ccok
+  br i1 %ccgo, label %cls_cross_next, label %cls_cross_ret
+
+cls_cross_ret:
+  ret i32 %ccr
+
+cls_cross_next:
+  %ccni = add i64 %cci, 1
+  br label %cls_cross_loop
+
+cls_recset:
+  %cr_ca_p = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 6
+  %cr_cb_p = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 6
+  %cr_ca = load i64, ptr %cr_ca_p, align 8
+  %cr_cb = load i64, ptr %cr_cb_p, align 8
+  %cr_ceq = icmp eq i64 %cr_ca, %cr_cb
+  br i1 %cr_ceq, label %cls_recset_init, label %cls_recset_cne
+
+cls_recset_cne:
+  %cr_clt = icmp slt i64 %cr_ca, %cr_cb
+  %cr_cr = select i1 %cr_clt, i32 -1, i32 1
+  ret i32 %cr_cr
+
+cls_recset_init:
+  %cr_ksa_p = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 2
+  %cr_ksb_p = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 2
+  %cr_psa_p = getelementptr inbounds %LazySetObj, ptr %oa, i32 0, i32 3
+  %cr_psb_p = getelementptr inbounds %LazySetObj, ptr %ob, i32 0, i32 3
+  %cr_ksa = load ptr, ptr %cr_ksa_p, align 8
+  %cr_ksb = load ptr, ptr %cr_ksb_p, align 8
+  %cr_psa = load ptr, ptr %cr_psa_p, align 8
+  %cr_psb = load ptr, ptr %cr_psb_p, align 8
+  br label %cls_recset_loop
+
+cls_recset_loop:
+  %cri = phi i64 [ 0, %cls_recset_init ], [ %crni, %cls_recset_next ]
+  %crdone = icmp sge i64 %cri, %cr_ca
+  br i1 %crdone, label %ret_eq, label %cls_recset_body
+
+cls_recset_body:
+  %crka_p = getelementptr inbounds i32, ptr %cr_ksa, i64 %cri
+  %crkb_p = getelementptr inbounds i32, ptr %cr_ksb, i64 %cri
+  %crka = load i32, ptr %crka_p, align 4
+  %crkb = load i32, ptr %crkb_p, align 4
+  %crk_eq = icmp eq i32 %crka, %crkb
+  br i1 %crk_eq, label %cls_recset_val, label %cls_recset_kne
+
+cls_recset_kne:
+  %crk_lt = icmp slt i32 %crka, %crkb
+  %crk_r = select i1 %crk_lt, i32 -1, i32 1
+  ret i32 %crk_r
+
+cls_recset_val:
+  %crpa_p = getelementptr inbounds ptr, ptr %cr_psa, i64 %cri
+  %crpb_p = getelementptr inbounds ptr, ptr %cr_psb, i64 %cri
+  %crpa = load ptr, ptr %crpa_p, align 8
+  %crpb = load ptr, ptr %crpb_p, align 8
+  %crr = call i32 @val_cmp(ptr %crpa, ptr %crpb)
+  %creq = icmp eq i32 %crr, 0
+  %crce = load i32, ptr @g_val_cmp_err, align 4
+  %crok = icmp eq i32 %crce, 0
+  %crgo = and i1 %creq, %crok
+  br i1 %crgo, label %cls_recset_next, label %cls_recset_ret
+
+cls_recset_ret:
+  ret i32 %crr
+
+cls_recset_next:
+  %crni = add i64 %cri, 1
+  br label %cls_recset_loop
+
+cmp_inf_iv:
   %p_iloa = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
   %iloa = load i64, ptr %p_iloa, align 8
   %p_ilob = getelementptr inbounds %Val, ptr %b, i32 0, i32 3
@@ -1163,8 +1474,16 @@ set_next:
   %si_next = add i64 %si, 1
   br label %set_loop
 
-; Compare any pair of {VAL_SEQ (5), VAL_RECORD (6), VAL_FUNC (7)}
+; Compare any pair of {VAL_SEQ (5), VAL_RECORD (6), VAL_FUNC (7), VAL_LAZY_FUNC (9)}
 cmp_func_like:
+  %a_is_lf = icmp eq i32 %ta, 9
+  %b_is_lf = icmp eq i32 %tb, 9
+  %ab_lf = or i1 %a_is_lf, %b_is_lf
+  br i1 %ab_lf, label %lf_cmp_err, label %cmp_func_like_ok
+lf_cmp_err:
+  store i32 1, ptr @g_val_cmp_err, align 4
+  ret i32 -1
+cmp_func_like_ok:
   %p_fa = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
   %fa_len = load i64, ptr %p_fa, align 8
   %p_fb = getelementptr inbounds %Val, ptr %b, i32 0, i32 3
@@ -1628,6 +1947,10 @@ ret_set:
   ret i64 %len
 
 check_intv:
+  %is_ls = icmp eq i32 %tag, 10
+  br i1 %is_ls, label %ret_inf, label %check_intv2
+
+check_intv2:
   %is_intv = icmp eq i32 %tag, 8
   br i1 %is_intv, label %ret_intv, label %not_set
 
@@ -1850,6 +2173,14 @@ from_set:
   ret ptr %data
 
 check_intv:
+  %is_ls = icmp eq i32 %tag, 10
+  br i1 %is_ls, label %ret_ls_inf, label %check_intv2
+
+ret_ls_inf:
+  store i64 -2, ptr %out_len, align 8
+  ret ptr null
+
+check_intv2:
   %is_intv = icmp eq i32 %tag, 8
   br i1 %is_intv, label %from_intv, label %not_set
 
@@ -3140,6 +3471,8 @@ dispatch:
     i32 6, label %p_rec
     i32 7, label %p_func
     i32 8, label %p_intv
+    i32 9, label %p_lazy
+    i32 10, label %p_lazy
   ]
 
 p_bool:
@@ -3339,6 +3672,10 @@ p_intv_ne:
   call void @io_write_i64(i32 %fd, i64 %ilo)
   call void @io_write_cstr(i32 %fd, ptr @.str_dotdot)
   call void @io_write_i64(i32 %fd, i64 %ihi)
+  ret void
+
+p_lazy:
+  call void @io_write_cstr(i32 %fd, ptr @.str_lazy_val)
   ret void
 
 done:
@@ -3780,7 +4117,12 @@ dispatch:
     i32 5, label %copy_arr
     i32 6, label %copy_rec
     i32 7, label %copy_kv
+    i32 9, label %ret_orig_dc
+    i32 10, label %ret_orig_dc
   ]
+
+ret_orig_dc:
+  ret ptr %v
 
 copy_bool:
   %p_ba = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
@@ -4493,6 +4835,9 @@ do_copy:
   %bytes = shl i64 %len, 3
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
   call ptr @rt_memcpy(ptr %buf, ptr %items, i64 %bytes)
+  %sp_lfl = call i32 @val_scan_arr_lazy(ptr %buf, i64 %len)
+  %p_spfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 %sp_lfl, ptr %p_spfl, align 4
   %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   store i64 %len, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
@@ -4594,6 +4939,8 @@ dispatch:
     i32 5, label %copy_arr
     i32 6, label %copy_kv
     i32 7, label %copy_kv
+    i32 9, label %ret_orig
+    i32 10, label %ret_orig
   ]
 
 copy_str:

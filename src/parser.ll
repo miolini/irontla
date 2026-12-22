@@ -1086,7 +1086,7 @@ eat_label_inner:
 mark_label:
   %lbl_flp = getelementptr inbounds %AstNode, ptr %lbl_inner, i32 0, i32 3
   %lbl_fl = load i32, ptr %lbl_flp, align 4
-  %lbl_fl2 = or i32 %lbl_fl, 1024
+  %lbl_fl2 = or i32 %lbl_fl, 131072
   store i32 %lbl_fl2, ptr %lbl_flp, align 4
   br label %ret_lbl
 

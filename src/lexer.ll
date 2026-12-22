@@ -1274,8 +1274,12 @@ loop:
 dig:
   %d8 = sub i8 %c, 48
   %d64 = zext i8 %d8 to i64
+  %acc_big = icmp ugt i64 %acc, 2147483648
   %mul = mul i64 %acc, 10
-  %acc_next = add i64 %mul, %d64
+  %raw_next = add i64 %mul, %d64
+  %next_big = icmp ugt i64 %raw_next, 2147483648
+  %ovf = or i1 %acc_big, %next_big
+  %acc_next = select i1 %ovf, i64 2147483649, i64 %raw_next
   call void @lex_adv(ptr %ls, i64 1)
   br label %loop
 

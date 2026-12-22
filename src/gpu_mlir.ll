@@ -3342,6 +3342,11 @@ k_fapp_f8:
 k_int:
   %p_iv = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
   %iv = load i64, ptr %p_iv, align 8
+  %iv_lo = icmp slt i64 %iv, -2147483648
+  %iv_hi = icmp sgt i64 %iv, 2147483647
+  %iv_ovf = or i1 %iv_lo, %iv_hi
+  br i1 %iv_ovf, label %fail, label %k_int_ok
+k_int_ok:
   store i64 %iv, ptr %out, align 8
   ret i32 1
 k_id:
@@ -14521,6 +14526,11 @@ kf_rc:
 k_int:
   %p_iv = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 4
   %iv = load i64, ptr %p_iv, align 8
+  %iv_lo = icmp slt i64 %iv, -2147483648
+  %iv_hi = icmp sgt i64 %iv, 2147483647
+  %iv_ovf = or i1 %iv_lo, %iv_hi
+  br i1 %iv_ovf, label %fail, label %k_int_ok2
+k_int_ok2:
   %ri = call i64 @gm_emit_const_i32(ptr %ctx, i64 %iv)
   ret i64 %ri
 
