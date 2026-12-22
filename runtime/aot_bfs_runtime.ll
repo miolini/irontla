@@ -76,6 +76,7 @@ declare void @io_write_i64(i32, i64)
 declare void @io_flush_all()
 declare void @io_write_nl(i32)
 declare ptr  @rt_memcpy(ptr, ptr, i64)
+declare ptr  @rt_memset(ptr, i8, i64)
 declare i1   @rt_cstreq(ptr, ptr)
 declare i64  @rt_strlen(ptr)
 declare i64  @str_to_i64(ptr, i64, ptr)
@@ -8215,3 +8216,53 @@ cl_dd:
 ret_final:
   ret i32 %ec_fin
 }
+
+; Weak standard memory symbol wrappers for standalone AOT object linking (Linux/ELF)
+define weak ptr @memcpy(ptr %dst, ptr %src, i64 %n) #0 {
+entry:
+  %r = call ptr @rt_memcpy(ptr %dst, ptr %src, i64 %n)
+  ret ptr %r
+}
+
+define weak ptr @memset(ptr %dst, i32 %c, i64 %n) #0 {
+entry:
+  %b = trunc i32 %c to i8
+  %r = call ptr @rt_memset(ptr %dst, i8 %b, i64 %n)
+  ret ptr %r
+}
+
+define weak ptr @memmove(ptr %dst, ptr %src, i64 %n) #0 {
+entry:
+  %cmp0 = icmp sle i64 %n, 0
+  %eq = icmp eq ptr %dst, %src
+  %noop = or i1 %cmp0, %eq
+  br i1 %noop, label %done, label %chk_dir
+
+chk_dir:
+  %di = ptrtoint ptr %dst to i64
+  %si = ptrtoint ptr %src to i64
+  %se = add i64 %si, %n
+  %gt_s = icmp ugt i64 %di, %si
+  %lt_e = icmp ult i64 %di, %se
+  %overlap_bwd = and i1 %gt_s, %lt_e
+  br i1 %overlap_bwd, label %bwd_loop, label %fwd
+
+fwd:
+  call ptr @rt_memcpy(ptr %dst, ptr %src, i64 %n)
+  ret ptr %dst
+
+bwd_loop:
+  %i = phi i64 [ %n, %chk_dir ], [ %i1, %bwd_loop ]
+  %i1 = sub i64 %i, 1
+  %sp = getelementptr inbounds i8, ptr %src, i64 %i1
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %i1
+  %v = load i8, ptr %sp, align 1
+  store i8 %v, ptr %dp, align 1
+  %more = icmp sgt i64 %i1, 0
+  br i1 %more, label %bwd_loop, label %done
+
+done:
+  ret ptr %dst
+}
+
+attributes #0 = { "no-builtins" }

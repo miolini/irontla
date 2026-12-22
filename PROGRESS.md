@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v1.0.8` (updated December 19, 2026).
+Current version: `v1.0.9` (updated December 22, 2026).
+
+## `v1.0.9` - `miolini/irontla#3`, `miolini/irontla#4`, and `model-checker-hardening` `#639`-`#640` (December 22, 2026)
+
+- **`miolini/irontla#4` (`MultiPaxos_MC_small` and `MCLamportMutex` false deadlocks):**
+  - `MCLamportMutex` was fixed by the `0f5c53f` `CONSTRAINT` excluded-state fix (`2,729,079` generated, `724,274` distinct states, depth `61`, `rc=0`, matching TLC).
+  - Fixed lexical scoping for lazy argument thunks (`%ArgThunk`), 0-arg `LET` thunks (`%ThunkBinding`), and `INSTANCE WITH` substitutions (`id_eval_subst`) in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) by storing `def_env` on `%ThunkBinding`, using `ENV_FLAG_NO_LOC_REG` (bit `256`) so forced thunks bypass caller `@g_loc_vals` register overrides while preserving `AST_FLAG_RES_CONST` (`128`), and guarding thunk caches when primed (`env.flags & 1`). `MultiPaxos_MC_small` now completes with `736,012` generated and `343,796` distinct states (depth `28`, `rc=0`, matching TLC).
+- **`miolini/irontla#3` follow-ups (`-dfid`, `-simulate`, `--aot-cpu`, Linux AOT linking):**
+  - Added `@checker_check_refine_init` and `@checker_check_action_props` checks (including on `CONSTRAINT`/`ACTION_CONSTRAINT`-excluded states and revisited transitions) to `@checker_run_sim` and `@checker_run_dfid` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll), reporting `Error: Action property <sym> is violated.` with trace and exit `13`.
+  - Fixed `--aot-cpu` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll) (`%aot_ok3 = and i1 %aot_force, %aot_elig`) so `ACTION_CONSTRAINT` falls back to sequential checking instead of being ignored.
+  - Added weak `@memcpy`, `@memset`, and `@memmove` wrappers delegating to `@rt_memcpy` / `@rt_memset` in [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll) so Linux AOT objects link cleanly without undefined `memcpy`/`memset` symbols.
+- **`tlaplus/model-checker-hardening#640` (`[Int -> {3}]` and infinite `Nat`/`Int` set enumeration):**
+  - Added `@val_make_infinite_interval` (flag bit `8`) in [src/value.ll](file:///Users/mio/work/irontla/src/value.ll) and guarded `@val_set_card` against signed `i64` overflow (`-2` for infinite sets), `@val_set_to_array` (`*out_len = -2`), `@val_hash`, `@val_set_union`, `@val_set_intersect`, `@val_set_diff`, `@val_set_subseteq`, `@val_set_powerset`, `@val_set_big_union`, `IsFiniteSet`, and all set-enumeration paths in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll). `[Int -> {3}]`, `{[Int -> {3}]}`, `<<[Nat -> {1}]>>`, and `{n \in Nat : n < 0} = {}` exit `75`, while `x \in Nat`, `x \in Int`, `S \subseteq Nat`, and `Nat \cap S` continue to work.
+- **`tlaplus/model-checker-hardening#639` (TLC-compatible value comparability checks):**
+  - Added `@g_val_cmp_err`, `@val_take_cmp_err`, `@val_clear_cmp_err`, and `@val_rank_of` (giving infinite `Nat`/`Int` rank `6`) in [src/value.ll](file:///Users/mio/work/irontla/src/value.ll) to match TLC comparability rules (untyped model values compare with anything; different-size sets and functions are unequal without element comparison; equal-size functions compare all keys before values; incomparable rank pairs set `@g_val_cmp_err`). Checked `@val_take_cmp_err` across [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) and aligned invariant/property evaluation errors to exit `75` in [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll).
+- **Verification:** `make check-version`, `make verify-ir`, `make test-runtime` (`cnt=150001`), `tests/test_stability.sh` (`19/19`), `make test-gpu-corpus` (`26/26` GPU==CPU), `MultiPaxos_MC_small` (`343,796` dist), `MCLamportMutex` (`724,274` dist), all 11 `irontla-023` variants (`rc=75`), all 3 `irontla-024` variants (`rc=75`), `irontla-008` v4 (`rc=75`), `Boundary_prop` (`rc=13` across BFS, DFID, simulate, `--aot-cpu`), `Boundary_ac --aot-cpu` (`rc=12`), and `make all-targets` (`check-nostd` across all 8 targets) all passed.
 
 ## `v1.0.8` - `model-checker-hardening` `#500`-`#514`, CI Fixes, and `SplashMultiWriter` Fix (December 19, 2026)
 

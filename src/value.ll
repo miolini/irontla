@@ -116,6 +116,39 @@ declare void @io_write_nl(i32)
 ;   [64..1048639]     : ptr[131072] direct-mapped hash table
 ;   [1048640..128MB)  : immutable %Val + %KVEntry[] pool
 @G_REC_POOL   = internal global ptr null, align 8
+@g_val_cmp_err = internal global i32 0, align 4
+
+define i32 @val_take_cmp_err() {
+entry:
+  %v = load i32, ptr @g_val_cmp_err, align 4
+  store i32 0, ptr @g_val_cmp_err, align 4
+  ret i32 %v
+}
+
+define void @val_clear_cmp_err() {
+entry:
+  store i32 0, ptr @g_val_cmp_err, align 4
+  ret void
+}
+
+define internal i32 @val_rank_of(ptr %v) {
+entry:
+  %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  %tag = load i32, ptr %p_tag, align 4
+  %is_iv = icmp eq i32 %tag, 8
+  br i1 %is_iv, label %chk_inf, label %norm
+chk_inf:
+  %p_fl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %fl = load i32, ptr %p_fl, align 4
+  %inf_b = and i32 %fl, 8
+  %is_inf = icmp ne i32 %inf_b, 0
+  br i1 %is_inf, label %ret_inf, label %norm
+ret_inf:
+  ret i32 6
+norm:
+  %r = call i32 @val_tag_rank(i32 %tag)
+  ret i32 %r
+}
 
 ; =============================================================================
 ; Internal Helper: Canonical Equivalence-Class Rank for %Val.tag
@@ -499,6 +532,25 @@ oom:
   ret ptr null
 }
 
+define ptr @val_make_infinite_interval(ptr %arena, i64 %lo, i64 %hi) {
+entry:
+  %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %ok
+ok:
+  %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  store i32 8, ptr %p_tag, align 4
+  %p_fl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 8, ptr %p_fl, align 4
+  %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  store i64 %lo, ptr %p_a, align 8
+  %p_b = getelementptr inbounds %Val, ptr %v, i32 0, i32 4
+  store i64 %hi, ptr %p_b, align 8
+  ret ptr %v
+oom:
+  ret ptr null
+}
+
 define ptr @val_make_set(ptr %arena, ptr %elems, i64 %len) {
 entry:
   %is_empty = icmp sle i64 %len, 0
@@ -556,7 +608,9 @@ store_set:
   store i64 %w, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   store ptr %buf, ptr %p_data, align 8
-  br label %done
+  %cmp_err = load i32, ptr @g_val_cmp_err, align 4
+  %has_cerr = icmp ne i32 %cmp_err, 0
+  br i1 %has_cerr, label %oom, label %done
 
 done:
   ret ptr %v
@@ -590,7 +644,9 @@ copy_it:
   store i64 %len, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   store ptr %buf, ptr %p_data, align 8
-  br label %done
+  %cmp_err = load i32, ptr @g_val_cmp_err, align 4
+  %has_cerr = icmp ne i32 %cmp_err, 0
+  br i1 %has_cerr, label %oom, label %done
 
 done:
   ret ptr %v
@@ -621,7 +677,9 @@ copy_it:
   store i64 %len, ptr %p_a, align 8
   %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
   store ptr %buf, ptr %p_data, align 8
-  br label %done
+  %cmp_err = load i32, ptr @g_val_cmp_err, align 4
+  %has_cerr = icmp ne i32 %cmp_err, 0
+  br i1 %has_cerr, label %oom, label %done
 
 done:
   ret ptr %v
@@ -924,12 +982,22 @@ load_tags:
   %ta = load i32, ptr %p_ta, align 4
   %p_tb = getelementptr inbounds %Val, ptr %b, i32 0, i32 0
   %tb = load i32, ptr %p_tb, align 4
-  %ra = call i32 @val_tag_rank(i32 %ta)
-  %rb = call i32 @val_tag_rank(i32 %tb)
+  %ra = call i32 @val_rank_of(ptr %a)
+  %rb = call i32 @val_rank_of(ptr %b)
   %rank_eq = icmp eq i32 %ra, %rb
   br i1 %rank_eq, label %same_rank, label %diff_rank
 
 diff_rank:
+  %ra_m = icmp eq i32 %ra, 3
+  %rb_m = icmp eq i32 %rb, 3
+  %any_m = or i1 %ra_m, %rb_m
+  br i1 %any_m, label %diff_rank_ret, label %diff_rank_err
+
+diff_rank_err:
+  store i32 1, ptr @g_val_cmp_err, align 4
+  br label %diff_rank_ret
+
+diff_rank_ret:
   %ra_lt = icmp slt i32 %ra, %rb
   %res_r = select i1 %ra_lt, i32 -1, i32 1
   ret i32 %res_r
@@ -942,7 +1010,31 @@ same_rank:
     i32 3, label %cmp_str
     i32 4, label %cmp_set_like
     i32 5, label %cmp_func_like
+    i32 6, label %cmp_inf_set
   ]
+
+cmp_inf_set:
+  %p_iloa = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
+  %iloa = load i64, ptr %p_iloa, align 8
+  %p_ilob = getelementptr inbounds %Val, ptr %b, i32 0, i32 3
+  %ilob = load i64, ptr %p_ilob, align 8
+  %ilo_eq = icmp eq i64 %iloa, %ilob
+  br i1 %ilo_eq, label %cmp_inf_hi, label %cmp_inf_lo_ne
+cmp_inf_lo_ne:
+  %ilo_lt = icmp slt i64 %iloa, %ilob
+  %ilo_res = select i1 %ilo_lt, i32 -1, i32 1
+  ret i32 %ilo_res
+cmp_inf_hi:
+  %p_ihia = getelementptr inbounds %Val, ptr %a, i32 0, i32 4
+  %ihia = load i64, ptr %p_ihia, align 8
+  %p_ihib = getelementptr inbounds %Val, ptr %b, i32 0, i32 4
+  %ihib = load i64, ptr %p_ihib, align 8
+  %ihi_eq = icmp eq i64 %ihia, %ihib
+  br i1 %ihi_eq, label %ret_eq, label %cmp_inf_hi_ne
+cmp_inf_hi_ne:
+  %ihi_lt = icmp slt i64 %ihia, %ihib
+  %ihi_res = select i1 %ihi_lt, i32 -1, i32 1
+  ret i32 %ihi_res
 
 cmp_int:
   %p_ia = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
@@ -1099,62 +1191,94 @@ func_loop_init:
   %fdb = load ptr, ptr %p_fdb, align 8
   %a_is_seq = icmp eq i32 %ta, 5
   %b_is_seq = icmp eq i32 %tb, 5
-  br label %func_loop
+  br label %func_kloop
 
-func_loop:
-  %fi = phi i64 [ 0, %func_loop_init ], [ %fi_next, %func_next ]
-  %fmore = icmp slt i64 %fi, %fa_len
-  br i1 %fmore, label %func_get_a, label %ret_eq
+func_kloop:
+  %fki = phi i64 [ 0, %func_loop_init ], [ %fki_next, %func_knext ]
+  %fkmore = icmp slt i64 %fki, %fa_len
+  br i1 %fkmore, label %func_k_get_a, label %func_vloop_init
 
-func_get_a:
-  br i1 %a_is_seq, label %fa_seq, label %fa_kv
-fa_seq:
-  %f_idx1 = add i64 %fi, 1
-  store i64 %f_idx1, ptr %p_fka_a, align 8
-  %p_fas = getelementptr inbounds ptr, ptr %fda, i64 %fi
-  %va_seq = load ptr, ptr %p_fas, align 8
-  br label %func_get_b
-fa_kv:
-  %p_fak = getelementptr inbounds %KVEntry, ptr %fda, i64 %fi, i32 0
-  %p_fav = getelementptr inbounds %KVEntry, ptr %fda, i64 %fi, i32 1
-  %ka_kv = load ptr, ptr %p_fak, align 8
-  %va_kv = load ptr, ptr %p_fav, align 8
-  br label %func_get_b
+func_k_get_a:
+  br i1 %a_is_seq, label %fka_seq, label %fka_kv
+fka_seq:
+  %fk_idx1 = add i64 %fki, 1
+  store i64 %fk_idx1, ptr %p_fka_a, align 8
+  br label %func_k_get_b
+fka_kv:
+  %p_fka_p = getelementptr inbounds %KVEntry, ptr %fda, i64 %fki, i32 0
+  %ka_kv = load ptr, ptr %p_fka_p, align 8
+  br label %func_k_get_b
 
-func_get_b:
-  %ka = phi ptr [ %f_tmp_ka, %fa_seq ], [ %ka_kv, %fa_kv ]
-  %va = phi ptr [ %va_seq, %fa_seq ], [ %va_kv, %fa_kv ]
-  br i1 %b_is_seq, label %fb_seq, label %fb_kv
-fb_seq:
-  %fb_idx1 = add i64 %fi, 1
-  store i64 %fb_idx1, ptr %p_fkb_a, align 8
-  %p_fbs = getelementptr inbounds ptr, ptr %fdb, i64 %fi
-  %vb_seq = load ptr, ptr %p_fbs, align 8
-  br label %func_cmp_kv
-fb_kv:
-  %p_fbk = getelementptr inbounds %KVEntry, ptr %fdb, i64 %fi, i32 0
-  %p_fbv = getelementptr inbounds %KVEntry, ptr %fdb, i64 %fi, i32 1
-  %kb_kv = load ptr, ptr %p_fbk, align 8
-  %vb_kv = load ptr, ptr %p_fbv, align 8
-  br label %func_cmp_kv
+func_k_get_b:
+  %ka = phi ptr [ %f_tmp_ka, %fka_seq ], [ %ka_kv, %fka_kv ]
+  br i1 %b_is_seq, label %fkb_seq, label %fkb_kv
+fkb_seq:
+  %fkb_idx1 = add i64 %fki, 1
+  store i64 %fkb_idx1, ptr %p_fkb_a, align 8
+  br label %func_cmp_k
+fkb_kv:
+  %p_fkb_p = getelementptr inbounds %KVEntry, ptr %fdb, i64 %fki, i32 0
+  %kb_kv = load ptr, ptr %p_fkb_p, align 8
+  br label %func_cmp_k
 
-func_cmp_kv:
-  %kb = phi ptr [ %f_tmp_kb, %fb_seq ], [ %kb_kv, %fb_kv ]
-  %vb = phi ptr [ %vb_seq, %fb_seq ], [ %vb_kv, %fb_kv ]
+func_cmp_k:
+  %kb = phi ptr [ %f_tmp_kb, %fkb_seq ], [ %kb_kv, %fkb_kv ]
   %kcmp = call i32 @val_cmp(ptr %ka, ptr %kb)
   %k_eq = icmp eq i32 %kcmp, 0
-  br i1 %k_eq, label %func_cmp_v, label %func_ret_k
+  %k_ce = load i32, ptr @g_val_cmp_err, align 4
+  %k_ok = icmp eq i32 %k_ce, 0
+  %k_cont = and i1 %k_eq, %k_ok
+  br i1 %k_cont, label %func_knext, label %func_ret_k
 func_ret_k:
   ret i32 %kcmp
+func_knext:
+  %fki_next = add i64 %fki, 1
+  br label %func_kloop
+
+func_vloop_init:
+  br label %func_vloop
+
+func_vloop:
+  %fvi = phi i64 [ 0, %func_vloop_init ], [ %fvi_next, %func_vnext ]
+  %fvmore = icmp slt i64 %fvi, %fa_len
+  br i1 %fvmore, label %func_v_get_a, label %ret_eq
+
+func_v_get_a:
+  br i1 %a_is_seq, label %fva_seq, label %fva_kv
+fva_seq:
+  %p_fvas = getelementptr inbounds ptr, ptr %fda, i64 %fvi
+  %va_seq = load ptr, ptr %p_fvas, align 8
+  br label %func_v_get_b
+fva_kv:
+  %p_fvav = getelementptr inbounds %KVEntry, ptr %fda, i64 %fvi, i32 1
+  %va_kv = load ptr, ptr %p_fvav, align 8
+  br label %func_v_get_b
+
+func_v_get_b:
+  %va = phi ptr [ %va_seq, %fva_seq ], [ %va_kv, %fva_kv ]
+  br i1 %b_is_seq, label %fvb_seq, label %fvb_kv
+fvb_seq:
+  %p_fvbs = getelementptr inbounds ptr, ptr %fdb, i64 %fvi
+  %vb_seq = load ptr, ptr %p_fvbs, align 8
+  br label %func_cmp_v
+fvb_kv:
+  %p_fvbv = getelementptr inbounds %KVEntry, ptr %fdb, i64 %fvi, i32 1
+  %vb_kv = load ptr, ptr %p_fvbv, align 8
+  br label %func_cmp_v
+
 func_cmp_v:
+  %vb = phi ptr [ %vb_seq, %fvb_seq ], [ %vb_kv, %fvb_kv ]
   %vcmp = call i32 @val_cmp(ptr %va, ptr %vb)
   %v_eq = icmp eq i32 %vcmp, 0
-  br i1 %v_eq, label %func_next, label %func_ret_v
+  %v_ce = load i32, ptr @g_val_cmp_err, align 4
+  %v_ok = icmp eq i32 %v_ce, 0
+  %v_cont = and i1 %v_eq, %v_ok
+  br i1 %v_cont, label %func_vnext, label %func_ret_v
 func_ret_v:
   ret i32 %vcmp
-func_next:
-  %fi_next = add i64 %fi, 1
-  br label %func_loop
+func_vnext:
+  %fvi_next = add i64 %fvi, 1
+  br label %func_vloop
 
 ret_eq:
   ret i32 0
@@ -1180,16 +1304,24 @@ check_comp:
   %ta = load i32, ptr %p_ta, align 4
   %p_tb = getelementptr inbounds %Val, ptr %b, i32 0, i32 0
   %tb = load i32, ptr %p_tb, align 4
-  %a_comp = icmp sge i32 %ta, 4
-  %b_comp = icmp sge i32 %tb, 4
-  %any_comp = or i1 %a_comp, %b_comp
-  br i1 %any_comp, label %fast_hash, label %do_cmp
+  %same_t = icmp eq i32 %ta, %tb
+  br i1 %same_t, label %chk_diff_len, label %do_cmp
 
-fast_hash:
-  %ha = call i64 @val_hash(ptr %a)
-  %hb = call i64 @val_hash(ptr %b)
-  %h_ne = icmp ne i64 %ha, %hb
-  br i1 %h_ne, label %ret_false, label %do_cmp
+chk_diff_len:
+  %is_fset = icmp eq i32 %ta, 4
+  %is_f1 = icmp sge i32 %ta, 5
+  %is_f2 = icmp sle i32 %ta, 7
+  %is_flike = and i1 %is_f1, %is_f2
+  %has_len = or i1 %is_fset, %is_flike
+  br i1 %has_len, label %cmp_len_fast, label %do_cmp
+
+cmp_len_fast:
+  %p_ela = getelementptr inbounds %Val, ptr %a, i32 0, i32 3
+  %ela = load i64, ptr %p_ela, align 8
+  %p_elb = getelementptr inbounds %Val, ptr %b, i32 0, i32 3
+  %elb = load i64, ptr %p_elb, align 8
+  %len_ne = icmp ne i64 %ela, %elb
+  br i1 %len_ne, label %ret_false, label %do_cmp
 
 do_cmp:
   %c = call i32 @val_cmp(ptr %a, ptr %b)
@@ -1310,7 +1442,15 @@ h_interval:
   %icard = call i64 @val_set_card(ptr %v)
   %p_ilo = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %ilo = load i64, ptr %p_ilo, align 8
-  br label %h_intv_loop
+  %i_inf = icmp slt i64 %icard, 0
+  br i1 %i_inf, label %h_intv_inf, label %h_intv_loop
+
+h_intv_inf:
+  %p_ihi = getelementptr inbounds %Val, ptr %v, i32 0, i32 4
+  %ihi = load i64, ptr %p_ihi, align 8
+  %hi_inf0 = call i64 @hash_combine(i64 %ilo, i64 %ihi)
+  %hi_inf = call i64 @hash_combine(i64 5000039, i64 %hi_inf0)
+  br label %store_hash
 
 h_intv_loop:
   %hii = phi i64 [ 0, %h_interval ], [ %hii_next, %h_intv_body ]
@@ -1420,11 +1560,11 @@ h_default:
 store_hash:
   %final_h = phi i64 [ %hb0, %h_bool ], [ %hi0, %h_int ], [ %hs0, %h_str ],
                      [ %hm0, %h_model ], [ %hs_f2, %h_set_fin ],
-                     [ %hi_f2, %h_intv_fin ], [ %hq_f2, %h_seq_fin ],
+                     [ %hi_f2, %h_intv_fin ], [ %hi_inf, %h_intv_inf ], [ %hq_f2, %h_seq_fin ],
                      [ %hk_f2, %h_kv_fin ], [ 0, %h_default ]
   %has_m = phi i32 [ 0, %h_bool ], [ 0, %h_int ], [ 0, %h_str ],
                    [ 4, %h_model ], [ %hset_m, %h_set_fin ],
-                   [ 0, %h_intv_fin ], [ %hseq_m, %h_seq_fin ],
+                   [ 0, %h_intv_fin ], [ 0, %h_intv_inf ], [ %hseq_m, %h_seq_fin ],
                    [ %hkv_m, %h_kv_fin ], [ 0, %h_default ]
   %p_hf = getelementptr inbounds %Val, ptr %v, i32 0, i32 2
   store i64 %final_h, ptr %p_hf, align 8
@@ -1492,6 +1632,13 @@ check_intv:
   br i1 %is_intv, label %ret_intv, label %not_set
 
 ret_intv:
+  %p_ivfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  %ivfl = load i32, ptr %p_ivfl, align 4
+  %iv_inf_bit = and i32 %ivfl, 8
+  %iv_is_inf = icmp ne i32 %iv_inf_bit, 0
+  br i1 %iv_is_inf, label %ret_inf, label %ret_intv_rng
+
+ret_intv_rng:
   %p_lo = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
   %lo = load i64, ptr %p_lo, align 8
   %p_hi = getelementptr inbounds %Val, ptr %v, i32 0, i32 4
@@ -1502,8 +1649,15 @@ ret_zero:
   ret i64 0
 calc:
   %diff = sub i64 %hi, %lo
+  %ov1 = icmp slt i64 %diff, 0
+  %ov2 = icmp eq i64 %diff, 9223372036854775807
+  %is_ov = or i1 %ov1, %ov2
+  br i1 %is_ov, label %ret_inf, label %calc_ok
+calc_ok:
   %card = add i64 %diff, 1
   ret i64 %card
+ret_inf:
+  ret i64 -2
 
 not_set:
   ret i64 -1
@@ -1572,7 +1726,17 @@ scan_body:
   %p_st = getelementptr inbounds %Val, ptr %sel, i32 0, i32 0
   %st = load i32, ptr %p_st, align 4
   %st_ok = icmp eq i32 %st, %ket
-  br i1 %st_ok, label %scan_cmp_a, label %scan_next
+  br i1 %st_ok, label %scan_cmp_a, label %scan_chk_incomp
+
+scan_chk_incomp:
+  %st_m = icmp eq i32 %st, 3
+  %ket_m = icmp eq i32 %ket, 3
+  %any_sm = or i1 %st_m, %ket_m
+  br i1 %any_sm, label %scan_next, label %scan_incomp_err
+
+scan_incomp_err:
+  store i32 1, ptr @g_val_cmp_err, align 4
+  ret i32 0
 
 scan_cmp_a:
   %p_sa = getelementptr inbounds %Val, ptr %sel, i32 0, i32 3
@@ -1729,6 +1893,15 @@ entry:
   %bb = call ptr @val_set_to_array(ptr %arena, ptr %b, ptr %lb_p)
   %la = load i64, ptr %la_p, align 8
   %lb = load i64, ptr %lb_p, align 8
+  %la_inf = icmp slt i64 %la, 0
+  %lb_inf = icmp slt i64 %lb, 0
+  %any_inf = or i1 %la_inf, %lb_inf
+  br i1 %any_inf, label %ret_inf_null, label %chk_tot
+
+ret_inf_null:
+  ret ptr null
+
+chk_tot:
   %tot = add i64 %la, %lb
   %is_empty = icmp sle i64 %tot, 0
   br i1 %is_empty, label %ret_empty, label %alloc_buf
@@ -1826,6 +1999,11 @@ finish:
   store i64 %tk2, ptr %p_len, align 8
   %p_data = getelementptr inbounds %Val, ptr %res, i32 0, i32 5
   store ptr %out, ptr %p_data, align 8
+  %u_ce = load i32, ptr @g_val_cmp_err, align 4
+  %u_has_ce = icmp ne i32 %u_ce, 0
+  br i1 %u_has_ce, label %ret_inf_null, label %u_ret_ok
+
+u_ret_ok:
   ret ptr %res
 }
 
@@ -1983,8 +2161,27 @@ bm_finish:
 
 generic:
   %la_p = alloca i64, align 8
-  %aa = call ptr @val_set_to_array(ptr %arena, ptr %a, ptr %la_p)
-  %la = load i64, ptr %la_p, align 8
+  %aa0 = call ptr @val_set_to_array(ptr %arena, ptr %a, ptr %la_p)
+  %la0_v = load i64, ptr %la_p, align 8
+  %la0_inf = icmp slt i64 %la0_v, 0
+  br i1 %la0_inf, label %try_swap_b, label %generic_go
+
+try_swap_b:
+  %bb_s = call ptr @val_set_to_array(ptr %arena, ptr %b, ptr %la_p)
+  %lb_s = load i64, ptr %la_p, align 8
+  %lb_inf = icmp slt i64 %lb_s, 0
+  br i1 %lb_inf, label %ret_inf_cap, label %generic_go_swapped
+
+ret_inf_cap:
+  ret ptr null
+
+generic_go_swapped:
+  br label %generic_go
+
+generic_go:
+  %aa = phi ptr [ %aa0, %generic ], [ %bb_s, %generic_go_swapped ]
+  %la = phi i64 [ %la0_v, %generic ], [ %lb_s, %generic_go_swapped ]
+  %other = phi ptr [ %b, %generic ], [ %a, %generic_go_swapped ]
   %is_empty = icmp sle i64 %la, 0
   br i1 %is_empty, label %ret_empty, label %alloc_buf
 
@@ -2006,7 +2203,7 @@ loop:
 body:
   %pa = getelementptr inbounds ptr, ptr %aa, i64 %i
   %va = load ptr, ptr %pa, align 8
-  %in_b = call i32 @val_set_contains(ptr %b, ptr %va)
+  %in_b = call i32 @val_set_contains(ptr %other, ptr %va)
   %yes = icmp ne i32 %in_b, 0
   br i1 %yes, label %keep, label %step
 
@@ -2037,6 +2234,13 @@ entry:
   %la_p = alloca i64, align 8
   %aa = call ptr @val_set_to_array(ptr %arena, ptr %a, ptr %la_p)
   %la = load i64, ptr %la_p, align 8
+  %la_inf = icmp slt i64 %la, 0
+  br i1 %la_inf, label %ret_inf_diff, label %chk_empty
+
+ret_inf_diff:
+  ret ptr null
+
+chk_empty:
   %is_empty = icmp sle i64 %la, 0
   br i1 %is_empty, label %ret_empty, label %alloc_buf
 
@@ -2088,6 +2292,17 @@ define i32 @val_set_subseteq(ptr %a, ptr %b) {
 entry:
   %ca = call i64 @val_set_card(ptr %a)
   %cb = call i64 @val_set_card(ptr %b)
+  %ca_inf = icmp slt i64 %ca, 0
+  br i1 %ca_inf, label %ret_inf, label %chk_cb_inf
+
+ret_inf:
+  ret i32 -1
+
+chk_cb_inf:
+  %cb_inf = icmp slt i64 %cb, 0
+  br i1 %cb_inf, label %check_empty, label %chk_too_big
+
+chk_too_big:
   %too_big = icmp sgt i64 %ca, %cb
   br i1 %too_big, label %ret_false, label %check_empty
 
@@ -2104,8 +2319,10 @@ check_tag_a:
   %tb_is4 = icmp eq i32 %tb, 4
   %both_set = and i1 %ta_is4, %tb_is4
   %ca_le64 = icmp sle i64 %ca, 64
+  %cb_ge0 = icmp sge i64 %cb, 0
   %cb_le64 = icmp sle i64 %cb, 64
-  %small_both = and i1 %ca_le64, %cb_le64
+  %cb_small = and i1 %cb_ge0, %cb_le64
+  %small_both = and i1 %ca_le64, %cb_small
   %try_bm = and i1 %both_set, %small_both
   br i1 %try_bm, label %bm_check_t0, label %generic_sub
 
@@ -2189,8 +2406,10 @@ entry:
   %len_p = alloca i64, align 8
   %arr = call ptr @val_set_to_array(ptr %arena, ptr %s, ptr %len_p)
   %n = load i64, ptr %len_p, align 8
+  %n_inf = icmp slt i64 %n, 0
   %too_big = icmp sgt i64 %n, 24
-  br i1 %too_big, label %ret_null, label %build
+  %bad_n = or i1 %n_inf, %too_big
+  br i1 %bad_n, label %ret_null, label %build
 
 ret_null:
   ret ptr null
@@ -2256,12 +2475,19 @@ entry:
   %len_p = alloca i64, align 8
   %outer = call ptr @val_set_to_array(ptr %arena, ptr %s, ptr %len_p)
   %n = load i64, ptr %len_p, align 8
+  %n_inf = icmp slt i64 %n, 0
+  br i1 %n_inf, label %ret_inf_u, label %init_u
+
+ret_inf_u:
+  ret ptr null
+
+init_u:
   %acc0 = call ptr @val_make_set(ptr %arena, ptr null, i64 0)
   br label %loop
 
 loop:
-  %i = phi i64 [ 0, %entry ], [ %i_n, %body ]
-  %acc = phi ptr [ %acc0, %entry ], [ %acc_n, %body ]
+  %i = phi i64 [ 0, %init_u ], [ %i_n, %step ]
+  %acc = phi ptr [ %acc0, %init_u ], [ %acc_n, %step ]
   %more = icmp slt i64 %i, %n
   br i1 %more, label %body, label %done
 
@@ -2269,6 +2495,10 @@ body:
   %p_sub = getelementptr inbounds ptr, ptr %outer, i64 %i
   %sub = load ptr, ptr %p_sub, align 8
   %acc_n = call ptr @val_set_union(ptr %arena, ptr %acc, ptr %sub)
+  %acc_null = icmp eq ptr %acc_n, null
+  br i1 %acc_null, label %ret_inf_u, label %step
+
+step:
   %i_n = add i64 %i, 1
   br label %loop
 
@@ -4147,6 +4377,14 @@ bs_step:
 
 insert_at_lo:
   %lo = phi i64 [ %ilo, %int_lb_loop ], [ %lo_bs, %bs_loop ]
+  %ins_ce = load i32, ptr @g_val_cmp_err, align 4
+  %ins_has_ce = icmp ne i32 %ins_ce, 0
+  br i1 %ins_has_ce, label %ins_ret_null, label %ins_alloc
+
+ins_ret_null:
+  ret ptr null
+
+ins_alloc:
   %new_len = add i64 %len, 1
   %bytes = shl i64 %new_len, 3
   %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
