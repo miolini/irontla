@@ -205,6 +205,71 @@ if [ -f vendor/tla-examples/specifications/dag-consensus/TLCSailfish1.cfg ]; the
   fi
 fi
 
+echo "[7/7] Wave 2: Built-In Type/Crash Safety, Func-as-Seq, AOT Arithmetic, Lazy Subseteq"
+run_case "bi_atat_nonfn" 75 $'---- MODULE M ----\nEXTENDS TLC\nVARIABLE x\nInit == x = (42 @@ (1 :> 2))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_sortseq_nonseq" 75 $'---- MODULE M ----\nEXTENDS Sequences, TLC\nVARIABLE x\nInit == x = SortSeq(42, <)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_front_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = Front(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_last_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = Last(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_reverse_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = Reverse(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_toset_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = ToSet(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_cons_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = Cons(1, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_removeat_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = RemoveAt(42, 1)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_range_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = Range(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_foldfn_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = FoldFunction(LAMBDA a,b: a+b, 0, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagcard_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = BagCardinality(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_antifn_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = AntiFunction(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_isinj_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = IsInjective(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagplus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = (42 (+) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagminus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = (42 (-) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagadd_nonfn" 75 $'---- MODULE M ----\nEXTENDS BagsExt\nVARIABLE x\nInit == x = BagAdd(42, 1)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_apafoldseq_nonseq" 75 $'---- MODULE M ----\nEXTENDS Apalache\nVARIABLE x\nInit == x = ApaFoldSeqLeft(LAMBDA a,b: a+b, 0, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_causal_nonseq" 75 $'---- MODULE M ----\nEXTENDS VectorClocks\nVARIABLE x\nInit == x = CausalOrder(42, LAMBDA a: a, LAMBDA a: 1, LAMBDA a: a)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_sum_nonset" 75 $'---- MODULE M ----\nEXTENDS FiniteSetsExt\nVARIABLE x\nInit == x = Sum(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_perms_nonset" 75 $'---- MODULE M ----\nEXTENDS TLC\nVARIABLE x\nInit == x = Permutations(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_ksubsets_nonset" 75 $'---- MODULE M ----\nEXTENDS FiniteSetsExt\nVARIABLE x\nInit == x = Ksubsets(42, 1)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_foldset_nonset" 75 $'---- MODULE M ----\nEXTENDS FiniteSetsExt\nVARIABLE x\nInit == x = FoldSet(LAMBDA a,b: a+b, 0, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_reduceset_nonset" 75 $'---- MODULE M ----\nEXTENDS FiniteSetsExt\nVARIABLE x\nInit == x = ReduceSet(LAMBDA a,b: a+b, 42, 0)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_settobag_nonset" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = SetToBag(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_copiesin_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = CopiesIn(1, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_isprefix_nonseq" 75 $'---- MODULE M ----\nEXTENDS SequencesExt\nVARIABLE x\nInit == x = IsPrefix(42, <<>>)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "func_as_seq_ops" 0 $'---- MODULE M ----\nEXTENDS Naturals, Sequences\nVARIABLE f\nInit == f = [i \\in 1..2 |-> i * 10]\nNext == UNCHANGED f\nInv == Len(f) = 2 /\\ Head(f) = 10 /\\ Tail(f) = <<20>> /\\ Append(f, 30) = <<10, 20, 30>> /\\ (f \\o <<30>>) = <<10, 20, 30>>\n====' $'INIT Init\nNEXT Next\nINVARIANT Inv' --no-gpu
+run_case "bc_quant_nonset_w1" 75 $'---- MODULE M ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 42\nNext == UNCHANGED x\nInv == \\A y \\in x : FALSE\n====' $'INIT Init\nNEXT Next\nINVARIANT Inv' --no-gpu
+run_case "bc_quant_nonset_aot" 75 $'---- MODULE M ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 42\nNext == UNCHANGED x\nInv == \\A y \\in x : FALSE\n====' $'INIT Init\nNEXT Next\nINVARIANT Inv' --aot-cpu --no-gpu
+run_case "aot_dyn_div0" 75 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x\' = 10 \\div x\n====' $'INIT Init\nNEXT Next' --aot-cpu --no-gpu
+run_case "aot_dyn_mod0" 75 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x\' = 10 % x\n====' $'INIT Init\nNEXT Next' --aot-cpu --no-gpu
+run_case "aot_ovf_add" 75 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 2147483647\nNext == x = 2147483647 /\\ x\' = x + 1\n====' $'INIT Init\nNEXT Next' --aot-cpu --no-gpu
+run_case "aot_ovf_mul" 75 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 100000\nNext == x = 100000 /\\ x\' = x * 100000\n====' $'INIT Init\nNEXT Next' --aot-cpu --no-gpu
+run_case "lazy_subseteq_recset_ok" 0 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE s\nBoxes == [ content : {1}, age : Int ]\nInit == s = {}\nNext == UNCHANGED s\nInv == s \\subseteq Boxes\n====' $'INIT Init\nNEXT Next\nINVARIANT Inv' --no-gpu
+run_case "lazy_subseteq_nonset_err" 75 $'---- MODULE M ----\nEXTENDS Integers\nVARIABLE s\nInit == s = {}\nNext == UNCHANGED s\nInv == s \\subseteq 42\n====' $'INIT Init\nNEXT Next\nINVARIANT Inv' --no-gpu
+
+for pair in \
+  "LearnProofs/MCFindHighest|742 distinct states found" \
+  "Majority/MCMajority|2733 distinct states found" \
+  "MisraReachability/MCReachable|8 distinct states found" \
+  "Paxos/MCPaxos|25 distinct states found" \
+  "SpecifyingSystems/TLC/MCAlternatingBit|240 distinct states found" \
+  "TransitiveClosure/TransitiveClosure|0 distinct states found"
+do
+  rel="${pair%|*}"
+  want="${pair#*|}"
+  cfg="vendor/tla-examples/specifications/${rel}.cfg"
+  tla="vendor/tla-examples/specifications/${rel}.tla"
+  if [ -f "$cfg" ] && [ -f "$tla" ]; then
+    set +e
+    ex_out=$("$BIN" --no-gpu -workers 1 -config "$cfg" "$tla" 2>&1)
+    ex_rc=$?
+    set -e
+    if [ "$ex_rc" -eq 0 ] && printf '%s\n' "$ex_out" | grep -q "$want"; then
+      echo "  [PASS] example_${rel##*/} ($want, exit=0)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] example_${rel##*/} (rc=$ex_rc)"
+      printf '%s\n' "$ex_out" | tail -n 10 | sed 's/^/    /'
+      FAIL=$((FAIL + 1))
+    fi
+  fi
+done
+
 echo "------------------------------------------------------------"
 echo "Hardening Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

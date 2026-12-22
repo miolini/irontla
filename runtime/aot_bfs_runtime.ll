@@ -2102,6 +2102,15 @@ done:
   ret void
 }
 
+@.str_aot_arith_err = private unnamed_addr constant [53 x i8] c"Error: Arithmetic error or 32-bit integer overflow.\0A\00"
+
+define void @aot_runtime_err(i32 %code) noinline noreturn {
+entry:
+  call void @io_write_cstr(i32 2, ptr @.str_aot_arith_err)
+  call void @sys_exit(i32 %code)
+  unreachable
+}
+
 ; @aot_bfs_flush_front(ptr %ctx): flush worker-local frontier batch to shared next_front
 ; -----------------------------------------------------------------------------
 define void @aot_bfs_flush_front(ptr %ctx) noinline {

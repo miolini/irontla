@@ -3439,22 +3439,46 @@ fb_mul:
   ret i32 1
 fb_div:
   %d0 = icmp eq i64 %rv, 0
-  br i1 %d0, label %fail, label %fb_div2
+  %d_min = icmp eq i64 %lv, -2147483648
+  %d_m1 = icmp eq i64 %rv, -1
+  %d_ov = and i1 %d_min, %d_m1
+  %d_bad = or i1 %d0, %d_ov
+  br i1 %d_bad, label %fail, label %fb_div2
 fb_div2:
-  %sd = sdiv i64 %lv, %rv
+  %sd_q = sdiv i64 %lv, %rv
+  %sd_r = srem i64 %lv, %rv
+  %sd_rnz = icmp ne i64 %sd_r, 0
+  %sd_rn = icmp slt i64 %sd_r, 0
+  %sd_bn = icmp slt i64 %rv, 0
+  %sd_diff = xor i1 %sd_rn, %sd_bn
+  %sd_adj = and i1 %sd_rnz, %sd_diff
+  %sd_adj64 = zext i1 %sd_adj to i64
+  %sd = sub i64 %sd_q, %sd_adj64
+  %sd_lo = icmp slt i64 %sd, -2147483648
+  %sd_hi = icmp sgt i64 %sd, 2147483647
+  %sd_oob = or i1 %sd_lo, %sd_hi
+  br i1 %sd_oob, label %fail, label %fb_div_ok
+fb_div_ok:
   store i64 %sd, ptr %out, align 8
   ret i32 1
 fb_mod:
-  %m0 = icmp eq i64 %rv, 0
+  %m0 = icmp sle i64 %rv, 0
   br i1 %m0, label %fail, label %fb_mod2
 fb_mod2:
-  %smod = srem i64 %lv, %rv
+  %srem = srem i64 %lv, %rv
+  %srem_neg = icmp slt i64 %srem, 0
+  %srem_fix = add i64 %srem, %rv
+  %smod = select i1 %srem_neg, i64 %srem_fix, i64 %srem
   store i64 %smod, ptr %out, align 8
   ret i32 1
 fb_exp:
   %e_neg = icmp slt i64 %rv, 0
   %e_big = icmp sgt i64 %rv, 31
-  %e_bad = or i1 %e_neg, %e_big
+  %e_00_l = icmp eq i64 %lv, 0
+  %e_00_r = icmp eq i64 %rv, 0
+  %e_00 = and i1 %e_00_l, %e_00_r
+  %e_bad0 = or i1 %e_neg, %e_big
+  %e_bad = or i1 %e_bad0, %e_00
   br i1 %e_bad, label %fail, label %fb_exp_l
 fb_exp_l:
   %ei = phi i64 [ 0, %fb_exp ], [ %nei, %fb_exp_s ]
@@ -14718,14 +14742,18 @@ b_mul:
   %rm = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_mul, i64 %rl, i64 %rr, ptr @.g_t_i32)
   ret i64 %rm
 b_div:
-  ; TLA+ floor division (a \div b for b > 0): q = divsi(a, b); r = remsi(a, b); select(r < 0, q - 1, q)
+  ; TLA+ floor division: q = divsi(a, b); r = remsi(a, b); adj = (r != 0) & ((r < 0) != (b < 0)); select(adj, q - 1, q)
   %rd_q = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_div, i64 %rl, i64 %rr, ptr @.g_t_i32)
   %rd_r = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %rl, i64 %rr, ptr @.g_t_i32)
   %rd_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
   %rd_1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
-  %rd_neg = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rd_r, i64 %rd_z, ptr @.g_t_i32)
+  %rd_rnz = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_ne, i64 %rd_r, i64 %rd_z, ptr @.g_t_i32)
+  %rd_rn = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rd_r, i64 %rd_z, ptr @.g_t_i32)
+  %rd_bn = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rr, i64 %rd_z, ptr @.g_t_i32)
+  %rd_diff = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %rd_rn, i64 %rd_bn, ptr @.g_t_i1)
+  %rd_adj = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %rd_rnz, i64 %rd_diff, ptr @.g_t_i1)
   %rd_qm1 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_sub, i64 %rd_q, i64 %rd_1, ptr @.g_t_i32)
-  %rd = call i64 @gm_emit_select(ptr %ctx, i64 %rd_neg, i64 %rd_qm1, i64 %rd_q, ptr @.g_t_i32)
+  %rd = call i64 @gm_emit_select(ptr %ctx, i64 %rd_adj, i64 %rd_qm1, i64 %rd_q, ptr @.g_t_i32)
   ret i64 %rd
 b_mod:
   ; TLA+ Euclidean modulo (a % b for b > 0): r = remsi(a, b); select(r < 0, r + b, r)

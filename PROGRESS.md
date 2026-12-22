@@ -1,6 +1,19 @@
 # IronTLA Progress
 
-Current version: `v1.0.10` (updated December 22, 2026).
+Current version: `v1.0.11` (updated December 22, 2026).
+
+## `v1.0.11` - End-to-End Built-In Hardening, Function-as-Sequence Parity, AOT/GPU Arithmetic Traps, and Examples Coverage (December 22, 2026)
+
+- **Function-as-Sequence Equivalence & Built-In Crash/Type Safety ([src/value.ll](file:///Users/mio/work/irontla/src/value.ll), [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added null guard in `@val_set_to_array` (`-1` on null) and exported `@val_as_seq` (`VAL_SEQ`, empty `VAL_RECORD`, `1..n` `VAL_FUNC`) so `Len`, `Head`, `Tail`, `Append`, `SubSeq`, `SelectSeq`, `SortSeq`, `Front`, `Last`, `Reverse`, `ToSet`, `Cons`, `RemoveAt`, `IsPrefix`/`IsStrictPrefix`, `ApaFoldSeqLeft`, `CausalOrder`, `Mean`, `Variance`, and `\o` (`@eval_seq_concat`) handle `[i \in 1..n |-> ...]` sequences uniformly.
+  - Guarded `@eval_func_merge` (`@@`) and all sequence, function, bag, set, graph, vector-clock, and Apalache built-ins against non-sequence, non-function, non-set, non-integer, and infinite-set operands, eliminating all 19 built-in `SIGSEGV`s and 25+ silent type-error swallows.
+- **Lazy `\subseteq`, Submodule `.cfg` Overrides, & Bytecode VM Quantifiers ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added `@eval_is_lazy_set_ast` (walking `SubstBinding` and enclosing `Env` parent modules) so `{} \subseteq S` with syntactic set expressions (`Boxes == [content : Messages, age : Int]`, `Nat`, `Int`, etc.) succeeds without enumerating infinite sets while non-set RHS values still fail with type error (`rc=75`).
+  - Added `@eval_lookup_op_ovr` fallback in `id_submod_try_ovr` for 0-arg submodule `.cfg` overrides (`Ballot <-[Voting] MCBallot`), and guarded `q_mat_arr` in `@bc_eval_bool` against negative/error `@val_set_to_array` lengths.
+- **AOT CPU & GPU MLIR Arithmetic Soundness ([runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll), [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll), [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):**
+  - Added `@aot_runtime_err` and emitted runtime 32-bit signed integer overflow (`+`, `-`, `*` via `@llvm.smul.with.overflow.i64`, unary `-`, `\div`) and division/modulo (`\div 0`, `INT32_MIN \div -1`, `% <= 0`) traps plus `@ac_iter_set` bitset/const guards in [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll).
+  - Fixed `fb_div` (floor division + 32-bit range + `INT32_MIN \div -1`), `fb_mod` (`<= 0`), `fb_exp` (`0^0`), and general-divisor `b_div` in [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll).
+- **Verification:** `make check-version`, `make verify-ir`, `make test-runtime` (`cnt=150001`), `tests/test_hardening.sh` (`103/103`, including `MCFindHighest`, `MCMajority`, `MCReachable`, `MCPaxos`, `MCAlternatingBit`, `TransitiveClosure`), `tests/test_stability.sh` (`19/19`), `tests/test_dropin.sh` (`25/25`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`2/2`), `tests/test_smt.sh` (`9/9`), `tests/verify.sh` (`12/12`), `make test-gpu-corpus` (`26/26` GPU==CPU), `make gpu-linux`, `make all-targets` (`check-nostd` across all 8 targets), and Rosetta `x86_64-darwin` `tests/test_hardening.sh` (`103/103`).
 
 ## `v1.0.10` - Soundness, Crash Safety, TLC Parity, and CI Hardening (December 22, 2026)
 

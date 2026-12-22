@@ -1832,6 +1832,10 @@ entry:
 
 define ptr @val_set_to_array(ptr %arena, ptr %set_v, ptr %out_len) {
 entry:
+  %is_null = icmp eq ptr %set_v, null
+  br i1 %is_null, label %not_set, label %check_tag
+
+check_tag:
   %p_tag = getelementptr inbounds %Val, ptr %set_v, i32 0, i32 0
   %tag = load i32, ptr %p_tag, align 4
   %is_set = icmp eq i32 %tag, 4
@@ -5238,4 +5242,95 @@ sm_func_body:
 
 sm_func_done:
   ret i64 %fmask
+}
+
+define ptr @val_as_seq(ptr %arena, ptr %v) {
+entry:
+  %is_null = icmp eq ptr %v, null
+  br i1 %is_null, label %ret_null, label %chk_tag
+
+chk_tag:
+  %tag = load i32, ptr %v, align 4
+  %is_seq = icmp eq i32 %tag, 5
+  br i1 %is_seq, label %ret_self, label %chk_rec
+
+ret_self:
+  ret ptr %v
+
+chk_rec:
+  %is_rec = icmp eq i32 %tag, 6
+  br i1 %is_rec, label %do_rec, label %chk_func
+
+do_rec:
+  %p_rl = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %rl = load i64, ptr %p_rl, align 8
+  %rec_emp = icmp eq i64 %rl, 0
+  br i1 %rec_emp, label %ret_empty, label %ret_null
+
+chk_func:
+  %is_func = icmp eq i32 %tag, 7
+  br i1 %is_func, label %do_func, label %ret_null
+
+do_func:
+  %p_fl = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  %flen = load i64, ptr %p_fl, align 8
+  %f_emp = icmp eq i64 %flen, 0
+  br i1 %f_emp, label %ret_empty, label %func_check_loop_init
+
+ret_empty:
+  %es = call ptr @val_make_seq(ptr %arena, ptr null, i64 0)
+  ret ptr %es
+
+func_check_loop_init:
+  %p_fd = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
+  %fdata = load ptr, ptr %p_fd, align 8
+  br label %func_check_loop
+
+func_check_loop:
+  %ci = phi i64 [ 0, %func_check_loop_init ], [ %cni, %func_check_next ]
+  %cdone = icmp sge i64 %ci, %flen
+  br i1 %cdone, label %func_alloc, label %func_check_body
+
+func_check_body:
+  %p_ck = getelementptr inbounds %KVEntry, ptr %fdata, i64 %ci, i32 0
+  %ck = load ptr, ptr %p_ck, align 8
+  %ckt = load i32, ptr %ck, align 4
+  %ck_int = icmp eq i32 %ckt, 1
+  br i1 %ck_int, label %func_check_val, label %ret_null
+
+func_check_val:
+  %p_cka = getelementptr inbounds %Val, ptr %ck, i32 0, i32 3
+  %cka = load i64, ptr %p_cka, align 8
+  %exp = add i64 %ci, 1
+  %eq_idx = icmp eq i64 %cka, %exp
+  br i1 %eq_idx, label %func_check_next, label %ret_null
+
+func_check_next:
+  %cni = add i64 %ci, 1
+  br label %func_check_loop
+
+func_alloc:
+  %bytes = shl i64 %flen, 3
+  %arr = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  br label %copy_loop
+
+copy_loop:
+  %i = phi i64 [ 0, %func_alloc ], [ %ni, %copy_body ]
+  %done = icmp sge i64 %i, %flen
+  br i1 %done, label %copy_done, label %copy_body
+
+copy_body:
+  %p_fv = getelementptr inbounds %KVEntry, ptr %fdata, i64 %i, i32 1
+  %fv = load ptr, ptr %p_fv, align 8
+  %dst = getelementptr inbounds ptr, ptr %arr, i64 %i
+  store ptr %fv, ptr %dst, align 8
+  %ni = add i64 %i, 1
+  br label %copy_loop
+
+copy_done:
+  %seq = call ptr @val_make_seq(ptr %arena, ptr %arr, i64 %flen)
+  ret ptr %seq
+
+ret_null:
+  ret ptr null
 }
