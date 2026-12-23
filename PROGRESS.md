@@ -1,6 +1,18 @@
 # IronTLA Progress
 
-Current version: `v1.1.0` (updated December 22, 2026).
+Current version: `v1.1.1` (updated December 22, 2026).
+
+## `v1.1.1` - Full 310-Test Hardening Corpus Parity and Property Evaluation Fixes (December 22, 2026)
+
+- **Lazy Set Operand Validation & Recursive Function Laziness ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added `@eval_validate_set_ast` and updated `@eval_set_member_ast` across `UNION`, `SUBSET`, `\cup`, `\cap`, `\`, `\X`, `[f1 : S1, ...]`, `[D -> C]`, and `Seq(S)` so non-selected/short-circuited set operands are still validated for errors (`irontla-037`), and mixed infinite `UNION {Int, {1}}` triggers incomparable-value error (`irontla-023-v12`).
+  - Propagated `ENV_FLAG_KEEP_LAZY` (`512`) in `fa_rec_eval_arg` (`fa_rec_1arg` / `fa_rec_nbody`) so recursive function applications preserve lazy function constructors in arguments (`irontla-018-v5`).
+- **Temporal Tautology, Labelled Safety, Liveness Action Errors, and Constant-FALSE Checks ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Added `@checker_is_temporal_tautology` so `[]TRUE` is checked as a safety property (exit `0`) while `<>TRUE`, `<>(x > 5) \/ TRUE`, `FALSE => [](x < 1)`, and `IF FALSE THEN [](x < 1) ELSE TRUE` exit `77` (`irontla-006-v8`, `irontla-027`).
+  - Added `@checker_ast_uses_any_sym` and `AST_CALL` handling in `@checker_has_const_false_conj_d` so `F(x)` with `F(v) == FALSE` exits `151` (`irontla-028-v2`, `028-v4`).
+  - Expanded `@checker_expand_prop` for labelled conjunctions (`L :: ([](x >= 0) /\ FALSE)`), updated `@checker_check_refine_init` to use `@checker_expand_prop` (returning `2` for `AST_IF` safety violations, exit `12`), and returned `12` from `lbl_viol_st` / `chk_skip_lbl_eval` for labelled state-safety properties (`irontla-002-v9`, `002-v10`, `026-v9`, `026-v12`, `028-v5`).
+  - Evaluated `Q` of `P ~> Q` during per-state invariant/property checks (`sp_512_chk_q`, `irontla-013-v5`), and added full-graph action/fairness error pre-passes in `@checker_check_liveness` (`irontla-034-v6..v10`, `034-v13`).
+- **Verification:** `309/310` `tlaplus/model-checker-hardening` `regression-tests/irontla/` cases match TLC's result category (the 1 exception is `irontla-036-v4`, which calls `IsFiniteSet` without `EXTENDS FiniteSets`); `tests/verify.sh` (`12/12`), `tests/test_corpus117.sh` (`81/81`), `tests/test_dropin.sh` (`25/25`), `tests/test_hardening.sh` (`103/103`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`PASS`), `tests/test_smt.sh` (`9/9`), `tests/test_stability.sh` (`19/19`), `make test-runtime` (`cnt=150001`), `make check-nostd`, `make test-gpu-corpus` (`26/26` GPU==CPU), `make check-version`, and `make all-targets` (all 8 targets).
 
 ## `v1.1.0` - Model-Checker Hardening Conformance, Liveness/Action Property Parity, and Lazy Evaluation Fixes (December 22, 2026)
 

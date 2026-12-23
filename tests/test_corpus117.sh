@@ -168,13 +168,53 @@ Prop == 1 = 1
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
-run_case "027_temp_true_prop" 77 '
+run_case "027_temp_true_prop" 0 '
 ---- MODULE M027c ----
 VARIABLE x
 Init == x = 0
 Next == x < 2 /\ x'\'' = x + 1
 Spec == Init /\ [][Next]_x
 Prop == []TRUE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "027_dia_true_prop" 77 '
+---- MODULE M027d ----
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>TRUE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "027_false_imp_box" 77 '
+---- MODULE M027e ----
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == FALSE => [](x < 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "027_if_false_else_true" 77 '
+---- MODULE M027f ----
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == IF FALSE THEN [](x < 1) ELSE TRUE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "006_dia_or_true" 77 '
+---- MODULE M006h ----
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>(x > 5) \/ TRUE
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
@@ -493,7 +533,7 @@ NEXT Next'
 # ---------------------------------------------------------------------------
 # irontla-019 / 020 / 021 / 036 / 039 (#586 / #587 / #588 / #669 / #672)
 # ---------------------------------------------------------------------------
-run_case "019_labelled_box_in_liveness" 13 '
+run_case "019_labelled_box_in_liveness" 12 '
 ---- MODULE M019 ----
 VARIABLE x
 Init == x = 0
@@ -643,6 +683,266 @@ P == Head(<<>>) = x
 Prop == [](x >= 0) ~> P
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
+
+# ---------------------------------------------------------------------------
+# v1.1.1 additions: remaining model-checker-hardening variants
+# ---------------------------------------------------------------------------
+run_case "002_v9_quant_state_box" 13 '
+---- MODULE M002v9 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == \A q \in {1} : x = q /\ [](x < 9)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "002_v10_if_state_box" 12 '
+---- MODULE M002v10 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == IF TRUE THEN x = 1 /\ [](x < 9) ELSE TRUE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "013_v5_leadsto_rhs_err" 75 '
+---- MODULE M013v5 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x < 2
+Prop == (x = 0) ~> (<<1>>[x + 1] = 2)
+====' 'SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Prop'
+
+run_case "023_v12_union_inf_incomp" 75 '
+---- MODULE M023v12 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+Inv == 1 \in UNION {Int, {1}}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "026_v9_if_false_false" 12 '
+---- MODULE M026v9 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == IF FALSE THEN <>FALSE ELSE FALSE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "026_v12_labelled_box" 12 '
+---- MODULE M026v12 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == L :: [](x = 0)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "028_v2_call_false" 151 '
+---- MODULE M028v2 ----
+EXTENDS Integers
+VARIABLE x
+F(v) == FALSE
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == F(x)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "028_v4_call_false_conj" 151 '
+---- MODULE M028v4 ----
+EXTENDS Integers
+VARIABLE x
+F(v) == FALSE
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == F(x) /\ [](x < 9)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "028_v5_lbl_box_false" 12 '
+---- MODULE M028v5 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == L :: ([](x >= 0) /\ FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v6_ea_act_err" 75 '
+---- MODULE M034v6 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>[][<<1>>[2] = 1]_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v7_ea_act_err_step" 75 '
+---- MODULE M034v7 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>[][x'\'' = <<1>>[x + 1]]_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v8_ea_act_sub_err" 75 '
+---- MODULE M034v8 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>[][x'\'' = x]_(<<1>>[2])
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v9_ae_act_err" 75 '
+---- MODULE M034v9 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == []<><<<<1>>[2] = 1>>_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v10_ae_act_err_step" 75 '
+---- MODULE M034v10 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == []<><<x'\'' = <<1>>[x + 1]>>_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "034_v13_wf_act_err" 75 '
+---- MODULE M034v13 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x /\ WF_x(<<1>>[2] = 1 /\ x'\'' = x + 1)
+Prop == <>(x = 0)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "037_cup" 75 '
+---- MODULE M037cup ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x \in {x} \cup {<<1>>[2]}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_diff" 75 '
+---- MODULE M037diff ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x \notin {5} \ {<<1>>[2]}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_cap" 75 '
+---- MODULE M037cap ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x \notin {5} \cap {<<1>>[2]}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_union" 75 '
+---- MODULE M037union ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x \in UNION {{x}, {<<1>>[2]}}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_subset" 75 '
+---- MODULE M037subset ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == {} \in SUBSET {<<1>>[2]}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_cross" 75 '
+---- MODULE M037cross ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == <<9, 1>> \notin {1} \X {<<1>>[2]}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_recset" 75 '
+---- MODULE M037recset ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == [a |-> 9, b |-> 1] \notin [a : {1}, b : {<<1>>[2]}]
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "037_funcset" 75 '
+---- MODULE M037funcset ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == <<>> \notin [{1} -> {<<1>>[2]}]
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
 
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
