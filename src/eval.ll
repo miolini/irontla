@@ -6206,7 +6206,8 @@ eval_dom:
 sub_stream_pre:
   %is_un10 = icmp eq i32 %dom_k, 10
   %m_is4 = icmp eq i32 %mode, 4
-  %try_sub = and i1 %is_un10, %m_is4
+  %m_sub_ok = or i1 %m_is4, %m_ok
+  %try_sub = and i1 %is_un10, %m_sub_ok
   br i1 %try_sub, label %sub_stream_chk, label %recset_stream_pre
 
 sub_stream_chk:
@@ -9908,7 +9909,18 @@ bi_card_norm:
   br i1 %e_c, label %ret_null, label %bi_card_ok
 
 bi_card_ok:
-  %cn = call i64 @val_set_card(ptr %v0_c)
+  %c_hlf = call i32 @eval_val_has_lazy_func(ptr %v0_c)
+  %c_has_lf = icmp ne i32 %c_hlf, 0
+  br i1 %c_has_lf, label %bi_card_force, label %bi_card_cnt
+
+bi_card_force:
+  %v0_cf = call ptr @eval_force_val(ptr %arena, ptr %v0_c, i32 %line)
+  %v0_cfn = icmp eq ptr %v0_cf, null
+  br i1 %v0_cfn, label %ret_null, label %bi_card_cnt
+
+bi_card_cnt:
+  %v0_use = phi ptr [ %v0_c, %bi_card_ok ], [ %v0_cf, %bi_card_force ]
+  %cn = call i64 @val_set_card(ptr %v0_use)
   %card_inf = icmp eq i64 %cn, -2
   br i1 %card_inf, label %bi_card_inf_error, label %bi_card_chk_type
 
@@ -19727,7 +19739,20 @@ expand_op:
 eval_const_target:
   %cv = call ptr @eval_expr(ptr %arena, ptr %env, ptr %target)
   %cv_ok = icmp ne ptr %cv, null
-  br i1 %cv_ok, label %ret_ok, label %ret_err
+  br i1 %cv_ok, label %eval_const_nxt, label %ret_err
+
+eval_const_nxt:
+  %u_penv = alloca %Env, align 8
+  call void @env_push(ptr %u_penv, ptr %env, i32 0, ptr null, i32 1)
+  %p_up_nxt = getelementptr inbounds %Env, ptr %u_penv, i32 0, i32 2
+  store ptr %cur_partial, ptr %p_up_nxt, align 8
+  %nv = call ptr @eval_expr(ptr %arena, ptr %u_penv, ptr %target)
+  %nv_ok = icmp ne ptr %nv, null
+  br i1 %nv_ok, label %eval_const_cmp, label %ret_err
+
+eval_const_cmp:
+  %uc_eq = call i32 @eval_val_eq_force(ptr %arena, ptr %cv, ptr %nv, i32 0)
+  ret i32 %uc_eq
 
 ret_ok:
   ret i32 1
@@ -20477,15 +20502,64 @@ ib_loop_init:
   %dlen_p = alloca i64, align 8
   %darr = call ptr @val_set_to_array(ptr %arena, ptr %dom_v, ptr %dlen_p)
   %dlen = load i64, ptr %dlen_p, align 8
+  %dlen_inf = icmp slt i64 %dlen, 0
+  br i1 %dlen_inf, label %ib_inf_err, label %ib_chk_empty
+
+ib_inf_err:
+  %ib_blnp = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 2
+  %ib_bln = load i32, ptr %ib_blnp, align 4
+  %ib_ec = call i32 @eval_check_enumerable_set(ptr %dom_v, i32 %ib_bln)
+  ret i32 -1
+
+ib_chk_empty:
+  %nb_idx = add i64 %b_idx, 1
+  %d_is_empty = icmp eq i64 %dlen, 0
+  %has_more_b = icmp slt i64 %nb_idx, %b_cnt
+  %chk_rem_b = and i1 %d_is_empty, %has_more_b
+  br i1 %chk_rem_b, label %ib_empty_chk_loop, label %ib_loop_go
+
+ib_empty_chk_loop:
+  %eb_i = phi i64 [ %nb_idx, %ib_chk_empty ], [ %eb_ni, %ib_empty_chk_ok ]
+  %eb_done = icmp sge i64 %eb_i, %b_cnt
+  br i1 %eb_done, label %ret_ok, label %ib_empty_chk_body
+
+ib_empty_chk_body:
+  %eb_slot = getelementptr inbounds ptr, ptr %bounds, i64 %eb_i
+  %eb_node = load ptr, ptr %eb_slot, align 8
+  %eb_dp = getelementptr inbounds %AstNode, ptr %eb_node, i32 0, i32 5
+  %eb_dom = load ptr, ptr %eb_dp, align 8
+  %eb_lnp = getelementptr inbounds %AstNode, ptr %eb_node, i32 0, i32 2
+  %eb_ln = load i32, ptr %eb_lnp, align 4
+  %eb_dnull = icmp eq ptr %eb_dom, null
+  br i1 %eb_dnull, label %ib_empty_inf, label %ib_empty_chk_eval
+
+ib_empty_inf:
+  call ptr @eval_err(ptr @.str_err_infset, i32 %eb_ln)
+  ret i32 -1
+
+ib_empty_chk_eval:
+  %eb_v = call ptr @eval_expr(ptr %arena, ptr %env, ptr %eb_dom)
+  %eb_verr = icmp eq ptr %eb_v, null
+  br i1 %eb_verr, label %ret_err, label %ib_empty_chk_enum
+
+ib_empty_chk_enum:
+  %eb_ec = call i32 @eval_check_enumerable_set(ptr %eb_v, i32 %eb_ln)
+  %eb_eerr = icmp slt i32 %eb_ec, 0
+  br i1 %eb_eerr, label %ret_err, label %ib_empty_chk_ok
+
+ib_empty_chk_ok:
+  %eb_ni = add i64 %eb_i, 1
+  br label %ib_empty_chk_loop
+
+ib_loop_go:
   %p_sym0 = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 1
   %sym0 = load i32, ptr %p_sym0, align 4
-  %nb_idx = add i64 %b_idx, 1
   %nenv = alloca %Env, align 8
   %old_ib = call ptr @loc_swap(i32 %sym0, ptr null)
   br label %ib_loop
 
 ib_loop:
-  %i = phi i64 [ 0, %ib_loop_init ], [ %ni, %ib_next ]
+  %i = phi i64 [ 0, %ib_loop_go ], [ %ni, %ib_next ]
   %done = icmp sge i64 %i, %dlen
   br i1 %done, label %ib_done, label %ib_body
 
@@ -21618,7 +21692,11 @@ act_quant:
   %p_qop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %qop = load i32, ptr %p_qop, align 4
   %is_ex = icmp eq i32 %qop, 2
-  br i1 %is_ex, label %act_exists, label %fallback_guard
+  br i1 %is_ex, label %act_quant_chk_ass, label %fallback_guard
+
+act_quant_chk_ass:
+  %aq_all_ass = call i1 @state_all_assigned(ptr %cur_partial)
+  br i1 %aq_all_ass, label %fallback_guard, label %act_exists
 
 act_exists:
   %p_qb = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
@@ -21766,6 +21844,33 @@ aid_run_at:
   ret i32 %r_aat_id
 
 aid_chk_val2:
+  %il_is_tb = icmp eq i32 %ilk, 16
+  br i1 %il_is_tb, label %aid_chk_tb_ass, label %aid_chk_val3
+
+aid_chk_tb_ass:
+  %atb_all_ass = call i1 @state_all_assigned(ptr %cur_partial)
+  br i1 %atb_all_ass, label %fallback_guard, label %aid_run_tb
+
+aid_run_tb:
+  %tb_def = load ptr, ptr %iloc, align 8
+  %p_tbe = getelementptr inbounds %ThunkBinding, ptr %iloc, i32 0, i32 2
+  %tb_oe = load ptr, ptr %p_tbe, align 8
+  %p_tbb = getelementptr inbounds %AstNode, ptr %tb_def, i32 0, i32 5
+  %tb_body = load ptr, ptr %p_tbb, align 8
+  %atb_env = alloca %Env, align 8
+  call void @env_push(ptr %atb_env, ptr %tb_oe, i32 0, ptr null, i32 0)
+  %p_atb_c = getelementptr inbounds %Env, ptr %env, i32 0, i32 1
+  %atb_c = load ptr, ptr %p_atb_c, align 8
+  %p_atb_n = getelementptr inbounds %Env, ptr %env, i32 0, i32 2
+  %atb_n = load ptr, ptr %p_atb_n, align 8
+  %p_atb_dc = getelementptr inbounds %Env, ptr %atb_env, i32 0, i32 1
+  store ptr %atb_c, ptr %p_atb_dc, align 8
+  %p_atb_dn = getelementptr inbounds %Env, ptr %atb_env, i32 0, i32 2
+  store ptr %atb_n, ptr %p_atb_dn, align 8
+  %r_atb = call i32 @eval_action(ptr %arena, ptr %atb_env, ptr %tb_body, ptr %cur_partial, i32 %is_init, ptr %out_list)
+  ret i32 %r_atb
+
+aid_chk_val3:
   %il_is_val = icmp ne i32 %ilk, 0
   br i1 %il_is_val, label %fallback_guard, label %aid_chk_var
 

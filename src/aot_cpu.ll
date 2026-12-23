@@ -4711,6 +4711,10 @@ u_dom_stfunc:
 
 u_dom_const:
   %udc_v = call ptr @ac_eval_const_ast(ptr %cg, ptr %node)
+  %udc_ok = icmp ne ptr %udc_v, null
+  br i1 %udc_ok, label %u_dom_const_ok, label %fail_e
+
+u_dom_const_ok:
   store i32 1, ptr %out_cgv, align 4
   %udc4 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 4
   store ptr %udc_v, ptr %udc4, align 8

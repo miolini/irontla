@@ -1021,6 +1021,185 @@ Inv == x \in {0, 1}
 ====' 'SPECIFICATION Spec
 INVARIANT Inv'
 
+run_case "005_v15_dia_or_dia" 13 '
+---- MODULE M005v15 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>(x = 1) \/ <>(x = 7)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "005_v16_box_or_dia" 13 '
+---- MODULE M005v16 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == [](x < 2) \/ <>(x = 7)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "005_v17_ae_imp_dia" 0 '
+---- MODULE M005v17 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == []<>(x = 2) => <>(x = 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "005_v18_ea_ae_leadsto" 13 '
+---- MODULE M005v18 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>[]<>(x = 2) ~> (x = 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "005_v19_exists_box" 12 '
+---- MODULE M005v19 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == \E q \in {1, 2} : [](x < q)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "005_v20_box_wf_implies" 0 '
+---- MODULE M005v20 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == []WF_x(x'\'' = x + 1) => <>(x = 2)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "010_v6_act_quant_guard" 0 '
+---- MODULE M010v6 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1 /\ \E i \in {0, 1} : (i = 0 \/ <<1>>[2] = i)
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "010_v7_init_quant_short_circuit" 0 '
+---- MODULE M010v7 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0 /\ (\E i \in {1, 2} : <<1>>[i] = 1)
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "016_v11_hoisted_exists_bad_bound" 75 '
+---- MODULE M016v11 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == (x < 2 /\ x'\'' = x + 1) \/ (\E a \in {}, b \in <<1>>[2] : x'\'' = a)
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "020_v9_exists_subset_stream" 0 '
+---- MODULE M020v9 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = 0
+Spec == Init /\ [][Next]_x
+Inv == \E s \in SUBSET (1..24) : s = {}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "021_v6_unchanged_let" 75 '
+---- MODULE M021v6 ----
+EXTENDS Integers
+VARIABLE x
+V(a) == LET b == a IN <<b>>
+Init == x = 0
+Next == UNCHANGED V(x) /\ x'\'' = x
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "030_v4_domain_bad_func_aot" 75 '
+---- MODULE M030v4 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == 1 \in DOMAIN [y \in {1} |-> <<1>>[2]]
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "030_v14_record_domain_bad_func_aot" 75 '
+---- MODULE M030v14 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == [a |-> DOMAIN [i \in {1} |-> <<1>>[2]], b |-> 5].b = 5
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "030_v16_card_nested_lazy_func" 75 '
+---- MODULE M030v16 ----
+EXTENDS Integers, Sequences, FiniteSets
+VARIABLE x
+F == [i \in {1} |-> <<1>>[2]]
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == Cardinality({{<<F>>}}) = 1
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "031_v10_act_let_short_circuit" 75 '
+---- MODULE M031v10 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ (LET g == x < 5 \/ <<1>>[2] = 1 IN g) /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "036_v4_undef_isfiniteset" 150 '
+---- MODULE M036v4 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == IsFiniteSet({} \X Int)
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "040_v11_ea_leadsto_rhs_err" 75 '
+---- MODULE M040v11 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == (<>[](x = 7)) ~> (Head(<<>>) = x)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

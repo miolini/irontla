@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v1.1.2` (updated December 23, 2026).
+Current version: `v1.1.3` (updated December 23, 2026).
+
+## `v1.1.3` - Full 391/391 FuzzTLA Corpus Parity, Temporal Operators, and Evaluation Fixes (December 23, 2026)
+
+- **Temporal Properties & Fairness Fixes ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Added `IsFiniteSet` module-import validation (`@checker_mod_extends_finitesets`, `@checker_ast_calls_sym`) so specs calling `IsFiniteSet` without `EXTENDS FiniteSets` exit cleanly with code `150` (`irontla-036-v4`).
+  - Extended `@checker_simplify_temporal` with `<>P \/ <>Q` merging and `[]WF_v(A)` / `[]SF_v(A)` unwrapping (fixing `chk_alt3`/`chk_c1` fallback routing to `chk_box_lt`), plus `mode_impl_chk` fairness unwrapping into per-property `cur_fair_arr_p`/`cur_fair_cnt_p` (`irontla-005-v15`, `005-v20`).
+  - Added support for `[]P \/ <>Q` (`lmode = 23`), `[]<>P => <>Q` (`lmode = 24`), `<>[]P ~> Q` (`lmode = 25`), `<>[]<>P ~> Q` (`lmode = 26`), and `\E q \in S : [](P(q))` (`chk_ex_box_quant`) in `@checker_check_liveness` (`irontla-005-v16..v19`, `irontla-040-v11`).
+- **Evaluation & AOT Fixes ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll)):**
+  - Enabled lazy `SUBSET S` streaming in `sub_stream_pre` for `\A`, `\E`, and `CHOOSE` (`irontla-020-v9`).
+  - Forced lazy function elements via `@eval_val_has_lazy_func` / `@eval_force_val` in `bi_card_ok` before `@val_set_card` (`irontla-030-v16`).
+  - Evaluated `UNCHANGED` target expressions in the primed environment and compared via `@eval_val_eq_force` (`irontla-021-v6`).
+  - Fixed `eval_action_exists_hoisted` to validate empty/remaining quantifier bounds when `dlen <= 0` (`irontla-016-v11`).
+  - Added `state_all_assigned` fallback in `act_quant` (`irontla-010-v6..v7`) and `ThunkBinding` unwrapping via `@eval_action` in `act_ident` (`irontla-031-v10`).
+  - Added null check on `@ac_eval_const_ast` return in `u_dom_const` inside [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll) (`irontla-030-v4`, `030-v14`).
+- **Verification:** `391/391` `tlaplus/fuzztla` `regression-tests/irontla/` cases pass, `tests/verify.sh` (`12/12`), `tests/test_corpus117.sh` (`105/105`), `tests/test_dropin.sh` (`25/25`), `tests/test_hardening.sh` (`103/103`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`PASS`), `tests/test_smt.sh` (`9/9`), `tests/test_stability.sh` (`19/19`), `make test-runtime` (`cnt=150001`), `make check-nostd`, `make test-gpu-corpus` (`26/26` GPU==CPU).
 
 ## `v1.1.2` - FuzzTLA Regression Parity, ASSUME Level Checks, Lazy UNION, and Fairness Fixes (December 23, 2026)
 
