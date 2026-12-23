@@ -108,7 +108,7 @@ check_inv "ovf_sub"       75 '-2147483648 - 1 < 0'
 check_inv "ovf_mul2"      75 '2147483647 * 2 > 0'
 check_inv "ovf_mul_sq"    75 '1000000 * 1000000 > 0'
 check_inv "ovf_neg_min"   75 '-(-2147483648) > 0'
-check_inv "ovf_min_valid"  0 '-2147483648 = -2147483648'
+check_inv "ovf_min_valid"  75 '-2147483648 = -2147483648'
 check_inv "ovf_bc_add"    75 'x >= 0 /\ (2147483647 + 1 > 0)'
 
 echo "[4/6] Constant-Level Invariant/Property Pre-Checks (#505)"

@@ -178,7 +178,7 @@ Prop == []TRUE
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
-run_case "027_dia_true_prop" 77 '
+run_case "027_dia_true_prop" 0 '
 ---- MODULE M027d ----
 VARIABLE x
 Init == x = 0
@@ -218,7 +218,7 @@ Prop == <>(x > 5) \/ TRUE
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
-run_case "028_label_false_not_cf" 13 '
+run_case "028_label_false_not_cf" 151 '
 ---- MODULE M028a ----
 VARIABLE x
 Init == x = 0
@@ -271,7 +271,7 @@ Next == UNCHANGED x
 ====' 'INIT Init
 NEXT Next'
 
-run_case "007_lit_min_i32" 0 '
+run_case "007_lit_min_i32" 75 '
 ---- MODULE M007b ----
 EXTENDS Integers
 VARIABLE x
@@ -941,6 +941,83 @@ Init == x = 0
 Next == x < 2 /\ x'\'' = x + 1
 Spec == Init /\ [][Next]_x
 Inv == <<>> \notin [{1} -> {<<1>>[2]}]
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "041_assume_nonconst" 150 '
+---- MODULE M041a ----
+EXTENDS Integers
+VARIABLE x
+ASSUME TRUE \/ x = 0
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "041_assume_unused_param" 0 '
+---- MODULE M041b ----
+EXTENDS Integers
+VARIABLE x
+A(v) == TRUE
+ASSUME A(x)
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "042_unassigned_subscript" 75 '
+---- MODULE M042 ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == x < 2 /\ x'\'' = x + 1 /\ UNCHANGED y
+Spec == Init /\ [][Next]_<<x, y>>
+Prop == SF_<<x, y>>(x < 2 /\ x'\'' = x + 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "043_unneeded_fairness" 0 '
+---- MODULE M043 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x /\ WF_x(<<1>>[x + 1] = 1 /\ x'\'' = x + 1)
+Prop == [](x >= 0)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "044_incomp_unneeded" 0 '
+---- MODULE M044 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+Inv == 1 \in {1} \cup UNION {Int, {1}}
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "045_except_lazy" 0 '
+---- MODULE M045 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+Inv == <<1, [a |-> [i \in {1} |-> i], b |-> 0]>>[1] = 1 /\ [[i \in {1} |-> i] EXCEPT ![1] = 2][1] = 2
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "046_primed_op_in" 0 '
+---- MODULE M046 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+P == x
+Next == P'\'' \in {1}
+Spec == Init /\ [][Next]_x
+Inv == x \in {0, 1}
 ====' 'SPECIFICATION Spec
 INVARIANT Inv'
 

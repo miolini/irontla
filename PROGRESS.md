@@ -1,6 +1,19 @@
 # IronTLA Progress
 
-Current version: `v1.1.1` (updated December 22, 2026).
+Current version: `v1.1.2` (updated December 23, 2026).
+
+## `v1.1.2` - FuzzTLA Regression Parity, ASSUME Level Checks, Lazy UNION, and Fairness Fixes (December 23, 2026)
+
+- **Evaluation, Lazy Sets, and Target Resolution ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), [src/value.ll](file:///Users/mio/work/irontla/src/value.ll)):**
+  - Added `@val_make_set_unnorm` (`VAL_FLAG_UNNORM`) and `@eval_val_has_lazy_func` so unneeded sets and `UNION` operands (e.g. `<<1, {1, "a"}>>[1]`, `1 \in {1} \cup UNION {Int, {1}}`) are not eagerly sorted/compared while `1 \in UNION {Int, {1}}` still raises a comparison error (`irontla-044`).
+  - Forced `VAL_LAZY_FUNC` base values in `k_except` while clearing `ENV_FLAG_KEEP_LAZY`, and propagated `keep_lazy` cleanly across `k_func_app`, `k_field_access`, and `@eval_lazy_func_apply` (`irontla-045`).
+  - Updated `@eval_resolve_primed_target_var` and `ab_in` to resolve 0-argument operator definitions under priming (`P' \in S`, `irontla-046`).
+  - Skipped subscript evaluation on empty `<<A>>_v` action results in `act_stutter` and evaluated `v`, `v'` before `A` in `k_stutter` (`irontla-034-v15`), while removing the `-2147483648` unary-negation special case in `u_eval_arg` (`irontla-007-v10`).
+- **ASSUME Level Checking, Fairness, Liveness, and Temporal Properties ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Checked `@checker_is_const_level` in `@checker_check_assumes` (exit `150` on non-constant assumptions) while skipping unused-parameter argument checks in `@checker_is_const_level` and handling recursive constant operators (`irontla-041`, `TransitiveClosure`).
+  - Updated `@checker_fair_en_cb`, `@checker_scc_is_fair`, `mode_prop_fair`, and `fair_pre` (`@checker_cfg_has_liveness`) to evaluate `v_u` lazily, check action `A` before `<<A>>_v` subscript `v`, skip fairness pre-passes when no property has liveness, and report unassigned subscript variables in `WF_`/`SF_` (`irontla-042`, `irontla-043`).
+  - Fixed `@checker_check_invariants` (`is_init` ordering and `[](P => <>Q)`), `@checker_expand_prop` (`\A q \in ...`, parameterized/non-const `LET` via `@checker_subst_ast_expr` and `@checker_subst_ast_call`, split-label flag `262144`), `[](P) ~> [](Q)` (`lmode = 22`), `rs_violated` (`12` for `lmode == 13`), `<>TRUE` tautology removal, and `F(x)` constant-false checks (`irontla-002-v11..v14`, `013-v6..v7`, `026-v18..v20`, `027-v13..v14`, `028-v9..v12`, `039-v15..v16`, `040-v10`).
+- **Verification:** `80/80` targeted `tlaplus/fuzztla` regression cases (`irontla-041`..`046` and all new variants), `tests/verify.sh` (`12/12`), `tests/test_corpus117.sh` (`88/88`), `tests/test_dropin.sh` (`25/25`), `tests/test_hardening.sh` (`103/103`), `tests/test_all_gaps.sh` (`PASS`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh` (`PASS`), `tests/test_smt.sh` (`9/9`), `tests/test_stability.sh` (`19/19`), `make test-runtime` (`cnt=150001`), `make check-nostd`, `make test-gpu-corpus` (`26/26` GPU==CPU), `make check-version`, and `make all-targets` (all 8 targets).
 
 ## `v1.1.1` - Full 310-Test Hardening Corpus Parity and Property Evaluation Fixes (December 22, 2026)
 

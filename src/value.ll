@@ -756,6 +756,38 @@ oom:
   ret ptr null
 }
 
+define ptr @val_make_set_unnorm(ptr %arena, ptr %elems, i64 %len) {
+entry:
+  %is_empty = icmp sle i64 %len, 0
+  br i1 %is_empty, label %ret_empty, label %alloc_v
+ret_empty:
+  ret ptr @G_EMPTY_SET
+alloc_v:
+  %v = call ptr @arena_alloc(ptr %arena, i64 40)
+  %v_null = icmp eq ptr %v, null
+  br i1 %v_null, label %oom, label %init_v
+init_v:
+  %p_tag = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
+  store i32 4, ptr %p_tag, align 4
+  %bytes = shl i64 %len, 3
+  %buf = call ptr @arena_alloc(ptr %arena, i64 %bytes)
+  %buf_null = icmp eq ptr %buf, null
+  br i1 %buf_null, label %oom, label %store_unnorm
+store_unnorm:
+  call ptr @rt_memcpy(ptr %buf, ptr %elems, i64 %bytes)
+  %set_lfl = call i32 @val_scan_arr_lazy(ptr %buf, i64 %len)
+  %set_fl = or i32 %set_lfl, 32
+  %p_sfl = getelementptr inbounds %Val, ptr %v, i32 0, i32 1
+  store i32 %set_fl, ptr %p_sfl, align 4
+  %p_a = getelementptr inbounds %Val, ptr %v, i32 0, i32 3
+  store i64 %len, ptr %p_a, align 8
+  %p_data = getelementptr inbounds %Val, ptr %v, i32 0, i32 5
+  store ptr %buf, ptr %p_data, align 8
+  ret ptr %v
+oom:
+  ret ptr null
+}
+
 define ptr @val_make_seq(ptr %arena, ptr %elems, i64 %len) {
 entry:
   %is_empty = icmp sle i64 %len, 0
