@@ -19,6 +19,7 @@ jobs:
           make clean
           make TARGET=arm64-darwin check-nostd
           make TARGET=x86_64-darwin check-nostd
+          LLD_LINK="$(brew --prefix lld)/bin/lld-link" make TARGET=x86_64-windows check-nostd
       - name: Run runtime self-tests & GPU parity corpus
         run: |
           make test-runtime
