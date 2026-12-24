@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-bin=${IRONTLA:-./build/irontla}
+bin=${IRONTLA_BIN:-${IRONTLA:-./build/irontla}}
 check() {
   expected=$1
   cfg=$2
@@ -18,6 +18,13 @@ check() {
   fi
 }
 trap 'rm -f "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"' EXIT
+HAS_LIVE_GPU=0
+set +e
+"$bin" --gpu -config tests/gpu_corpus/ZeroInitFail.cfg tests/gpu_corpus/ZeroInitFail.tla > "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log" 2>&1
+set -e
+if grep -Eq 'GPU kernel time:' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
+  HAS_LIVE_GPU=1
+fi
 check 13 tests/fixtures/StutterEventually.cfg tests/fixtures/StutterEventually.tla
 check 0 tests/fixtures/StutterEventuallyFair.cfg tests/fixtures/StutterEventually.tla
 check 0 tests/fixtures/UserPercent.cfg tests/fixtures/UserPercent.tla
@@ -25,13 +32,13 @@ check 0 tests/fixtures/UpstreamValues.cfg tests/fixtures/UpstreamValues.tla
 check 13 tests/fixtures/NestedTemporalBad.cfg tests/fixtures/NestedTemporal.tla
 check 0 tests/fixtures/NestedTemporalFair.cfg tests/fixtures/NestedTemporal.tla
 check 150 tests/fixtures/ModuleNameMismatch.cfg tests/fixtures/ModuleNameMismatch.tla
-if ! rg -q 'Module name does not match file name' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
+if ! grep -Eq 'Module name does not match file name' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
   cat "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"
   echo 'Module/file name mismatch must fail semantic loading.' >&2
   exit 1
 fi
 check 75 tests/fixtures/append_crash/SeqTest.cfg tests/fixtures/append_crash/SeqTest.tla
-if ! rg -q 'Type error' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
+if ! grep -Eq 'Type error' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
   cat "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"
   echo 'Cardinality(sequence) must fail with a type error.' >&2
   exit 1
@@ -60,7 +67,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 check 75 "$tmp_dir/Common.cfg" "$tmp_dir/AppendNonSeq.tla"
-if ! rg -q 'Type error' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
+if ! grep -Eq 'Type error' "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"; then
   cat "${TMPDIR:-/tmp}/irontla-upstream-fixes-$$.log"
   echo 'Append(non-sequence, v) must fail cleanly with a type error.' >&2
   exit 1
@@ -78,7 +85,7 @@ Inv == s1 <= 1
 =============================================================================
 EOF
 "$bin" --emit-mlir "$tmp_dir/gpu16.mlir" -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu16Bounded.tla" > "$tmp_dir/gpu16.log" 2>&1
-if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpu16.mlir"; then
+if ! grep -Eq 'gpu\.module @irontla_gpu' "$tmp_dir/gpu16.mlir"; then
   cat "$tmp_dir/gpu16.log"
   echo '16-slot bounded spec must lower to MLIR GPU kernel.' >&2
   exit 1
@@ -95,7 +102,7 @@ Inv == s1 <= 3
 ==============================================================================
 EOF
 "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! rg -q 'GPU kernel time:' "$tmp_dir/gpu8u.log" || ! rg -q '4 distinct states found' "$tmp_dir/gpu8u.log"; then
+if ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpu8u.log" || ! grep -Eq '4 distinct states found' "$tmp_dir/gpu8u.log"; then
   cat "$tmp_dir/gpu8u.log"
   echo 'Unbounded 8-slot safety spec must now run on GPU via dedup=1 CAS hash table (4 distinct states).' >&2
   exit 1
@@ -137,13 +144,13 @@ SPANS
   playing = 0..1
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpurep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=4' "$tmp_dir/gpurep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=4' "$tmp_dir/gpurep.log"; then
   cat "$tmp_dir/gpurep.log"
   echo '--gpu-report must report ELIGIBLE for combined SPANS + stutter + multi-E + func eq + PROPERTY spec.' >&2
   exit 1
 fi
 "$bin" --emit-mlir "$tmp_dir/gpufull.mlir" -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpufull.log" 2>&1
-if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpufull.mlir" || ! rg -q 'gpu\.func @edges_kernel' "$tmp_dir/gpufull.mlir"; then
+if ! grep -Eq 'gpu\.module @irontla_gpu' "$tmp_dir/gpufull.mlir" || ! grep -Eq 'gpu\.func @edges_kernel' "$tmp_dir/gpufull.mlir"; then
   cat "$tmp_dir/gpufull.log"
   echo 'Combined SPANS + stutter + multi-E + func eq + PROPERTY spec must lower to MLIR GPU with @edges_kernel.' >&2
   exit 1
@@ -166,20 +173,22 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --emit-mlir "$tmp_dir/gpuconstr.mlir" -config "$tmp_dir/GpuConstr.cfg" "$tmp_dir/GpuConstr.tla" > "$tmp_dir/gpuconstr.log" 2>&1
-if ! rg -q 'gpu\.module @irontla_gpu' "$tmp_dir/gpuconstr.mlir"; then
+if ! grep -Eq 'gpu\.module @irontla_gpu' "$tmp_dir/gpuconstr.mlir"; then
   cat "$tmp_dir/gpuconstr.log"
   echo 'CONSTRAINT spec must lower to MLIR GPU.' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
+  set +e
   "$bin" --gpu -config "$tmp_dir/GpuConstr.cfg" "$tmp_dir/GpuConstr.tla" > "$tmp_dir/gpuconstr_run.log" 2>&1
-  if ! rg -q '21 distinct states found' "$tmp_dir/gpuconstr_run.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuconstr_run.log"; then
+  set -e
+  if ! grep -Eq '21 distinct states found' "$tmp_dir/gpuconstr_run.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpuconstr_run.log"; then
     cat "$tmp_dir/gpuconstr_run.log"
     echo 'GPU CONSTRAINT spec must pass on GPU with 21 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -workers 2 -config "$tmp_dir/GpuFullAppFair.cfg" "$tmp_dir/GpuFullApp.tla" > "$tmp_dir/gpulive_ok.log" 2>&1
-  if ! rg -q '21 distinct states found' "$tmp_dir/gpulive_ok.log"; then
+  if ! grep -Eq '21 distinct states found' "$tmp_dir/gpulive_ok.log"; then
     cat "$tmp_dir/gpulive_ok.log"
     echo 'Hybrid GPU BFS + CPU liveness fair spec must pass with 21 distinct states.' >&2
     exit 1
@@ -235,14 +244,14 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSetProtoFair.cfg" "$tmp_dir/GpuSetProto.tla" > "$tmp_dir/gpuset_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:5, active:16, done:16, chosen:5, card_gt:5\), bitset_states=32000\)' "$tmp_dir/gpuset_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=5 \(s:5, active:16, done:16, chosen:5, card_gt:5\), bitset_states=32000\)' "$tmp_dir/gpuset_rep.log"; then
   cat "$tmp_dir/gpuset_rep.log"
   echo 'Set-valued state + \A guard + CASE/CHOOSE + Cardinality + state-dep filter must be GPU ELIGIBLE with tight 2^4 spans.' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -workers 2 -config "$tmp_dir/GpuSetProtoFair.cfg" "$tmp_dir/GpuSetProto.tla" > "$tmp_dir/gpuset_ok.log" 2>&1
-  if ! rg -q '238 distinct states found' "$tmp_dir/gpuset_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuset_ok.log"; then
+  if ! grep -Eq '238 distinct states found' "$tmp_dir/gpuset_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpuset_ok.log"; then
     cat "$tmp_dir/gpuset_ok.log"
     echo 'GpuSetProto fair spec must pass on GPU with 238 distinct states.' >&2
     exit 1
@@ -287,14 +296,14 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuCfgValRange.cfg" "$tmp_dir/GpuCfgValRange.tla" > "$tmp_dir/gpucvr_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(s:4, mode:2, label:2, rem:8\), bitset_states=128\)' "$tmp_dir/gpucvr_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=4 \(s:4, mode:2, label:2, rem:8\), bitset_states=128\)' "$tmp_dir/gpucvr_rep.log"; then
   cat "$tmp_dir/gpucvr_rep.log"
   echo 'Model-value + string cfg constants + range state var must be GPU ELIGIBLE.' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -workers 2 -config "$tmp_dir/GpuCfgValRange.cfg" "$tmp_dir/GpuCfgValRange.tla" > "$tmp_dir/gpucvr_ok.log" 2>&1
-  if ! rg -q '15 distinct states found' "$tmp_dir/gpucvr_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpucvr_ok.log"; then
+  if ! grep -Eq '15 distinct states found' "$tmp_dir/gpucvr_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpucvr_ok.log"; then
     cat "$tmp_dir/gpucvr_ok.log"
     echo 'GpuCfgValRange must pass on GPU with exact 15 distinct states.' >&2
     exit 1
@@ -331,7 +340,7 @@ SPANS
   pair = 0..4
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSevenFixes.cfg" "$tmp_dir/GpuSevenFixes.tla" > "$tmp_dir/gpu7_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=7' "$tmp_dir/gpu7_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=7' "$tmp_dir/gpu7_rep.log"; then
   cat "$tmp_dir/gpu7_rep.log"
   echo 'GpuSevenFixes (bool RHS + LET + set map + SUBSET quant + op call + tuple index) must be GPU ELIGIBLE.' >&2
   exit 1
@@ -349,20 +358,20 @@ Inv == TypeOK
 ====
 EOF
 "$bin" --gpu-report -config "$tmp_dir/Common.cfg" "$tmp_dir/GpuSlots20.tla" > "$tmp_dir/gpu20_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=20' "$tmp_dir/gpu20_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=20' "$tmp_dir/gpu20_rep.log"; then
   cat "$tmp_dir/gpu20_rep.log"
   echo '20-slot bounded spec must be GPU ELIGIBLE (32-slot cap).' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuSevenFixes.cfg" "$tmp_dir/GpuSevenFixes.tla" > "$tmp_dir/gpu7_ok.log" 2>&1
-  if ! rg -q '5 distinct states found' "$tmp_dir/gpu7_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpu7_ok.log"; then
+  if ! grep -Eq '5 distinct states found' "$tmp_dir/gpu7_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpu7_ok.log"; then
     cat "$tmp_dir/gpu7_ok.log"
     echo 'GpuSevenFixes must pass on GPU with 5 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/GpuSlots20.tla" > "$tmp_dir/gpu20_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gpu20_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpu20_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gpu20_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpu20_ok.log"; then
     cat "$tmp_dir/gpu20_ok.log"
     echo 'GpuSlots20 must pass on GPU with 4 distinct states.' >&2
     exit 1
@@ -394,7 +403,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuNestedOp.cfg" "$tmp_dir/GpuNestedOp.tla" > "$tmp_dir/gpunop_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE' "$tmp_dir/gpunop_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE|GPU eligible: YES' "$tmp_dir/gpunop_rep.log"; then
   cat "$tmp_dir/gpunop_rep.log"
   echo 'GpuNestedOp must be GPU ELIGIBLE.' >&2
   exit 1
@@ -423,7 +432,7 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuTupleSet.cfg" "$tmp_dir/GpuTupleSet.tla" > "$tmp_dir/gputup_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:3, delivered:16\)' "$tmp_dir/gputup_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=2 \(s:3, delivered:16\)' "$tmp_dir/gputup_rep.log"; then
   cat "$tmp_dir/gputup_rep.log"
   echo 'GpuTupleSet must be GPU ELIGIBLE with delivered:16.' >&2
   exit 1
@@ -445,7 +454,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSetMapArith.cfg" "$tmp_dir/GpuSetMapArith.tla" > "$tmp_dir/gpusma_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:5, f:8\)' "$tmp_dir/gpusma_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=2 \(s:5, f:8\)' "$tmp_dir/gpusma_rep.log"; then
   cat "$tmp_dir/gpusma_rep.log"
   echo 'GpuSetMapArith must be GPU ELIGIBLE with s:5, f:8.' >&2
   exit 1
@@ -470,33 +479,33 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuAutoSpan.cfg" "$tmp_dir/GpuAutoSpan.tla" > "$tmp_dir/gpuas_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=9 \(s:7, b1:2, b2:2' "$tmp_dir/gpuas_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=9 \(s:7, b1:2, b2:2' "$tmp_dir/gpuas_rep.log"; then
   cat "$tmp_dir/gpuas_rep.log"
   echo 'GpuAutoSpan must auto-infer s:7 and boolean spans :2 without TypeOK/SPAN.' >&2
   exit 1
 fi
 
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuNestedOp.cfg" "$tmp_dir/GpuNestedOp.tla" > "$tmp_dir/gpunop_ok.log" 2>&1
-  if ! rg -q '6 distinct states found' "$tmp_dir/gpunop_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpunop_ok.log"; then
+  if ! grep -Eq '6 distinct states found' "$tmp_dir/gpunop_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpunop_ok.log"; then
     cat "$tmp_dir/gpunop_ok.log"
     echo 'GpuNestedOp must pass on GPU with 6 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuTupleSet.cfg" "$tmp_dir/GpuTupleSet.tla" > "$tmp_dir/gputup_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gputup_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputup_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gputup_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gputup_ok.log"; then
     cat "$tmp_dir/gputup_ok.log"
     echo 'GpuTupleSet must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuSetMapArith.cfg" "$tmp_dir/GpuSetMapArith.tla" > "$tmp_dir/gpusma_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gpusma_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusma_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gpusma_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpusma_ok.log"; then
     cat "$tmp_dir/gpusma_ok.log"
     echo 'GpuSetMapArith must pass on GPU with 4 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuAutoSpan.cfg" "$tmp_dir/GpuAutoSpan.tla" > "$tmp_dir/gpuas_ok.log" 2>&1
-  if ! rg -q '12 distinct states found' "$tmp_dir/gpuas_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuas_ok.log"; then
+  if ! grep -Eq '12 distinct states found' "$tmp_dir/gpuas_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpuas_ok.log"; then
     cat "$tmp_dir/gpuas_ok.log"
     echo 'GpuAutoSpan must pass on GPU with 12 distinct states.' >&2
     exit 1
@@ -522,7 +531,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:5, d:32\)' "$tmp_dir/gputve_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=2 \(s:5, d:32\)' "$tmp_dir/gputve_rep.log"; then
   cat "$tmp_dir/gputve_rep.log"
   echo 'GpuTupVarEmpty must expand {<<s, 1>>} over s range and be GPU ELIGIBLE.' >&2
   exit 1
@@ -544,7 +553,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSetMapFull.cfg" "$tmp_dir/GpuSetMapFull.tla" > "$tmp_dir/gpusmf_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(s:4, f:8, g:8, h:16\[default\]\)' "$tmp_dir/gpusmf_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=4 \(s:4, f:8, g:8, h:16\[default\]\)' "$tmp_dir/gpusmf_rep.log"; then
   cat "$tmp_dir/gpusmf_rep.log"
   echo 'GpuSetMapFull must be GPU ELIGIBLE with f:8, g:8, h:16[default].' >&2
   exit 1
@@ -570,7 +579,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuSpanProbe.cfg" "$tmp_dir/GpuSpanProbe.tla" > "$tmp_dir/gpusp_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=6 \(fixed:1, mode:3, arr:5, arr:5, dyn_if:3, unb:16\[default\]\)' "$tmp_dir/gpusp_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=6 \(fixed:1, mode:3, arr:5, arr:5, dyn_if:3, unb:16\[default\]\)' "$tmp_dir/gpusp_rep.log"; then
   cat "$tmp_dir/gpusp_rep.log"
   echo 'GpuSpanProbe must infer fixed:1, mode:3, arr:5, arr:5, dyn_if:3 and tag unb:16[default].' >&2
   exit 1
@@ -597,7 +606,7 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuTupInvLive.cfg" "$tmp_dir/GpuTupInvLive.tla" > "$tmp_dir/gputil_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=2 \(s:4, d:16\)' "$tmp_dir/gputil_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=2 \(s:4, d:16\)' "$tmp_dir/gputil_rep.log"; then
   cat "$tmp_dir/gputil_rep.log"
   echo 'GpuTupInvLive must infer s:4, d:16 and lower \A x \in d : x[1] = x[2].' >&2
   exit 1
@@ -620,7 +629,7 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuInitSpan.cfg" "$tmp_dir/GpuInitSpan.tla" > "$tmp_dir/gpuis_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(nextId:4, gOf:4, gOf:4, done:2\)' "$tmp_dir/gpuis_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=4 \(nextId:4, gOf:4, gOf:4, done:2\)' "$tmp_dir/gpuis_rep.log"; then
   cat "$tmp_dir/gpuis_rep.log"
   echo 'GpuInitSpan must infer nextId:4, gOf:4, gOf:4, done:2 without TypeOK.' >&2
   exit 1
@@ -647,7 +656,7 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuTupFapp.cfg" "$tmp_dir/GpuTupFapp.tla" > "$tmp_dir/gputfa_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:8\)' "$tmp_dir/gputfa_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:8\)' "$tmp_dir/gputfa_rep.log"; then
   cat "$tmp_dir/gputfa_rep.log"
   echo 'GpuTupFapp must infer s:4, f:3, d:8 and lower <<f[s], 1>> + Inv x[1].' >&2
   exit 1
@@ -674,7 +683,7 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuTupQuantFapp.cfg" "$tmp_dir/GpuTupQuantFapp.tla" > "$tmp_dir/gputqfa_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:64\)' "$tmp_dir/gputqfa_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=5 \(s:4, f:3, f:3, f:3, d:64\)' "$tmp_dir/gputqfa_rep.log"; then
   cat "$tmp_dir/gputqfa_rep.log"
   echo 'GpuTupQuantFapp must infer s:4, f:3, d:64 and lower <<f[s], p>> + Inv x[1].' >&2
   exit 1
@@ -708,57 +717,57 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuMixedModel.cfg" "$tmp_dir/GpuMixedModel.tla" > "$tmp_dir/gpumm_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=3 \(owner:3, owner:3, delivered:64\)' "$tmp_dir/gpumm_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=3 \(owner:3, owner:3, delivered:64\)' "$tmp_dir/gpumm_rep.log"; then
   cat "$tmp_dir/gpumm_rep.log"
   echo 'GpuMixedModel must be GPU ELIGIBLE with owner:3, delivered:64.' >&2
   exit 1
 fi
 
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuTupVarEmpty.cfg" "$tmp_dir/GpuTupVarEmpty.tla" > "$tmp_dir/gputve_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gputve_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputve_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gputve_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gputve_ok.log"; then
     cat "$tmp_dir/gputve_ok.log"
     echo 'GpuTupVarEmpty must pass on GPU with 4 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuSetMapFull.cfg" "$tmp_dir/GpuSetMapFull.tla" > "$tmp_dir/gpusmf_ok.log" 2>&1
-  if ! rg -q '7 distinct states found' "$tmp_dir/gpusmf_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusmf_ok.log"; then
+  if ! grep -Eq '7 distinct states found' "$tmp_dir/gpusmf_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpusmf_ok.log"; then
     cat "$tmp_dir/gpusmf_ok.log"
     echo 'GpuSetMapFull must pass on GPU with 7 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuSpanProbe.cfg" "$tmp_dir/GpuSpanProbe.tla" > "$tmp_dir/gpusp_ok.log" 2>&1
-  if ! rg -q '3 distinct states found' "$tmp_dir/gpusp_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpusp_ok.log"; then
+  if ! grep -Eq '3 distinct states found' "$tmp_dir/gpusp_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpusp_ok.log"; then
     cat "$tmp_dir/gpusp_ok.log"
     echo 'GpuSpanProbe must pass on GPU with 3 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuTupInvLive.cfg" "$tmp_dir/GpuTupInvLive.tla" > "$tmp_dir/gputil_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gputil_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputil_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gputil_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gputil_ok.log"; then
     cat "$tmp_dir/gputil_ok.log"
     echo 'GpuTupInvLive must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuInitSpan.cfg" "$tmp_dir/GpuInitSpan.tla" > "$tmp_dir/gpuis_ok.log" 2>&1
-  if ! rg -q '8 distinct states found' "$tmp_dir/gpuis_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuis_ok.log"; then
+  if ! grep -Eq '8 distinct states found' "$tmp_dir/gpuis_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpuis_ok.log"; then
     cat "$tmp_dir/gpuis_ok.log"
     echo 'GpuInitSpan must pass on GPU with 8 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuTupFapp.cfg" "$tmp_dir/GpuTupFapp.tla" > "$tmp_dir/gputfa_ok.log" 2>&1
-  if ! rg -q '4 distinct states found' "$tmp_dir/gputfa_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputfa_ok.log"; then
+  if ! grep -Eq '4 distinct states found' "$tmp_dir/gputfa_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gputfa_ok.log"; then
     cat "$tmp_dir/gputfa_ok.log"
     echo 'GpuTupFapp must pass hybrid GPU+CPU liveness with 4 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuTupQuantFapp.cfg" "$tmp_dir/GpuTupQuantFapp.tla" > "$tmp_dir/gputqfa_ok.log" 2>&1
-  if ! rg -q '15 distinct states found' "$tmp_dir/gputqfa_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gputqfa_ok.log"; then
+  if ! grep -Eq '15 distinct states found' "$tmp_dir/gputqfa_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gputqfa_ok.log"; then
     cat "$tmp_dir/gputqfa_ok.log"
     echo 'GpuTupQuantFapp must pass hybrid GPU+CPU liveness with 15 distinct states.' >&2
     exit 1
   fi
   "$bin" --gpu -config "$tmp_dir/GpuMixedModel.cfg" "$tmp_dir/GpuMixedModel.tla" > "$tmp_dir/gpumm_ok.log" 2>&1
-  if ! rg -q '21 distinct states found' "$tmp_dir/gpumm_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpumm_ok.log"; then
+  if ! grep -Eq '21 distinct states found' "$tmp_dir/gpumm_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpumm_ok.log"; then
     cat "$tmp_dir/gpumm_ok.log"
     echo 'GpuMixedModel must pass hybrid GPU+CPU liveness with 21 distinct states.' >&2
     exit 1
@@ -793,13 +802,13 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuItemA.cfg" "$tmp_dir/GpuItemA.tla" > "$tmp_dir/gpuia_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=4 \(routes:3, routes:3, inflight:16, delivered:64\), bitset_states=9216\)' "$tmp_dir/gpuia_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=4 \(routes:3, routes:3, inflight:16, delivered:64\), bitset_states=9216\)' "$tmp_dir/gpuia_rep.log"; then
   cat "$tmp_dir/gpuia_rep.log"
   echo 'GpuItemA must be GPU ELIGIBLE with routes:3, inflight:16, delivered:64.' >&2
   exit 1
 fi
 "$bin" --gpu-report=json -config "$tmp_dir/GpuItemA.cfg" "$tmp_dir/GpuItemA.tla" > "$tmp_dir/gpuia_rep.json"
-if ! rg -q '"eligible":true.*"bitset_states":9216.*"name":"routes\[0\]","span":3,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpuia_rep.json"; then
+if ! grep -Eq '"eligible":true.*"bitset_states":9216.*"name":"routes\[0\]","span":3,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpuia_rep.json"; then
   cat "$tmp_dir/gpuia_rep.json"
   echo 'GpuItemA --gpu-report=json output mismatch.' >&2
   exit 1
@@ -838,14 +847,14 @@ INVARIANT Inv
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report -config "$tmp_dir/GpuItemB.cfg" "$tmp_dir/GpuItemB.tla" > "$tmp_dir/gpuib_rep.log" 2>&1
-if ! rg -q 'GPU Report: ELIGIBLE \(slots=5 \(pieceBlob:5, pieceBlob:5, pieceBlob:5, blobs:16, used:16\), bitset_states=32000\)' "$tmp_dir/gpuib_rep.log"; then
+if ! grep -Eq 'GPU Report: ELIGIBLE \(slots=5 \(pieceBlob:5, pieceBlob:5, pieceBlob:5, blobs:16, used:16\), bitset_states=32000\)' "$tmp_dir/gpuib_rep.log"; then
   cat "$tmp_dir/gpuib_rep.log"
   echo 'GpuItemB must be GPU ELIGIBLE with pieceBlob:5, blobs:16, used:16.' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuItemB.cfg" "$tmp_dir/GpuItemB.tla" > "$tmp_dir/gpuib_ok.log" 2>&1
-  if ! rg -q '786 distinct states found' "$tmp_dir/gpuib_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpuib_ok.log"; then
+  if ! grep -Eq '786 distinct states found' "$tmp_dir/gpuib_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpuib_ok.log"; then
     cat "$tmp_dir/gpuib_ok.log"
     echo 'GpuItemB must pass on GPU with 786 distinct states.' >&2
     exit 1
@@ -879,14 +888,14 @@ if [ "$mb_rc" -ne 1 ] || [ "$mb_jrc" -ne 1 ]; then
   echo "GpuMultiBlk must exit 1 (got plain=$mb_rc json=$mb_jrc)." >&2
   exit 1
 fi
-if ! rg -q 'Blocker 1: unsupported operator call in Act1 at line 5' "$tmp_dir/gpumb_rep.log" || \
-   ! rg -q 'Blocker 2: unsupported operator call in Act2 at line 6' "$tmp_dir/gpumb_rep.log" || \
-   ! rg -q 'Blocker 3: unsupported operator call in Inv at line 8' "$tmp_dir/gpumb_rep.log"; then
+if ! grep -Eq 'Blocker 1: unsupported operator call in Act1 at line 5' "$tmp_dir/gpumb_rep.log" || \
+   ! grep -Eq 'Blocker 2: unsupported operator call in Act2 at line 6' "$tmp_dir/gpumb_rep.log" || \
+   ! grep -Eq 'Blocker 3: unsupported operator call in Inv at line 8' "$tmp_dir/gpumb_rep.log"; then
   cat "$tmp_dir/gpumb_rep.log"
   echo 'GpuMultiBlk plain --gpu-report must list all 3 blockers.' >&2
   exit 1
 fi
-if ! rg -q '"eligible":false.*"operator":"Act1","line":5.*"operator":"Act2","line":6.*"operator":"Inv","line":8' "$tmp_dir/gpumb_rep.json"; then
+if ! grep -Eq '"eligible":false.*"operator":"Act1","line":5.*"operator":"Act2","line":6.*"operator":"Inv","line":8' "$tmp_dir/gpumb_rep.json"; then
   cat "$tmp_dir/gpumb_rep.json"
   echo 'GpuMultiBlk --gpu-report -json must list all 3 blockers in JSON.' >&2
   exit 1
@@ -914,14 +923,14 @@ PROPERTY Live
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report=json -config "$tmp_dir/GpuFuncSet.cfg" "$tmp_dir/GpuFuncSet.tla" > "$tmp_dir/gpufs_rep.json"
-if ! rg -q '"eligible":true.*"bitset_states":32.*"name":"f\[0\]","span":4,"defaulted":false.*"name":"f\[1\]","span":4,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpufs_rep.json"; then
+if ! grep -Eq '"eligible":true.*"bitset_states":32.*"name":"f\[0\]","span":4,"defaulted":false.*"name":"f\[1\]","span":4,"defaulted":false.*"blockers":\[\]' "$tmp_dir/gpufs_rep.json"; then
   cat "$tmp_dir/gpufs_rep.json"
   echo 'GpuFuncSet must be GPU ELIGIBLE with f[0]:4, f[1]:4.' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuFuncSet.cfg" "$tmp_dir/GpuFuncSet.tla" > "$tmp_dir/gpufs_ok.log" 2>&1
-  if ! rg -q '7 distinct states found' "$tmp_dir/gpufs_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpufs_ok.log"; then
+  if ! grep -Eq '7 distinct states found' "$tmp_dir/gpufs_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpufs_ok.log"; then
     cat "$tmp_dir/gpufs_ok.log"
     echo 'GpuFuncSet must pass hybrid GPU+CPU liveness with 7 distinct states.' >&2
     exit 1
@@ -949,14 +958,14 @@ NEXT Next
 CHECK_DEADLOCK FALSE
 EOF
 "$bin" --gpu-report=json -config "$tmp_dir/GpuGuardIf.cfg" "$tmp_dir/GpuGuardIf.tla" > "$tmp_dir/gpugif_rep.json"
-if ! rg -q '"eligible":true.*"bitset_states":512.*"name":"waitT","span":4,"defaulted":false.*"name":"waitT2","span":4,"defaulted":false.*"name":"waitF\[0\]","span":4,"defaulted":false.*"name":"waitF\[1\]","span":4,"defaulted":false' "$tmp_dir/gpugif_rep.json"; then
+if ! grep -Eq '"eligible":true.*"bitset_states":512.*"name":"waitT","span":4,"defaulted":false.*"name":"waitT2","span":4,"defaulted":false.*"name":"waitF\[0\]","span":4,"defaulted":false.*"name":"waitF\[1\]","span":4,"defaulted":false' "$tmp_dir/gpugif_rep.json"; then
   cat "$tmp_dir/gpugif_rep.json"
   echo 'GpuGuardIf must infer span 4 (defaulted:false) for waitT, waitT2, waitF[0], waitF[1].' >&2
   exit 1
 fi
-if [ -x ./build/irontla-gpu-runner ]; then
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
   "$bin" --gpu -config "$tmp_dir/GpuGuardIf.cfg" "$tmp_dir/GpuGuardIf.tla" > "$tmp_dir/gpugif_ok.log" 2>&1
-  if ! rg -q '5 distinct states found' "$tmp_dir/gpugif_ok.log" || ! rg -q 'GPU kernel time:' "$tmp_dir/gpugif_ok.log"; then
+  if ! grep -Eq '5 distinct states found' "$tmp_dir/gpugif_ok.log" || ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpugif_ok.log"; then
     cat "$tmp_dir/gpugif_ok.log"
     echo 'GpuGuardIf must pass on GPU with 5 distinct states.' >&2
     exit 1

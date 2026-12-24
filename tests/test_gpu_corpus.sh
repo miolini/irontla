@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BIN="${BIN:-./build/irontla}"
+BIN="${IRONTLA_BIN:-${BIN:-./build/irontla}}"
 CORPUS_DIR="$(cd "$(dirname "$0")/gpu_corpus" && pwd)"
 
 if [ ! -x "$BIN" ]; then
@@ -13,6 +13,14 @@ pass=0
 fail=0
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/irontla-gpucorpus-XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
+
+HAS_LIVE_GPU=0
+set +e
+"$BIN" --gpu -config "$CORPUS_DIR/ZeroInitFail.cfg" "$CORPUS_DIR/ZeroInitFail.tla" > "$tmp_dir/gpu_probe.log" 2>&1
+set -e
+if grep -q 'GPU kernel time:' "$tmp_dir/gpu_probe.log"; then
+  HAS_LIVE_GPU=1
+fi
 
 echo "=== IronTLA GPU Regression Corpus ($CORPUS_DIR) ==="
 for tla in "$CORPUS_DIR"/*.tla; do
@@ -78,7 +86,7 @@ for tla in "$CORPUS_DIR"/*.tla; do
     continue
   fi
 
-  if [ -x ./build/irontla-gpu-runner ]; then
+  if [ "$HAS_LIVE_GPU" -eq 1 ]; then
     glog="$tmp_dir/$base.gpu.log"
     clog="$tmp_dir/$base.cpu.log"
     set +e

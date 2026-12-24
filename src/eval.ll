@@ -6724,7 +6724,7 @@ entry:
 
 run_body:
   %d0 = load i32, ptr @g_call_depth, align 4
-  %too_deep = icmp sge i32 %d0, 256
+  %too_deep = icmp sge i32 %d0, 2048
   br i1 %too_deep, label %err_rec, label %do_body
 
 err_rec:
@@ -15124,7 +15124,7 @@ entry:
 define internal ptr @eval_apply_rec_func(ptr %arena, ptr %env, ptr %op_def, ptr %rfb, ptr %key_v, i32 %line) {
 entry:
   %rf_cd0 = load i32, ptr @g_call_depth, align 4
-  %rf_too = icmp sge i32 %rf_cd0, 256
+  %rf_too = icmp sge i32 %rf_cd0, 2048
   br i1 %rf_too, label %rf_rec_err, label %rf_enter
 
 rf_rec_err:

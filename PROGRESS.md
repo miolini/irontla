@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v1.2.1` (updated December 24, 2026).
+Current version: `v1.3.0` (updated December 24, 2026).
+
+## `v1.3.0` - Live GPU Parity Harness, Lazy `IF`/Short-Circuit GPU Ops, GPU Div/Mod/Head Traps, LTL Tableau Scaling, and CI Expansion (December 24, 2026)
+
+- **GPU Lazy `IF`, Short-Circuit Logic, Runtime Traps, and Live Parity Harness ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll), [tests/test_gpu_corpus.sh](file:///Users/mio/work/irontla/tests/test_gpu_corpus.sh), [tests/test_upstream_fixes.sh](file:///Users/mio/work/irontla/tests/test_upstream_fixes.sh)):**
+  - Replaced eager `arith.select` in `gm_emit_i32` / `gm_emit_i1` `k_if_dyn` with structured MLIR `scf.if -> (i32)` / `scf.if -> (i1)`, fixing `RecAndIf` GPU vs CPU parity.
+  - Added `@gm_emit_sc_i1` short-circuiting (`scf.if -> (i1)`) for `/\`, `\/`, and `=>`, and `@gm_emit_trap_if` (`ctrl[7] = 75`) for division by zero (`b_div`), non-positive modulo divisor (`b_mod`), and empty `Head(seq)` (`BoundedSeq` passes `GPU==CPU` without false traps).
+  - Updated [tests/test_gpu_corpus.sh](file:///Users/mio/work/irontla/tests/test_gpu_corpus.sh) to probe live Vulkan support on `$BIN` instead of checking for a standalone `irontla-gpu-runner` binary, turning all `26/26` corpus checks into live `GPU==CPU` runs when Vulkan is present.
+- **LTL Tableau Capacity, Eval Depth, and FuzzTLA Parity ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Raised `@g_call_depth` recursion guard from `256` to `2048` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) (`tlc-performance-001-repro`).
+  - Raised `@checker_ltl_tableau` / `@checker_ltl_expand` capacity from `256` to `1024` states, canonicalized 0-arg operator references in `@checker_ltl_compile`, added polarity-aware `@checker_ast_has_dia` (`i1 %neg`), and tracked `IF` condition atoms in `@g_ltl_must_eval` (`tlc-performance-003-repro`, `tlx-028-repro`, `manyan-010-v7`, `manyan-030-v2`, `warpspec-008-*`).
+  - Added static SANY checks in `@checker_ast_sany_err` for temporal operands in arithmetic (`sany-001-repro`) and labels inside `EXCEPT` (`sany-002-repro`), handled `P == L :: FALSE` vs direct `L :: FALSE` (`manyan-038-v9` vs `irontla-028-v11`), and added constant-domain error checking for quantified `PROPERTY` formulas (`tlc-030-v2/v10`).
+- **CI Expansion & Regression Tests ([.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml), [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Added `mesa-vulkan-drivers` (`lavapipe`) + `mlir-18-tools` and live `tests/test_gpu_corpus.sh` to Linux CI, and added `test_corpus117.sh`, `test_stability.sh`, `test_hardening.sh`, and `test_smt.sh` to Windows CI.
+  - Added 13 new regression cases (including GPU `div0` and `mod0` traps) to [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh).
+- **Verification:** Cross-suite FuzzTLA sweep reduced remaining violations to `189/1,401` (`0` default-vs-`--no-aot` divergences, `0` regressions on `irontla-*`), `make test-gpu-corpus` (`26/26` live `GPU==CPU`), and all 10 repo test scripts + `make all-targets` passing.
 
 ## `v1.2.1` - GPU CHOOSE Trap, In-Process GPU SMT, Tableau Lasso Traces, CI Portability, and FuzzTLA Parity (December 24, 2026)
 

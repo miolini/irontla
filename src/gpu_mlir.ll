@@ -1313,9 +1313,11 @@ fail:
 @.g_base_m = private unnamed_addr constant [23 x i8] c" = arith.muli %gid, %r\00"
 @.g_scf_if1 = private unnamed_addr constant [13 x i8] c" = scf.if %r\00"
 @.g_scf_if2 = private unnamed_addr constant [13 x i8] c" -> (i32) {\0A\00"
+@.g_scf_if2_i1 = private unnamed_addr constant [12 x i8] c" -> (i1) {\0A\00"
 @.g_scf_el  = private unnamed_addr constant [16 x i8] c"      } else {\0A\00"
 @.g_scf_yd1 = private unnamed_addr constant [17 x i8] c"      scf.yield \00"
 @.g_scf_yd2 = private unnamed_addr constant [8 x i8]  c" : i32\0A\00"
+@.g_scf_yd2_i1 = private unnamed_addr constant [7 x i8]  c" : i1\0A\00"
 @.g_scf_end = private unnamed_addr constant [9 x i8]  c"      }\0A\00"
 @.g_scf_for1 = private unnamed_addr constant [14 x i8] c" = scf.for %r\00"
 @.g_scf_for2 = private unnamed_addr constant [4 x i8]  c" = \00"
@@ -13049,6 +13051,74 @@ fail:
   ret i64 -1
 }
 
+define internal void @gm_emit_trap_if(ptr %ctx, i64 %r_cond) {
+entry:
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_cond)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %c75 = call i64 @gm_emit_const_i32(ptr %ctx, i64 75)
+  %ci7 = call i64 @gm_emit_const_idx(ptr %ctx, i64 7)
+  %rold = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %rold)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_max1)
+  call void @gm_put_reg(ptr %ctx, i64 %c75)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %ci7)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  ret void
+}
+
+; Short-circuit boolean binop via scf.if -> (i1): mode 0=and, 1=or, 2=impl.
+define internal i64 @gm_emit_sc_i1(ptr %ctx, ptr %bl, ptr %brn, i32 %use_next, i32 %mode) {
+entry:
+  %rl = call i64 @gm_emit_i1(ptr %ctx, ptr %bl, i32 %use_next)
+  %okl = icmp sge i64 %rl, 0
+  br i1 %okl, label %do_if, label %fail
+do_if:
+  %res = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %res)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_i64(ptr %ctx, i64 %rl)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2_i1)
+  %is_or = icmp eq i32 %mode, 1
+  br i1 %is_or, label %then_const1, label %then_eval
+then_const1:
+  %rt1 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  br label %then_yield
+then_eval:
+  %rr_t = call i64 @gm_emit_i1(ptr %ctx, ptr %brn, i32 %use_next)
+  %okrt = icmp sge i64 %rr_t, 0
+  br i1 %okrt, label %then_yield, label %fail
+then_yield:
+  %yt = phi i64 [ %rt1, %then_const1 ], [ %rr_t, %then_eval ]
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %yt)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
+  br i1 %is_or, label %else_eval, label %else_const
+else_eval:
+  %rr_e = call i64 @gm_emit_i1(ptr %ctx, ptr %brn, i32 %use_next)
+  %okre = icmp sge i64 %rr_e, 0
+  br i1 %okre, label %else_yield, label %fail
+else_const:
+  %is_impl = icmp eq i32 %mode, 2
+  %cv = zext i1 %is_impl to i64
+  %rc = call i64 @gm_emit_const_i1(ptr %ctx, i64 %cv)
+  br label %else_yield
+else_yield:
+  %ye = phi i64 [ %rr_e, %else_eval ], [ %rc, %else_const ]
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %ye)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
+  ret i64 %res
+fail:
+  ret i64 -1
+}
+
 define internal i64 @gm_emit_i32(ptr %ctx, ptr %node, i32 %use_next) {
 entry:
   %is_n = icmp eq ptr %node, null
@@ -14752,25 +14822,32 @@ b_mul:
   %rm = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_mul, i64 %rl, i64 %rr, ptr @.g_t_i32)
   ret i64 %rm
 b_div:
-  ; TLA+ floor division: q = divsi(a, b); r = remsi(a, b); adj = (r != 0) & ((r < 0) != (b < 0)); select(adj, q - 1, q)
-  %rd_q = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_div, i64 %rl, i64 %rr, ptr @.g_t_i32)
-  %rd_r = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %rl, i64 %rr, ptr @.g_t_i32)
+  ; TLA+ floor division: trap div-by-zero into ctrl[7]=75, guard divisor with select(is_z, 1, rr)
   %rd_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
   %rd_1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
+  %rd_is_z = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %rr, i64 %rd_z, ptr @.g_t_i32)
+  call void @gm_emit_trap_if(ptr %ctx, i64 %rd_is_z)
+  %rd_srr = call i64 @gm_emit_select(ptr %ctx, i64 %rd_is_z, i64 %rd_1, i64 %rr, ptr @.g_t_i32)
+  %rd_q = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_div, i64 %rl, i64 %rd_srr, ptr @.g_t_i32)
+  %rd_r = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %rl, i64 %rd_srr, ptr @.g_t_i32)
   %rd_rnz = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_ne, i64 %rd_r, i64 %rd_z, ptr @.g_t_i32)
   %rd_rn = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rd_r, i64 %rd_z, ptr @.g_t_i32)
-  %rd_bn = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rr, i64 %rd_z, ptr @.g_t_i32)
+  %rd_bn = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rd_srr, i64 %rd_z, ptr @.g_t_i32)
   %rd_diff = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %rd_rn, i64 %rd_bn, ptr @.g_t_i1)
   %rd_adj = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %rd_rnz, i64 %rd_diff, ptr @.g_t_i1)
   %rd_qm1 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_sub, i64 %rd_q, i64 %rd_1, ptr @.g_t_i32)
   %rd = call i64 @gm_emit_select(ptr %ctx, i64 %rd_adj, i64 %rd_qm1, i64 %rd_q, ptr @.g_t_i32)
   ret i64 %rd
 b_mod:
-  ; TLA+ Euclidean modulo (a % b for b > 0): r = remsi(a, b); select(r < 0, r + b, r)
-  %rq_r = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %rl, i64 %rr, ptr @.g_t_i32)
+  ; TLA+ Euclidean modulo (b > 0): trap b <= 0 into ctrl[7]=75, guard divisor with select(bad, 1, rr)
   %rq_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %rq_1 = call i64 @gm_emit_const_i32(ptr %ctx, i64 1)
+  %rq_bad = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_le, i64 %rr, i64 %rq_z, ptr @.g_t_i32)
+  call void @gm_emit_trap_if(ptr %ctx, i64 %rq_bad)
+  %rq_srr = call i64 @gm_emit_select(ptr %ctx, i64 %rq_bad, i64 %rq_1, i64 %rr, ptr @.g_t_i32)
+  %rq_r = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_rem, i64 %rl, i64 %rq_srr, ptr @.g_t_i32)
   %rq_neg = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_lt, i64 %rq_r, i64 %rq_z, ptr @.g_t_i32)
-  %rq_fix = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %rq_r, i64 %rr, ptr @.g_t_i32)
+  %rq_fix = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_add, i64 %rq_r, i64 %rq_srr, ptr @.g_t_i32)
   %rq = call i64 @gm_emit_select(ptr %ctx, i64 %rq_neg, i64 %rq_fix, i64 %rq_r, ptr @.g_t_i32)
   ret i64 %rq
 b_pow:
@@ -14821,24 +14898,28 @@ k_if_dyn:
   %okc = icmp sge i64 %rcnd, 0
   br i1 %okc, label %k_if_t, label %fail
 k_if_t:
+  %rsel = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %rsel)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_i64(ptr %ctx, i64 %rcnd)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2)
   %rt = call i64 @gm_emit_i32(ptr %ctx, ptr %it, i32 %use_next)
   %okt = icmp sge i64 %rt, 0
   br i1 %okt, label %k_if_e, label %fail
 k_if_e:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
+  call void @gm_put_reg(ptr %ctx, i64 %rt)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
   %re = call i64 @gm_emit_i32(ptr %ctx, ptr %ie, i32 %use_next)
   %oke = icmp sge i64 %re, 0
   br i1 %oke, label %k_if_sel, label %fail
 k_if_sel:
-  %rsel = call i64 @gm_new_reg(ptr %ctx)
-  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
-  call void @gm_put_i64(ptr %ctx, i64 %rsel)
-  call void @gm_put_str(ptr %ctx, ptr @.g_op_sel)
-  call void @gm_put_reg(ptr %ctx, i64 %rcnd)
-  call void @gm_put_str(ptr %ctx, ptr @.g_comma)
-  call void @gm_put_reg(ptr %ctx, i64 %rt)
-  call void @gm_put_str(ptr %ctx, ptr @.g_comma)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
   call void @gm_put_reg(ptr %ctx, i64 %re)
-  call void @gm_put_str(ptr %ctx, ptr @.g_t_i32)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
   ret i64 %rsel
 
 k_case:
@@ -15415,6 +15496,17 @@ k_seq_lhf2:
   br i1 %slf_rok, label %k_seq_lhf_ok, label %fail
 k_seq_lhf_ok:
   %slf_ishd = xor i1 %is_len_c, true
+  br i1 %slf_ishd, label %k_seq_lhf_trap, label %k_seq_lhf_ret
+k_seq_lhf_trap:
+  %r_slf_len = call i64 @gm_emit_fseq_slot(ptr %ctx, ptr %slan, i64 0, i32 %sla_un)
+  %slf_lok = icmp sge i64 %r_slf_len, 0
+  br i1 %slf_lok, label %k_seq_lhf_trap2, label %k_seq_lhf_ret
+k_seq_lhf_trap2:
+  %r_slf_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %r_slf_emp = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %r_slf_len, i64 %r_slf_z, ptr @.g_t_i32)
+  call void @gm_emit_trap_if(ptr %ctx, i64 %r_slf_emp)
+  br label %k_seq_lhf_ret
+k_seq_lhf_ret:
   %slf_hd32 = zext i1 %slf_ishd to i32
   store i32 %slf_hd32, ptr @g_gpu_last_fseq_head, align 4
   ret i64 %r_slf_res
@@ -15468,6 +15560,23 @@ k_seq_lh4:
   %sl_nr = load i64, ptr %sl_nrp, align 8
   %sl_cr = load i64, ptr %sl_crp, align 8
   %sl_rv = select i1 %sl_usen, i64 %sl_nr, i64 %sl_cr
+  br i1 %is_len_c, label %k_seq_lh_ret, label %k_seq_lh_trap
+k_seq_lh_trap:
+  %sl_lslot = call i32 @gm_find_slot(ptr %ctx, i32 %slas, i32 -100)
+  %sl_lok = icmp sge i32 %sl_lslot, 0
+  br i1 %sl_lok, label %k_seq_lh_trap2, label %k_seq_lh_ret
+k_seq_lh_trap2:
+  %sl_ls64 = sext i32 %sl_lslot to i64
+  %sl_lnrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 23, i64 %sl_ls64
+  %sl_lcrp = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 22, i64 %sl_ls64
+  %sl_lnr = load i64, ptr %sl_lnrp, align 8
+  %sl_lcr = load i64, ptr %sl_lcrp, align 8
+  %sl_lrv = select i1 %sl_usen, i64 %sl_lnr, i64 %sl_lcr
+  %sl_lz = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %sl_lemp = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_eq, i64 %sl_lrv, i64 %sl_lz, ptr @.g_t_i32)
+  call void @gm_emit_trap_if(ptr %ctx, i64 %sl_lemp)
+  br label %k_seq_lh_ret
+k_seq_lh_ret:
   ret i64 %sl_rv
 k_card:
   %p_cac = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
@@ -17526,41 +17635,15 @@ k_bin:
     i32 20, label %bc_subseteq
   ]
 bb_and:
-  %al = call i64 @gm_emit_i1(ptr %ctx, ptr %bl, i32 %use_next)
-  %oka1 = icmp sge i64 %al, 0
-  br i1 %oka1, label %bb_and2, label %fail
-bb_and2:
-  %ar = call i64 @gm_emit_i1(ptr %ctx, ptr %brn, i32 %use_next)
-  %oka2 = icmp sge i64 %ar, 0
-  br i1 %oka2, label %bb_and3, label %fail
-bb_and3:
-  %ra = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %al, i64 %ar, ptr @.g_t_i1)
+  %ra = call i64 @gm_emit_sc_i1(ptr %ctx, ptr %bl, ptr %brn, i32 %use_next, i32 0)
   ret i64 %ra
 
 bb_or:
-  %ol = call i64 @gm_emit_i1(ptr %ctx, ptr %bl, i32 %use_next)
-  %oko1 = icmp sge i64 %ol, 0
-  br i1 %oko1, label %bb_or2, label %fail
-bb_or2:
-  %orv = call i64 @gm_emit_i1(ptr %ctx, ptr %brn, i32 %use_next)
-  %oko2 = icmp sge i64 %orv, 0
-  br i1 %oko2, label %bb_or3, label %fail
-bb_or3:
-  %ro2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %ol, i64 %orv, ptr @.g_t_i1)
+  %ro2 = call i64 @gm_emit_sc_i1(ptr %ctx, ptr %bl, ptr %brn, i32 %use_next, i32 1)
   ret i64 %ro2
 
 bb_impl:
-  %il = call i64 @gm_emit_i1(ptr %ctx, ptr %bl, i32 %use_next)
-  %oki1 = icmp sge i64 %il, 0
-  br i1 %oki1, label %bb_impl2, label %fail
-bb_impl2:
-  %ir = call i64 @gm_emit_i1(ptr %ctx, ptr %brn, i32 %use_next)
-  %oki2 = icmp sge i64 %ir, 0
-  br i1 %oki2, label %bb_impl3, label %fail
-bb_impl3:
-  %it1 = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
-  %inl = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %il, i64 %it1, ptr @.g_t_i1)
-  %rim = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %inl, i64 %ir, ptr @.g_t_i1)
+  %rim = call i64 @gm_emit_sc_i1(ptr %ctx, ptr %bl, ptr %brn, i32 %use_next, i32 2)
   ret i64 %rim
 
 bb_iff:
@@ -20045,25 +20128,31 @@ k_if_st_e:
   ret i64 %re2_s
 k_if_dyn:
   %rcnd = call i64 @gm_emit_i1(ptr %ctx, ptr %ic, i32 %use_next)
-  %rt2 = call i64 @gm_emit_i1(ptr %ctx, ptr %it2, i32 %use_next)
-  %re2 = call i64 @gm_emit_i1(ptr %ctx, ptr %ie2, i32 %use_next)
-  %ok1 = icmp sge i64 %rcnd, 0
-  %ok2 = icmp sge i64 %rt2, 0
-  %ok3 = icmp sge i64 %re2, 0
-  %ok12 = and i1 %ok1, %ok2
-  %ok = and i1 %ok12, %ok3
-  br i1 %ok, label %k_if_sel, label %fail
-k_if_sel:
+  %okc = icmp sge i64 %rcnd, 0
+  br i1 %okc, label %k_if_t, label %fail
+k_if_t:
   %rsel = call i64 @gm_new_reg(ptr %ctx)
   call void @gm_put_str(ptr %ctx, ptr @.g_ind)
   call void @gm_put_i64(ptr %ctx, i64 %rsel)
-  call void @gm_put_str(ptr %ctx, ptr @.g_op_sel)
-  call void @gm_put_reg(ptr %ctx, i64 %rcnd)
-  call void @gm_put_str(ptr %ctx, ptr @.g_comma)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if1)
+  call void @gm_put_i64(ptr %ctx, i64 %rcnd)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_if2_i1)
+  %rt2 = call i64 @gm_emit_i1(ptr %ctx, ptr %it2, i32 %use_next)
+  %okt = icmp sge i64 %rt2, 0
+  br i1 %okt, label %k_if_e, label %fail
+k_if_e:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
   call void @gm_put_reg(ptr %ctx, i64 %rt2)
-  call void @gm_put_str(ptr %ctx, ptr @.g_comma)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_el)
+  %re2 = call i64 @gm_emit_i1(ptr %ctx, ptr %ie2, i32 %use_next)
+  %oke = icmp sge i64 %re2, 0
+  br i1 %oke, label %k_if_sel, label %fail
+k_if_sel:
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd1)
   call void @gm_put_reg(ptr %ctx, i64 %re2)
-  call void @gm_put_str(ptr %ctx, ptr @.g_t_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_yd2_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
   ret i64 %rsel
 
 k_case_i1:

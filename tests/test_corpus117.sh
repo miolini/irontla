@@ -1516,6 +1516,140 @@ Prop == \A q \in {1, 2} : (x >= 0 /\ FALSE)
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
+# ---------------------------------------------------------------------------
+# v1.3.0 regressions: eval depth 2048, 1024-state tableau + canonical 0-arg ops,
+# signed checker_ast_has_dia, @g_ltl_must_eval IF conds, SANY temporal arith &
+# label-in-EXCEPT, labeled op FALSE vs direct labeled FALSE, QUANT dom err
+# ---------------------------------------------------------------------------
+run_case "tlc_performance_001_deep_fold" 0 '
+---- MODULE MTlcPerf001 ----
+EXTENDS Integers, Sequences
+RECURSIVE Fold(_, _, _)
+Fold(Op(_, _), acc, seq) ==
+    IF seq = <<>> THEN acc
+    ELSE Fold(Op, Op(acc, Head(seq)), Tail(seq))
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Keep(a, b) == [field2 |-> a]["field2"]
+Inv == Fold(Keep, [field1 |-> x], [i \in 1..220 |-> ""]).field1 >= x
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "tlc_performance_003_nested_ltl" 0 '
+---- MODULE MTlcPerf003 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == (x < 5 /\ x'\'' = x + 1) \/ UNCHANGED x
+Spec == Init /\ [][Next]_x
+P == x >= 0
+G == []P \/ (P /\ <>~P)
+NotG == <>~P /\ (~P \/ []P)
+R == []G \/ [][]G \/ (G /\ <>NotG)
+Prop == <>R
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlx_028_repro_quant_leadsto" 0 '
+---- MODULE MTlx028Repro ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+P == Head(<<>>) = x
+Q == x >= 0
+Prop == (\A q \in {1, 2, 3} : <>P ~> Q) ~> Q
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_010_v7_neg_let_dia" 12 '
+---- MODULE MManyan010v7 ----
+EXTENDS Naturals
+VARIABLE x
+Q == <>(x = 3)
+Init == x = 0
+Next == x < 3 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+P == ~(LET c == 1 IN <>(x = 3))
+====' 'SPECIFICATION Spec
+PROPERTY P'
+
+run_case "manyan_030_v2_safety_or_false" 12 '
+---- MODULE MManyan030v2 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == (x = 1 /\ [](x = 0 \/ <<1>>[x] = 1)) \/ FALSE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_038_v9_labeled_op_false" 151 '
+---- MODULE MManyan038v9 ----
+EXTENDS Integers
+VARIABLE x
+P == L :: FALSE
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == [](x >= 0) /\ P
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "irontla_028_v11_direct_lbl_false" 13 '
+---- MODULE MIrontla028v11 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == [](x < 9) /\ L :: FALSE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "warpspec_008_if_cond_mod0" 75 '
+---- MODULE MWarpspec008 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = x
+Spec == Init /\ [][Next]_x
+Prop == (IF 1 = x % x THEN <>FALSE ELSE FALSE) ~> FALSE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "sany_001_temp_arith" 150 '
+---- MODULE MSany001 ----
+EXTENDS Integers
+VARIABLE exprValue
+Init == exprValue = ((<>TRUE) % 1)
+Next == UNCHANGED exprValue
+====' 'INIT Init
+NEXT Next'
+
+run_case "sany_002_label_in_except" 150 '
+---- MODULE MSany002 ----
+VARIABLE x
+Init == x = [[a |-> 0] EXCEPT !["a"] = (inside :: 1)]
+Next == UNCHANGED x
+====' 'INIT Init
+NEXT Next'
+
+run_case "tlc_030_prop_quant_dom_err" 75 '
+---- MODULE MTlc030 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x \in {}
+Next == x'\'' = x
+Spec == Init /\ [][Next]_x
+Prop == \A q \in Head(<<>>) : q = 0
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
 if [ "$(uname -s)" = "Darwin" ] && { [ -f /opt/homebrew/lib/libMoltenVK.dylib ] || [ -f /opt/homebrew/lib/libvulkan.dylib ] || [ -f /usr/local/lib/libMoltenVK.dylib ]; }; then
   gdir="$TMP_DIR/gpu_choose_err"
   mkdir -p "$gdir"
@@ -1543,6 +1677,60 @@ GEOF
   else
     echo "  [FAIL] gpu_choose_err: expected exit 75, got $grc"
     cat "$gdir/out.log"
+    FAIL=$((FAIL + 1))
+  fi
+
+  cat > "$gdir/GpuDiv0.tla" <<'GEOF'
+---- MODULE GpuDiv0 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x' = 1 \div x
+Inv == x >= 0
+====
+GEOF
+  cat > "$gdir/GpuDiv0.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  set +e
+  "$BIN" --gpu -workers 1 -deadlock -config "$gdir/GpuDiv0.cfg" "$gdir/GpuDiv0.tla" > "$gdir/div0.log" 2>&1
+  drc=$?
+  set -e
+  if [ "$drc" -eq 75 ]; then
+    echo "  [PASS] gpu_div0_err (exit=$drc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_div0_err: expected exit 75, got $drc"
+    cat "$gdir/div0.log"
+    FAIL=$((FAIL + 1))
+  fi
+
+  cat > "$gdir/GpuMod0.tla" <<'GEOF'
+---- MODULE GpuMod0 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x' = 1 % x
+Inv == x >= 0
+====
+GEOF
+  cat > "$gdir/GpuMod0.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  set +e
+  "$BIN" --gpu -workers 1 -deadlock -config "$gdir/GpuMod0.cfg" "$gdir/GpuMod0.tla" > "$gdir/mod0.log" 2>&1
+  mrc=$?
+  set -e
+  if [ "$mrc" -eq 75 ]; then
+    echo "  [PASS] gpu_mod0_err (exit=$mrc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_mod0_err: expected exit 75, got $mrc"
+    cat "$gdir/mod0.log"
     FAIL=$((FAIL + 1))
   fi
 fi

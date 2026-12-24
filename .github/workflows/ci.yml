@@ -46,10 +46,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Install LLVM, lld, and QEMU RISC-V user-mode
+      - name: Install LLVM, lld, MLIR, Vulkan (lavapipe), and QEMU RISC-V user-mode
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm lld qemu-user
+          sudo apt-get install -y llvm lld qemu-user mesa-vulkan-drivers mlir-18-tools || sudo apt-get install -y llvm lld qemu-user mesa-vulkan-drivers mlir-tools
+          if ! command -v mlir-opt >/dev/null 2>&1 && command -v mlir-opt-18 >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v mlir-opt-18)" /usr/local/bin/mlir-opt
+          fi
+          if ! command -v mlir-translate >/dev/null 2>&1 && command -v mlir-translate-18 >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v mlir-translate-18)" /usr/local/bin/mlir-translate
+          fi
       - name: Verify LLVM IR & cross-compile Linux/RISC-V/Windows no_std targets
         run: |
           LLVM_BIN=/usr/bin make verify-ir
@@ -66,6 +72,7 @@ jobs:
           for s in test_dropin.sh test_all_gaps.sh test_wave3.sh test_final_gaps.sh test_hardening.sh test_corpus117.sh test_stability.sh test_liveness_oom.sh test_smt.sh verify.sh; do
             LLVM_BIN=/usr/bin IRONTLA_BIN=./build/irontla-x86_64-linux bash "./tests/$s" --bin ./build/irontla-x86_64-linux
           done
+          IRONTLA_BIN=./build/irontla-x86_64-linux bash tests/test_gpu_corpus.sh
       - name: Run riscv64-linux-gc binary under qemu-riscv64
         run: |
           qemu-riscv64 ./build/irontla-riscv64-linux-gc -h || true
@@ -136,4 +143,10 @@ jobs:
           '@ | Set-Content -Path build/WinDL.cfg -NoNewline
           ./build/irontla.exe -config build/WinDL.cfg build/WinInv.tla
           if ($LASTEXITCODE -ne 11) { throw "Expected exit 11, got $LASTEXITCODE" }
+      - name: Run Windows test suites (corpus117, stability, hardening, smt)
+        shell: bash
+        run: |
+          for s in test_corpus117.sh test_stability.sh test_hardening.sh test_smt.sh; do
+            IRONTLA_BIN=./build/irontla.exe bash "./tests/$s" --bin ./build/irontla.exe
+          done
           $global:LASTEXITCODE = 0
