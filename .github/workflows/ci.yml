@@ -143,10 +143,10 @@ jobs:
           '@ | Set-Content -Path build/WinDL.cfg -NoNewline
           ./build/irontla.exe -config build/WinDL.cfg build/WinInv.tla
           if ($LASTEXITCODE -ne 11) { throw "Expected exit 11, got $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
       - name: Run Windows test suites (corpus117, stability, hardening, smt)
         shell: bash
         run: |
           for s in test_corpus117.sh test_stability.sh test_hardening.sh test_smt.sh; do
             IRONTLA_BIN=./build/irontla.exe bash "./tests/$s" --bin ./build/irontla.exe
           done
-          $global:LASTEXITCODE = 0
