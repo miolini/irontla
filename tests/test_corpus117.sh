@@ -1733,7 +1733,154 @@ GEOF
     cat "$gdir/mod0.log"
     FAIL=$((FAIL + 1))
   fi
+
+  cat > "$gdir/GpuRace.tla" <<'GEOF'
+---- MODULE GpuRace ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' = (x + 1) % 4
+Inv == x < 4
+====
+GEOF
+  cat > "$gdir/GpuRace.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  race_pids=""
+  race_ok=1
+  for ri in 1 2 3 4; do
+    "$BIN" --gpu -workers 1 -config "$gdir/GpuRace.cfg" "$gdir/GpuRace.tla" > "$gdir/race_$ri.log" 2>&1 &
+    race_pids="$race_pids $!"
+  done
+  for rp in $race_pids; do
+    wait "$rp" || race_ok=0
+  done
+  if [ "$race_ok" -eq 1 ]; then
+    echo "  [PASS] gpu_concurrent_4way (exit=0)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_concurrent_4way"
+    cat "$gdir"/race_*.log
+    FAIL=$((FAIL + 1))
+  fi
 fi
+
+# v1.4.0 regressions
+run_case "manyan_009_box_sf" 75 '
+---- MODULE MBoxSf ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Prop == []SF_x(x'\'' = (x + 1) % 3)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_015_leadsto_prime_rhs" 75 '
+---- MODULE MLtPrime ----
+VARIABLE x
+Init == x \in BOOLEAN
+Next == x'\'' \in BOOLEAN
+Spec == Init /\ [][Next]_x
+OpU(P(_)) == P(1) /\ FALSE
+L(p) == x
+Prop == OpU(L) ~> []<><<x'\'' # x>>_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tla_rs_008_sf_subscript_err" 75 '
+---- MODULE MSfSubErr ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Prop == SF_(<<10, 20>>[x + 3])(FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlx_030_unused_overflow_lit" 75 '
+---- MODULE MLitOvf ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Big == 2147483648
+Inv == FALSE
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "manyan_038_const_expr_conj_prop" 13 '
+---- MODULE MConstConj ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Prop == 1 < 1 /\ [](x >= 0)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "everystate_002_true_leadsto_box_lt" 0 '
+---- MODULE MTrueLt ----
+EXTENDS Integers, Sequences
+VARIABLES x, b
+Init == x = 0 /\ b = FALSE
+Next == x'\'' = (x + 1) % 3 /\ b'\'' = FALSE
+Spec == Init /\ [][Next]_<<x, b>>
+Prop == TRUE ~> ([]b ~> (Head(<<>>) = x))
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tla_rs_011_box_imp_dia_err" 75 '
+---- MODULE MBoxImpDiaErr ----
+EXTENDS Integers, Sequences
+VARIABLES x, b
+Init == x = 0 /\ b = FALSE
+Next == x'\'' = (x + 1) % 3 /\ b'\'' = FALSE
+Spec == Init /\ [][Next]_<<x, b>>
+Prop == [](b => <>(<<TRUE>>[x + 2] = TRUE))
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "ttla_005_dia_lt_false_before_inv" 75 '
+---- MODULE MDiaLtErr ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x \in {0, 10}
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Inv == x # 1
+P == <<1>>[x] = 1
+Prop == <>(P ~> FALSE)
+====' 'SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Prop'
+
+run_case "tla_rs_006_if_else_dia_err" 75 '
+---- MODULE MIfElseDiaErr ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Prop == IF x = 0 THEN <>(x = 2) ELSE <>(<<TRUE>>[x] = TRUE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlc_016_instance_functions" 150 '
+---- MODULE MInstFn ----
+EXTENDS Naturals
+F == INSTANCE Functions
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (IF F!IsInjective([b \in {TRUE, FALSE} |-> FALSE]) THEN <<1>> ELSE <<2>>)[1]
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
 
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."

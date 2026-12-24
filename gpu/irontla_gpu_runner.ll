@@ -176,6 +176,22 @@ declare void @gf_print_smt_log(i32, ptr, double, ptr)
 declare void @gf_print_labeled_path(ptr, ptr)
 declare void @gf_fmt_s_s(ptr, i64, ptr, ptr)
 declare void @gf_fmt_cache_hex(ptr, i64, ptr, i64, ptr)
+declare void @gf_fmt_cache_hex_nonce(ptr, i64, ptr, i64, i64, ptr)
+@g_gpu_tmp_seq = internal global i64 0, align 8
+
+define internal i64 @gr_next_nonce(ptr %salt_ptr) {
+entry:
+  %us = call i64 @g_time_us()
+  %seq = atomicrmw add ptr @g_gpu_tmp_seq, i64 1 monotonic, align 8
+  %pi = ptrtoint ptr %salt_ptr to i64
+  %h0 = xor i64 %us, -3750763034362895579
+  %h1 = mul i64 %h0, 1099511628211
+  %h2 = xor i64 %h1, %seq
+  %h3 = mul i64 %h2, 1099511628211
+  %h4 = xor i64 %h3, %pi
+  %h5 = mul i64 %h4, 1099511628211
+  ret i64 %h5
+}
 declare void @gf_fprint_cas_z(ptr, i32, i32)
 declare void @gf_fmt_cmd_spv1(ptr, i64, ptr, ptr, ptr)
 declare void @gf_fmt_cmd_spv2(ptr, i64, ptr, ptr, ptr)
@@ -874,11 +890,12 @@ compile:
   %m2   = alloca [512 x i8], align 1
   %tmp  = alloca [512 x i8], align 1
   %cmd  = alloca [2048 x i8], align 1
+  %spv_nonce = call i64 @gr_next_nonce(ptr %m1)
   call ptr @find_tool(ptr @.s_mlir_opt, ptr %mopt, i64 256)
   call ptr @find_tool(ptr @.s_mlir_tr, ptr %mtr, i64 256)
-  call void @gf_fmt_cache_hex(ptr %m1, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_spv_m1)
-  call void @gf_fmt_cache_hex(ptr %m2, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_spv_m2)
-  call void @gf_fmt_cache_hex(ptr %tmp, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_spv_tmp)
+  call void @gf_fmt_cache_hex_nonce(ptr %m1, i64 512, ptr %cdir, i64 %hash, i64 %spv_nonce, ptr @.s_ext_spv_m1)
+  call void @gf_fmt_cache_hex_nonce(ptr %m2, i64 512, ptr %cdir, i64 %hash, i64 %spv_nonce, ptr @.s_ext_spv_m2)
+  call void @gf_fmt_cache_hex_nonce(ptr %tmp, i64 512, ptr %cdir, i64 %hash, i64 %spv_nonce, ptr @.s_ext_spv_tmp)
   call void @gf_fmt_cmd_spv1(ptr %cmd, i64 2048, ptr %mlir_path, ptr %mopt, ptr %m1)
   %r1 = call i32 @g_system(ptr %cmd)
   %ok1 = icmp eq i32 %r1, 0
@@ -896,10 +913,14 @@ fin:
   call i32 @g_rename(ptr %tmp, ptr %spv_path)
   call i32 @g_unlink(ptr %m1)
   call i32 @g_unlink(ptr %m2)
+  call i32 @g_unlink(ptr %tmp)
   br label %ret_ok
 ret_ok:
   ret i32 0
 fail:
+  call i32 @g_unlink(ptr %m1)
+  call i32 @g_unlink(ptr %m2)
+  call i32 @g_unlink(ptr %tmp)
   call void @err_msg(ptr @.s_err_spv)
   ret i32 -1
 }
@@ -936,11 +957,12 @@ entry:
   %r2   = alloca [512 x i8], align 1
   %outs = alloca [512 x i8], align 1
   %cmd  = alloca [2048 x i8], align 1
+  %roc_nonce = call i64 @gr_next_nonce(ptr %r1)
   call ptr @find_tool(ptr @.s_mlir_opt, ptr %mopt, i64 256)
   call ptr @find_tool(ptr @.s_mlir_tr, ptr %mtr, i64 256)
   call ptr @find_tool(ptr @.s_llc, ptr %llc, i64 256)
-  call void @gf_fmt_cache_hex(ptr %r1, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_roc_m1)
-  call void @gf_fmt_cache_hex(ptr %r2, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_roc_m2)
+  call void @gf_fmt_cache_hex_nonce(ptr %r1, i64 512, ptr %cdir, i64 %hash, i64 %roc_nonce, ptr @.s_ext_roc_m1)
+  call void @gf_fmt_cache_hex_nonce(ptr %r2, i64 512, ptr %cdir, i64 %hash, i64 %roc_nonce, ptr @.s_ext_roc_m2)
   call void @gf_fmt_cache_hex(ptr %outs, i64 512, ptr %cdir, i64 %hash, ptr @.s_ext_roc_s)
   call void @gf_fmt_cmd_roc1(ptr %cmd, i64 2048, ptr %mlir_path, ptr %mopt, ptr %r1)
   %c1 = call i32 @g_system(ptr %cmd)
@@ -1597,7 +1619,8 @@ save_vkc3:
   br i1 %ok_s2, label %save_vkc4, label %save_vkc_free
 save_vkc4:
   %vkc_tmp = alloca [512 x i8], align 1
-  call void @gf_fmt_cache_hex(ptr %vkc_tmp, i64 512, ptr %vkc_cdir, i64 %hash, ptr @.s_ext_vkc_tmp)
+  %vkc_nonce = call i64 @gr_next_nonce(ptr %vkc_tmp)
+  call void @gf_fmt_cache_hex_nonce(ptr %vkc_tmp, i64 512, ptr %vkc_cdir, i64 %hash, i64 %vkc_nonce, ptr @.s_ext_vkc_tmp)
   %cf = call ptr @g_fopen(ptr %vkc_tmp, ptr @.s_wb)
   %cf_ok = icmp ne ptr %cf, null
   br i1 %cf_ok, label %save_vkc5, label %save_vkc_free

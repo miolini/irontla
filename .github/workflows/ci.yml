@@ -41,6 +41,7 @@ jobs:
           ./tests/test_stability.sh
           ./tests/test_liveness_oom.sh
           ./tests/verify.sh
+          bash ./tests/test_upstream_fixes.sh
 
   linux-x86_64-and-riscv64:
     runs-on: ubuntu-24.04
@@ -73,6 +74,7 @@ jobs:
             LLVM_BIN=/usr/bin IRONTLA_BIN=./build/irontla-x86_64-linux bash "./tests/$s" --bin ./build/irontla-x86_64-linux
           done
           IRONTLA_BIN=./build/irontla-x86_64-linux bash tests/test_gpu_corpus.sh
+          IRONTLA_BIN=./build/irontla-x86_64-linux bash tests/test_upstream_fixes.sh
       - name: Run riscv64-linux-gc binary under qemu-riscv64
         run: |
           qemu-riscv64 ./build/irontla-riscv64-linux-gc -h || true

@@ -140,6 +140,9 @@ declare i32  @sys_open(ptr, i32, i32)
 declare i64  @sys_write(i32, ptr, i64)
 declare i32  @sys_close(i32)
 declare i64  @sys_time_ms()
+declare i64  @sys_time_us()
+declare ptr  @sys_temp_dir(ptr, i64)
+declare i32  @sys_unlink(ptr)
 declare i32  @sys_fork()
 declare i32  @sys_wait4(i32, ptr)
 declare i64  @sys_execve(ptr, ptr, ptr)
@@ -271,8 +274,11 @@ fail:
 @.smt_gpu_runner = private unnamed_addr constant [27 x i8] c"./build/irontla-gpu-runner\00"
 @.smt_gpu_flag   = private unnamed_addr constant [6 x i8]  c"--smt\00"
 @.smt_gpu_mlir   = private unnamed_addr constant [19 x i8] c"gpu/smt_solve.mlir\00"
-@.smt_gpu_cnf    = private unnamed_addr constant [25 x i8] c"/tmp/irontla_smt_cnf.bin\00"
-@.smt_gpu_out    = private unnamed_addr constant [25 x i8] c"/tmp/irontla_smt_out.bin\00"
+@.smt_hex        = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
+@.smt_cnf_pfx    = private unnamed_addr constant [17 x i8] c"irontla_smt_cnf_\00"
+@.smt_out_pfx    = private unnamed_addr constant [17 x i8] c"irontla_smt_out_\00"
+@.smt_bin_ext    = private unnamed_addr constant [5 x i8]  c".bin\00"
+@g_smt_tmp_seq   = internal global i64 0, align 8
 
 ; =============================================================================
 ; PART 1: Pure no_std 2-Watched-Literal CDCL SAT Solver
@@ -3497,8 +3503,55 @@ fallback:
 ;   1  = GPU found & CPU-verified a complete SAT witness (loaded into cdcl->vals)
 ;  -1  = Level-0 unit propagation proved UNSAT
 ;   0  = No GPU witness in parallel budget -> fall through to CPU 1-UIP CDCL
+define internal void @smt_fmt_tmp_path(ptr %buf, ptr %pfx, i64 %plen) {
+entry:
+  %tdir = alloca [256 x i8], align 1
+  %td = call ptr @sys_temp_dir(ptr %tdir, i64 256)
+  %tdlen = call i64 @rt_strlen(ptr %td)
+  call ptr @rt_memcpy(ptr %buf, ptr %td, i64 %tdlen)
+  %slp = getelementptr inbounds i8, ptr %buf, i64 %tdlen
+  store i8 47, ptr %slp, align 1
+  %o1 = add i64 %tdlen, 1
+  %pp = getelementptr inbounds i8, ptr %buf, i64 %o1
+  call ptr @rt_memcpy(ptr %pp, ptr %pfx, i64 %plen)
+  %o2 = add i64 %o1, %plen
+  %us = call i64 @sys_time_us()
+  %seq = atomicrmw add ptr @g_smt_tmp_seq, i64 1 monotonic, align 8
+  %pi = ptrtoint ptr %buf to i64
+  %h0 = xor i64 %us, -3750763034362895579
+  %h1 = mul i64 %h0, 1099511628211
+  %h2 = xor i64 %h1, %seq
+  %h3 = mul i64 %h2, 1099511628211
+  %h4 = xor i64 %h3, %pi
+  %h = mul i64 %h4, 1099511628211
+  br label %hloop
+hloop:
+  %i = phi i64 [ 0, %entry ], [ %ni, %hloop ]
+  %sub = sub i64 15, %i
+  %sh = shl i64 %sub, 2
+  %nib0 = lshr i64 %h, %sh
+  %nib = and i64 %nib0, 15
+  %hp = getelementptr inbounds [17 x i8], ptr @.smt_hex, i64 0, i64 %nib
+  %hc = load i8, ptr %hp, align 1
+  %off = add i64 %o2, %i
+  %dp = getelementptr inbounds i8, ptr %buf, i64 %off
+  store i8 %hc, ptr %dp, align 1
+  %ni = add i64 %i, 1
+  %more = icmp slt i64 %ni, 16
+  br i1 %more, label %hloop, label %hdone
+hdone:
+  %o3 = add i64 %o2, 16
+  %ep = getelementptr inbounds i8, ptr %buf, i64 %o3
+  call ptr @rt_memcpy(ptr %ep, ptr @.smt_bin_ext, i64 5)
+  ret void
+}
+
 define internal i32 @smt_gpu_try_solve(ptr %s, ptr %arena) {
 entry:
+  %cnf_path = alloca [512 x i8], align 1
+  %out_path = alloca [512 x i8], align 1
+  call void @smt_fmt_tmp_path(ptr %cnf_path, ptr @.smt_cnf_pfx, i64 16)
+  call void @smt_fmt_tmp_path(ptr %out_path, ptr @.smt_out_pfx, i64 16)
   %p_u = getelementptr inbounds %Cdcl, ptr %s, i32 0, i32 21
   %u0 = load i32, ptr %p_u, align 4
   %is_bad = icmp ne i32 %u0, 0
@@ -3562,7 +3615,7 @@ fix_step:
   br label %fix_loop
 
 write_cnf:
-  %wr = call i64 @io_write_file(ptr @.smt_gpu_cnf, ptr %buf, i64 %tot_bytes)
+  %wr = call i64 @io_write_file(ptr %cnf_path, ptr %buf, i64 %tot_bytes)
   %wr_ok = icmp sge i64 %wr, 0
   br i1 %wr_ok, label %launch_gpu, label %ret_handoff
 
@@ -3577,8 +3630,8 @@ launch_gpu:
   store ptr @.smt_gpu_runner, ptr %a0, align 8
   store ptr @.smt_gpu_flag,   ptr %a1, align 8
   store ptr @.smt_gpu_mlir,   ptr %a2, align 8
-  store ptr @.smt_gpu_cnf,    ptr %a3, align 8
-  store ptr @.smt_gpu_out,    ptr %a4, align 8
+  store ptr %cnf_path,        ptr %a3, align 8
+  store ptr %out_path,        ptr %a4, align 8
   store ptr null,             ptr %a5, align 8
   call void @io_flush_all()
   %vk_av = call i32 @gpu_vk_available()
@@ -3618,7 +3671,7 @@ gpu_wt:
 read_out:
   %olen_p = alloca i64, align 8
   store i64 0, ptr %olen_p, align 8
-  %obuf = call ptr @io_read_file(ptr %arena, ptr @.smt_gpu_out, ptr %olen_p)
+  %obuf = call ptr @io_read_file(ptr %arena, ptr %out_path, ptr %olen_p)
   %has_o = icmp ne ptr %obuf, null
   br i1 %has_o, label %chk_sat, label %ret_handoff
 
@@ -3682,10 +3735,14 @@ cw_step:
   br label %cw_loop
 
 ret_sat:
+  call i32 @sys_unlink(ptr %cnf_path)
+  call i32 @sys_unlink(ptr %out_path)
   ret i32 1
 ret_unsat:
   ret i32 -1
 ret_handoff:
+  call i32 @sys_unlink(ptr %cnf_path)
+  call i32 @sys_unlink(ptr %out_path)
   ret i32 0
 }
 

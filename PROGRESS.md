@@ -1,6 +1,26 @@
 # IronTLA Progress
 
-Current version: `v1.3.1` (updated December 24, 2026).
+Current version: `v1.4.0` (updated December 24, 2026).
+
+## `v1.4.0` - Concurrent Temp-File Safety, GPU Model-Value Parity, Recursive Liveness Pre-Eval, and FuzzTLA Conformance (December 24, 2026)
+
+- **Temp-File & SPIR-V Cache Concurrency ([src/main.ll](file:///Users/mio/work/irontla/src/main.ll), [src/smt.ll](file:///Users/mio/work/irontla/src/smt.ll), [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll), [gpu/gpu_runtime.ll](file:///Users/mio/work/irontla/gpu/gpu_runtime.ll), [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll), [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll)):**
+  - Replaced shared `/tmp/` scratch paths with per-run `@sys_temp_dir` + 64-bit nonce paths across GPU MLIR/SPIR-V/VK cache staging, embedded runner extraction, SMT CNF/out files, AOT CPU compilation, and GPU daemon IPC, with unlink cleanup on exit/failure. Eliminates concurrent `--gpu` cache corruption (`SANY/sany-003-repro/Accounts.tla` and 6-way parallel cold-cache runs).
+- **GPU Mixed Model-Value Parity ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):**
+  - Unified `.cfg` model-value set constant encoding (`fold_c_set`) with hi-range model-value indices so mixed sets/scalars stay within GPU span bounds.
+  - Propagated `@g_gpu_last_range_is_enum` / `@g_gpu_last_const_is_enum` across `do_field`, `do_fapp`, `dfa_chk_btup`, `upd_id_c`, and `upd_rng` so hybrid GPU+CPU liveness decoding preserves model-value types in tuple/record states (`GpuMixedModel`, `GpuItemA`, `Chameneos`).
+- **Temporal & SANY/TLC Conformance ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll), [src/main.ll](file:///Users/mio/work/irontla/src/main.ll)):**
+  - Stopped unwrapping `[]SF_v(A)` to `SF_v(A)` in `chk_box_lt` (`manyan-009-v4`, `warpspec-013-v4`).
+  - Rejected `P ~> Q` when `Q` contains primes in `mode_leadsto` (`manyan-015-v11`, `manyan-015-v12`).
+  - Evaluated `SF_v(A)` subscript `v` via `@checker_init_env` + `@eval_expr` in `fair_pre_fb_eval_v` and `pf_pre_eval_v` while keeping `WF_v(FALSE)` lazy (`tla-rs-008-v7`, `tlx-029-v8`, `irontla-043-*`).
+  - Added `@checker_ast_has_big_int` / `@checker_check_int32_literals` to reject out-of-range 32-bit integer literals across all operators (`tlx-030-*`).
+  - Fixed `pre_prop_conj_cf` / `pre_prop_qdom_eval` to check constant-level `P ~> Q` LHS errors while skipping lazy `AST_SET_ENUM` quantifier domains (`tlx-012-v5`, `tlc-030-v7`, `tlc_030_prop_quant_dom_err`).
+  - Added `%allow_expr` control to `@checker_has_const_false_conj_d` (respecting `AST_FLAG_RES_CONST` from `LET` folding while avoiding premature short-circuit on expression conjuncts like `1 < 1 /\ [](x >= 0)`).
+  - Added `TRUE ~> (([]A) ~> B) -> ([]A) ~> B` unwrapping in `@checker_simplify_temporal` (`everystate-002-v5`) and recursive `@checker_sp512_eval_preds` with `/\` short-circuiting (`ttla-005-*`, `ttla-024-v4`, `ttla-027-v5`, `tla-rs-006-v8`, `tla-rs-011-v6`, `tlx-006-v5`, `manyan-030-v9`, `manyan_030_v2_safety_or_false`).
+  - Rejected unresolved `INSTANCE Functions` in `src/main.ll` without affecting `EXTENDS Functions` (`TLC/tlc-016`, `TLC/tlc-017`).
+- **CI & Regressions ([.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml), [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Wired `tests/test_upstream_fixes.sh` into Linux and macOS CI jobs and added 11 regression tests (including 4-way concurrent `--gpu`) to `tests/test_corpus117.sh`.
+- **Verification:** `make check-version`, `make verify-ir`, `make test-runtime` (PASS), `tests/test_corpus117.sh` (`159/159`), `tests/test_upstream_fixes.sh` (PASS), `make test-gpu-corpus` (`26/26` live `GPU==CPU`), `make all-targets` (all 8 targets), and FuzzTLA 1,404-test sweep (`1,356/1,404` including `tlc=255->iron=75`, `0` default-vs-CPU diffs, `0` `irontla/*` regressions).
 
 ## `v1.3.1` - Windows Demand-Paged VirtualAlloc + VEH for Multi-Worker BFS (December 24, 2026)
 

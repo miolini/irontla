@@ -8682,6 +8682,10 @@ declare i32  @sys_wait4(i32, ptr)
 declare i64  @sys_execve(ptr, ptr, ptr)
 declare ptr  @sys_get_envp()
 declare void @sys_exit(i32) noreturn
+declare ptr  @sys_temp_dir(ptr, i64)
+declare i64  @sys_time_us()
+declare i32  @sys_unlink(ptr)
+declare i32  @sys_rename(ptr, ptr)
 
 define void @aot_cpu_set_mode(i32 %mode) {
 entry:
@@ -8807,10 +8811,15 @@ entry:
 
 ; Format 64-bit hash as 16 lowercase hex chars into %dst
 @.s_lhex     = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
-@.s_tmp_pref = private unnamed_addr constant [19 x i8] c"/tmp/irontla_aot9_\00"
+@.s_ac_pfx   = private unnamed_addr constant [14 x i8] c"irontla_aot9_\00"
+@.s_ac_stgp  = private unnamed_addr constant [16 x i8] c"irontla_aot9_s_\00"
+@.s_ac_rtp   = private unnamed_addr constant [12 x i8] c"irontla_rt_\00"
+@.s_ac_tmp   = private unnamed_addr constant [6 x i8]  c".tmp.\00"
 @.s_fl_gexp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
 @.s_ext_ll   = private unnamed_addr constant [4 x i8]  c".ll\00"
+@.s_ext_o    = private unnamed_addr constant [3 x i8]  c".o\00"
 @.s_ext_bin  = private unnamed_addr constant [5 x i8]  c".bin\00"
+@g_ac_tmp_seq = internal global i64 0, align 8
 @.s_bin_sh   = private unnamed_addr constant [8 x i8]  c"/bin/sh\00"
 @.s_dash_c   = private unnamed_addr constant [3 x i8]  c"-c\00"
 @.s_fl_w     = private unnamed_addr constant [9 x i8]  c"-workers\00"
@@ -8831,15 +8840,52 @@ entry:
 @.s_fl_rcv   = private unnamed_addr constant [14 x i8] c"--recover-dir\00"
 
 ; Fast separate-compilation AOT pipeline: embedded aot_runtime.o (O3) + piped spec opt -O2 | llc -O2
-@.s_rt_pfx = private unnamed_addr constant [17 x i8] c"/tmp/irontla_rt_\00"
 @.s_rt_ext = private unnamed_addr constant [3 x i8]  c".o\00"
 @.s_rt_fb  = private unnamed_addr constant [20 x i8] c"build/aot_runtime.o\00"
 @.s_cmd1 = private unnamed_addr constant [65 x i8]  c"PATH=/opt/homebrew/opt/llvm/bin:$PATH opt -passes='default<O2>' \00"
 @.s_cmd2 = private unnamed_addr constant [102 x i8] c" | PATH=/opt/homebrew/opt/llvm/bin:$PATH llc -O2 -mcpu=native -filetype=obj -relocation-model=pic -o \00"
-@.s_cmd9 = private unnamed_addr constant [11 x i8]  c".o && { O=\00"
-@.s_cmd10= private unnamed_addr constant [7 x i8]   c".o; B=\00"
+@.s_cmd9 = private unnamed_addr constant [9 x i8]   c" && { O=\00"
+@.s_cmd10= private unnamed_addr constant [5 x i8]   c"; B=\00"
+@.s_cmd10t= private unnamed_addr constant [5 x i8]  c"; T=\00"
 @.s_cmd10b= private unnamed_addr constant [5 x i8]  c"; R=\00"
-@.s_cmd11= private unnamed_addr constant [242 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 \22$R\22 -o \22$B\22; else ld.lld -e _start \22$O\22 \22$R\22 -o \22$B\22 || clang -nostdlib -static -e _start \22$O\22 \22$R\22 -o \22$B\22 || ld -e _start \22$O\22 \22$R\22 -o \22$B\22; fi; } 2>/dev/null\00"
+@.s_cmd11= private unnamed_addr constant [278 x i8] c"; if [ \22$(uname -s)\22 = \22Darwin\22 ]; then clang -nostdlib -lSystem -e _start \22$O\22 \22$R\22 -o \22$T\22; else ld.lld -e _start \22$O\22 \22$R\22 -o \22$T\22 || clang -nostdlib -static -e _start \22$O\22 \22$R\22 -o \22$T\22 || ld -e _start \22$O\22 \22$R\22 -o \22$T\22; fi && mv -f \22$T\22 \22$B\22; rm -f \22$O\22 \22$T\22; } 2>/dev/null\00"
+
+define internal i64 @ac_next_nonce(ptr %salt_ptr) {
+entry:
+  %us = call i64 @sys_time_us()
+  %seq = atomicrmw add ptr @g_ac_tmp_seq, i64 1 monotonic, align 8
+  %pi = ptrtoint ptr %salt_ptr to i64
+  %h0 = xor i64 %us, -3750763034362895579
+  %h1 = mul i64 %h0, 1099511628211
+  %h2 = xor i64 %h1, %seq
+  %h3 = mul i64 %h2, 1099511628211
+  %h4 = xor i64 %h3, %pi
+  %h5 = mul i64 %h4, 1099511628211
+  ret i64 %h5
+}
+
+define internal i64 @ac_fmt_tmp_path(ptr %dst, ptr %pfx, i64 %plen, i64 %h, ptr %ext, i64 %elen) {
+entry:
+  %tdir = alloca [256 x i8], align 1
+  %td = call ptr @sys_temp_dir(ptr %tdir, i64 256)
+  %tdlen = call i64 @rt_strlen(ptr %td)
+  call ptr @rt_memcpy(ptr %dst, ptr %td, i64 %tdlen)
+  %slp = getelementptr inbounds i8, ptr %dst, i64 %tdlen
+  store i8 47, ptr %slp, align 1
+  %o1 = add i64 %tdlen, 1
+  %pp = getelementptr inbounds i8, ptr %dst, i64 %o1
+  call ptr @rt_memcpy(ptr %pp, ptr %pfx, i64 %plen)
+  %o2 = add i64 %o1, %plen
+  %hp = getelementptr inbounds i8, ptr %dst, i64 %o2
+  call void @ac_fmt_hex64(ptr %hp, i64 %h)
+  %o3 = add i64 %o2, 16
+  %ep = getelementptr inbounds i8, ptr %dst, i64 %o3
+  call ptr @rt_memcpy(ptr %ep, ptr %ext, i64 %elen)
+  %o4 = add i64 %o3, %elen
+  %np = getelementptr inbounds i8, ptr %dst, i64 %o4
+  store i8 0, ptr %np, align 1
+  ret i64 %o4
+}
 
 define internal i64 @ac_ensure_aot_rt(ptr %out_path) {
 entry:
@@ -8848,19 +8894,26 @@ entry:
   br i1 %has_rt, label %mk_path, label %use_fb
 mk_path:
   %rt_h = call i64 @ac_fnv1a_bytes(ptr @g_aot_rt_data, i64 %rt_len)
-  call ptr @rt_memcpy(ptr %out_path, ptr @.s_rt_pfx, i64 16)
-  %hp = getelementptr inbounds i8, ptr %out_path, i64 16
-  call void @ac_fmt_hex64(ptr %hp, i64 %rt_h)
-  %ep = getelementptr inbounds i8, ptr %out_path, i64 32
-  call ptr @rt_memcpy(ptr %ep, ptr @.s_rt_ext, i64 3)
+  %out_len = call i64 @ac_fmt_tmp_path(ptr %out_path, ptr @.s_ac_rtp, i64 11, i64 %rt_h, ptr @.s_rt_ext, i64 2)
   %cfd = call i32 @sys_open(ptr %out_path, i32 0, i32 0)
   %hit = icmp sge i32 %cfd, 0
   br i1 %hit, label %cache_hit, label %write_rt
 cache_hit:
   call i32 @sys_close(i32 %cfd)
-  ret i64 34
+  ret i64 %out_len
 write_rt:
-  %wfd = call i32 @sys_open(ptr %out_path, i32 1537, i32 420)
+  %tbuf = alloca [512 x i8], align 1
+  call ptr @rt_memcpy(ptr %tbuf, ptr %out_path, i64 %out_len)
+  %tp = getelementptr inbounds i8, ptr %tbuf, i64 %out_len
+  call ptr @rt_memcpy(ptr %tp, ptr @.s_ac_tmp, i64 5)
+  %nonce = call i64 @ac_next_nonce(ptr %tbuf)
+  %o4 = add i64 %out_len, 5
+  %hp2 = getelementptr inbounds i8, ptr %tbuf, i64 %o4
+  call void @ac_fmt_hex64(ptr %hp2, i64 %nonce)
+  %o5 = add i64 %o4, 16
+  %np2 = getelementptr inbounds i8, ptr %tbuf, i64 %o5
+  store i8 0, ptr %np2, align 1
+  %wfd = call i32 @sys_open(ptr %tbuf, i32 1537, i32 420)
   %wok = icmp sge i32 %wfd, 0
   br i1 %wok, label %wloop, label %use_fb
 wloop:
@@ -8878,7 +8931,22 @@ wcont:
   br label %wloop
 wdone:
   call i32 @sys_close(i32 %wfd)
-  ret i64 34
+  %full = icmp eq i64 %off, %rt_len
+  br i1 %full, label %do_ren, label %fail_unlk
+do_ren:
+  %rr = call i32 @sys_rename(ptr %tbuf, ptr %out_path)
+  %rok = icmp eq i32 %rr, 0
+  br i1 %rok, label %ret_ok, label %fail_unlk
+fail_unlk:
+  call i32 @sys_unlink(ptr %tbuf)
+  %rfd = call i32 @sys_open(ptr %out_path, i32 0, i32 0)
+  %rhit = icmp sge i32 %rfd, 0
+  br i1 %rhit, label %race_hit, label %use_fb
+race_hit:
+  call i32 @sys_close(i32 %rfd)
+  ret i64 %out_len
+ret_ok:
+  ret i64 %out_len
 use_fb:
   call ptr @rt_memcpy(ptr %out_path, ptr @.s_rt_fb, i64 20)
   ret i64 19
@@ -8963,25 +9031,16 @@ copy:
 ; Returns >= 0 (exact TLC exit code: 0, 11, 12) if AOT succeeded, or -1 to fall back to interpreter.
 define i32 @aot_cpu_run(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %sym_perms, i64 %num_perms, i32 %num_workers, i32 %check_deadlock, i64 %max_depth) {
 entry:
-  %tmp_ll = alloca [64 x i8], align 1
-  call ptr @rt_memcpy(ptr %tmp_ll, ptr @.s_tmp_pref, i64 17)
-  %tl_p = getelementptr inbounds [64 x i8], ptr %tmp_ll, i64 0, i64 17
-  ; Use temporary path "/tmp/irontla_aot_stage.ll"
-  store i8 115, ptr %tl_p, align 1 ; 's'
-  %tl1 = getelementptr inbounds i8, ptr %tl_p, i64 1
-  store i8 46, ptr %tl1, align 1   ; '.'
-  %tl2 = getelementptr inbounds i8, ptr %tl_p, i64 2
-  store i8 108, ptr %tl2, align 1  ; 'l'
-  %tl3 = getelementptr inbounds i8, ptr %tl_p, i64 3
-  store i8 108, ptr %tl3, align 1  ; 'l'
-  %tl4 = getelementptr inbounds i8, ptr %tl_p, i64 4
-  store i8 0, ptr %tl4, align 1
+  %tmp_ll = alloca [512 x i8], align 1
+  %stg_nonce = call i64 @ac_next_nonce(ptr %tmp_ll)
+  %tmp_ll_len = call i64 @ac_fmt_tmp_path(ptr %tmp_ll, ptr @.s_ac_stgp, i64 15, i64 %stg_nonce, ptr @.s_ext_ll, i64 3)
 
   %erc = call i32 @aot_cpu_emit_ll(ptr %perm_arena, ptr %mod, ptr %cfg, ptr %init_list, ptr %next_node, ptr %sym_perms, i64 %num_perms, ptr %tmp_ll)
   %eok = icmp eq i32 %erc, 0
   br i1 %eok, label %hash_ll, label %ret_fb
 
 ret_fb:
+  call i32 @sys_unlink(ptr %tmp_ll)
   ret i32 -1
 
 hash_ll:
@@ -9009,18 +9068,9 @@ rh_mix:
 rh_done:
   call i32 @sys_close(i32 %fd)
 
-  ; Build base path "/tmp/irontla_aot_<16hex>" and bin path "<base>.bin"
-  %base = alloca [64 x i8], align 1
-  %binp = alloca [64 x i8], align 1
-  call ptr @rt_memcpy(ptr %base, ptr @.s_tmp_pref, i64 17)
-  %bh = getelementptr inbounds [64 x i8], ptr %base, i64 0, i64 17
-  call void @ac_fmt_hex64(ptr %bh, i64 %h)
-  %bend = getelementptr inbounds [64 x i8], ptr %base, i64 0, i64 33
-  store i8 0, ptr %bend, align 1
-
-  call ptr @rt_memcpy(ptr %binp, ptr %base, i64 33)
-  %bext = getelementptr inbounds [64 x i8], ptr %binp, i64 0, i64 33
-  call ptr @rt_memcpy(ptr %bext, ptr @.s_ext_bin, i64 5)
+  ; Build "<tdir>/irontla_aot9_<16hex>.bin"
+  %binp = alloca [512 x i8], align 1
+  %binp_len = call i64 @ac_fmt_tmp_path(ptr %binp, ptr @.s_ac_pfx, i64 13, i64 %h, ptr @.s_ext_bin, i64 4)
 
   ; Check cache hit: can we open binp O_RDONLY?
   %cfd = call i32 @sys_open(ptr %binp, i32 0, i32 0)
@@ -9029,26 +9079,42 @@ rh_done:
 
 cache_hit:
   call i32 @sys_close(i32 %cfd)
+  call i32 @sys_unlink(ptr %tmp_ll)
   br label %run_bin
 
 do_compile:
-  ; Extract embedded aot_runtime.o to /tmp/irontla_rt_<hash>.o (cached across runs)
-  %rt_path = alloca [64 x i8], align 1
+  ; Extract embedded aot_runtime.o to <tdir>/irontla_rt_<hash>.o (cached across runs)
+  %rt_path = alloca [512 x i8], align 1
   %rt_plen = call i64 @ac_ensure_aot_rt(ptr %rt_path)
+  %objp = alloca [512 x i8], align 1
+  %tmp_binp = alloca [512 x i8], align 1
+  %cmp_nonce = call i64 @ac_next_nonce(ptr %objp)
+  %objp_len = call i64 @ac_fmt_tmp_path(ptr %objp, ptr @.s_ac_pfx, i64 13, i64 %cmp_nonce, ptr @.s_ext_o, i64 2)
+  call ptr @rt_memcpy(ptr %tmp_binp, ptr %binp, i64 %binp_len)
+  %tb_tp = getelementptr inbounds i8, ptr %tmp_binp, i64 %binp_len
+  call ptr @rt_memcpy(ptr %tb_tp, ptr @.s_ac_tmp, i64 5)
+  %tb_o2 = add i64 %binp_len, 5
+  %tb_hp = getelementptr inbounds i8, ptr %tmp_binp, i64 %tb_o2
+  call void @ac_fmt_hex64(ptr %tb_hp, i64 %cmp_nonce)
+  %tb_o3 = add i64 %tb_o2, 16
+  %tb_np = getelementptr inbounds i8, ptr %tmp_binp, i64 %tb_o3
+  store i8 0, ptr %tb_np, align 1
   ; Build shell compile command in %Buf
   %cbuf = alloca %Buf, align 8
   call i32 @buf_init(ptr %cbuf, i64 1024)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd1, i64 64)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %tmp_ll, i64 21)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %tmp_ll, i64 %tmp_ll_len)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd2, i64 101)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd9, i64 10)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %base, i64 33)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 6)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr %binp, i64 37)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %objp, i64 %objp_len)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd9, i64 8)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %objp, i64 %objp_len)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10, i64 4)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %binp, i64 %binp_len)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10t, i64 4)
+  call i32 @buf_push_bytes(ptr %cbuf, ptr %tmp_binp, i64 %tb_o3)
   call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd10b, i64 4)
   call i32 @buf_push_bytes(ptr %cbuf, ptr %rt_path, i64 %rt_plen)
-  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 242) ; includes NUL
+  call i32 @buf_push_bytes(ptr %cbuf, ptr @.s_cmd11, i64 278) ; includes NUL
 
   %cmd_p = load ptr, ptr %cbuf, align 8
   %envp = call ptr @sys_get_envp()
@@ -9074,6 +9140,7 @@ c_wait:
   %cstat = alloca i32, align 4
   call i32 @sys_wait4(i32 %cpid, ptr %cstat)
   call void @buf_free(ptr %cbuf)
+  call i32 @sys_unlink(ptr %tmp_ll)
   %cs = load i32, ptr %cstat, align 4
   %c_ok = icmp eq i32 %cs, 0
   br i1 %c_ok, label %run_bin, label %ret_fb

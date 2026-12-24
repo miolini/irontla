@@ -71,6 +71,9 @@ declare i32  @sys_ncpu()
 declare i64  @sys_total_ram()
 declare i64  @sys_free_disk(ptr)
 declare i64  @sys_time_ms()
+declare i64  @sys_time_us()
+declare ptr  @sys_temp_dir(ptr, i64)
+declare i32  @sys_unlink(ptr)
 declare void @io_write_cstr(i32, ptr)
 declare void @io_write_i64(i32, i64)
 declare void @io_flush_all()
@@ -210,7 +213,11 @@ declare i64  @str_to_i64(ptr, i64, ptr)
 @g_gpu_mlir   = internal global ptr null, align 8
 
 @.fl_gpu_exp  = private unnamed_addr constant [13 x i8] c"--gpu-expand\00"
-@.sp_gpu_ipc  = private unnamed_addr constant [25 x i8] c"/tmp/irontla_gpu_ipc.bin\00"
+@.s_gpu_ipcp  = private unnamed_addr constant [17 x i8] c"irontla_gpu_ipc_\00"
+@.s_gpu_ipce  = private unnamed_addr constant [5 x i8]  c".bin\00"
+@.s_gpu_ipch  = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
+@g_gpu_ipc_path = internal global [512 x i8] zeroinitializer, align 1
+@g_gpu_ipc_seq  = internal global i64 0, align 8
 @.s_gpu_run1  = private unnamed_addr constant [27 x i8] c"./build/irontla-gpu-runner\00"
 @.s_gpu_run2  = private unnamed_addr constant [19 x i8] c"irontla-gpu-runner\00"
 @.s_gpu_ed    = private unnamed_addr constant [16 x i8] c"--expand-daemon\00"
@@ -5715,7 +5722,42 @@ chk_already:
   %already = icmp ne ptr %cur_ipc, null
   br i1 %already, label %ret_end, label %open_ipc
 open_ipc:
-  %fd = call i32 @sys_open(ptr @.sp_gpu_ipc, i32 1538, i32 420)
+  %tdir_i = alloca [256 x i8], align 1
+  %td_i = call ptr @sys_temp_dir(ptr %tdir_i, i64 256)
+  %tdlen_i = call i64 @rt_strlen(ptr %td_i)
+  call ptr @rt_memcpy(ptr @g_gpu_ipc_path, ptr %td_i, i64 %tdlen_i)
+  %slp_i = getelementptr inbounds [512 x i8], ptr @g_gpu_ipc_path, i64 0, i64 %tdlen_i
+  store i8 47, ptr %slp_i, align 1
+  %o1_i = add i64 %tdlen_i, 1
+  %pp_i = getelementptr inbounds [512 x i8], ptr @g_gpu_ipc_path, i64 0, i64 %o1_i
+  call ptr @rt_memcpy(ptr %pp_i, ptr @.s_gpu_ipcp, i64 16)
+  %o2_i = add i64 %o1_i, 16
+  %us_i = call i64 @sys_time_us()
+  %seq_i = atomicrmw add ptr @g_gpu_ipc_seq, i64 1 monotonic, align 8
+  %h0_i = xor i64 %us_i, -3750763034362895579
+  %h1_i = mul i64 %h0_i, 1099511628211
+  %h2_i = xor i64 %h1_i, %seq_i
+  %h_i = mul i64 %h2_i, 1099511628211
+  br label %ipc_hloop
+ipc_hloop:
+  %ih = phi i64 [ 0, %open_ipc ], [ %nih, %ipc_hloop ]
+  %isub = sub i64 15, %ih
+  %ish = shl i64 %isub, 2
+  %in0 = lshr i64 %h_i, %ish
+  %inb = and i64 %in0, 15
+  %ihp = getelementptr inbounds [17 x i8], ptr @.s_gpu_ipch, i64 0, i64 %inb
+  %ihc = load i8, ptr %ihp, align 1
+  %ioff = add i64 %o2_i, %ih
+  %idp = getelementptr inbounds [512 x i8], ptr @g_gpu_ipc_path, i64 0, i64 %ioff
+  store i8 %ihc, ptr %idp, align 1
+  %nih = add i64 %ih, 1
+  %imore = icmp slt i64 %nih, 16
+  br i1 %imore, label %ipc_hloop, label %ipc_hdone
+ipc_hdone:
+  %o3_i = add i64 %o2_i, 16
+  %iep = getelementptr inbounds [512 x i8], ptr @g_gpu_ipc_path, i64 0, i64 %o3_i
+  call ptr @rt_memcpy(ptr %iep, ptr @.s_gpu_ipce, i64 5)
+  %fd = call i32 @sys_open(ptr @g_gpu_ipc_path, i32 1538, i32 420)
   %fbad = icmp slt i32 %fd, 0
   br i1 %fbad, label %ret_end, label %tr_ipc
 tr_ipc:
@@ -5743,7 +5785,7 @@ do_exec:
   store ptr @.s_gpu_run1, ptr %av0, align 8
   store ptr @.s_gpu_ed, ptr %av1, align 8
   store ptr %mlir_path, ptr %av2, align 8
-  store ptr @.sp_gpu_ipc, ptr %av3, align 8
+  store ptr @g_gpu_ipc_path, ptr %av3, align 8
   store ptr null, ptr %av4, align 8
   %envp = call ptr @sys_get_envp()
   call i64 @sys_execve(ptr @.s_gpu_run1, ptr %av, ptr %envp)
@@ -5804,6 +5846,7 @@ fail_unmap:
 fail_close:
   call i32 @sys_ftruncate(i32 %fd, i64 0)
   call i32 @sys_close(i32 %fd)
+  call i32 @sys_unlink(ptr @g_gpu_ipc_path)
   br label %ret_end
 ret_end:
   ret void
@@ -5832,6 +5875,7 @@ do_cl:
 cl_fd:
   call i32 @sys_ftruncate(i32 %fd, i64 0)
   call i32 @sys_close(i32 %fd)
+  call i32 @sys_unlink(ptr @g_gpu_ipc_path)
   br label %clr_g
 clr_g:
   store ptr null, ptr @g_gpu_ipc, align 8

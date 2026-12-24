@@ -1073,6 +1073,20 @@ entry:
   ret void
 }
 
+define void @gf_fmt_cache_hex_nonce(ptr %out, i64 %cap, ptr %dir, i64 %hash, i64 %nonce, ptr %ext) {
+entry:
+  %gs = alloca %GStr, align 8
+  call void @gs_init(ptr %gs, ptr %out, i64 %cap)
+  call void @gs_cstr(ptr %gs, ptr %dir)
+  call void @gs_ch(ptr %gs, i8 47)
+  call void @gs_hex16(ptr %gs, i64 %hash)
+  call void @gs_ch(ptr %gs, i8 95)
+  call void @gs_hex16(ptr %gs, i64 %nonce)
+  call void @gs_cstr(ptr %gs, ptr %ext)
+  call void @gs_end(ptr %gs)
+  ret void
+}
+
 @.gr_cz1 = private unnamed_addr constant [14 x i8] c"      %cas_z_\00"
 @.gr_cz2 = private unnamed_addr constant [27 x i8] c" = spirv.Constant 0 : i32\0A\00"
 @.gr_cza = private unnamed_addr constant [10 x i8] c", %cas_z_\00"
