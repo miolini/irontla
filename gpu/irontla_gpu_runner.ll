@@ -296,8 +296,9 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_mlir_tr       = private unnamed_addr constant [15 x i8] c"mlir-translate\00"
 @.s_llc           = private unnamed_addr constant [4 x i8]  c"llc\00"
 @.s_spirv_mod     = private unnamed_addr constant [13 x i8] c"spirv.module\00"
-@.s_spv_umin      = private unnamed_addr constant [58 x i8] c"spirv.AtomicUMin <Device> <AcquireRelease|UniformMemory> \00"
+@.s_spv_umin      = private unnamed_addr constant [18 x i8] c"spirv.AtomicUMin \00"
 @.s_spv_cas       = private unnamed_addr constant [93 x i8] c"spirv.AtomicCompareExchange <Device> <AcquireRelease|UniformMemory> <Acquire|UniformMemory> \00"
+@.s_spv_cas_q     = private unnamed_addr constant [93 x i8] c"spirv.AtomicCompareExchange \22Device\22 \22AcquireRelease|UniformMemory\22 \22Acquire|UniformMemory\22 \00"
 @.s_spv_ptr       = private unnamed_addr constant [14 x i8] c" : !spirv.ptr\00"
 @.s_spv_cz_fmt    = private unnamed_addr constant [43 x i8] c"      %%cas_z_%d = spirv.Constant 0 : i32\0A\00"
 @.s_spv_cz_arg    = private unnamed_addr constant [13 x i8] c", %%cas_z_%d\00"
@@ -747,7 +748,14 @@ rw_ls_chk:
 rw_ls_back:
   br label %rw_ls_l
 rw_ls_done:
-  %rw_after = getelementptr inbounds i8, ptr %rw_pos, i64 57
+  %rw_attr = getelementptr inbounds i8, ptr %rw_pos, i64 17
+  %rw_ac = load i8, ptr %rw_attr, align 1
+  %rw_is_q = icmp eq i8 %rw_ac, 34
+  %rw_cas_str = select i1 %rw_is_q, ptr @.s_spv_cas_q, ptr @.s_spv_cas
+  %rw_after = call ptr @g_strchr(ptr %rw_attr, i32 37)
+  %rw_aok = icmp ne ptr %rw_after, null
+  br i1 %rw_aok, label %rw_find_col, label %rw_tail
+rw_find_col:
   %rw_col = call ptr @g_strstr(ptr %rw_after, ptr @.s_spv_ptr)
   %rw_cok = icmp ne ptr %rw_col, null
   br i1 %rw_cok, label %rw_hit, label %rw_tail
@@ -764,7 +772,7 @@ rw_hit:
   call i64 @g_fwrite(ptr %rw_cur, i64 1, i64 %pre_len, ptr %f)
   call void @gf_fprint_cas_z(ptr %f, i32 %rw_id, i32 0)
   call i64 @g_fwrite(ptr %ls_p, i64 1, i64 %ind_len, ptr %f)
-  call i64 @g_fwrite(ptr @.s_spv_cas, i64 1, i64 92, ptr %f)
+  call i64 @g_fwrite(ptr %rw_cas_str, i64 1, i64 92, ptr %f)
   call i64 @g_fwrite(ptr %rw_after, i64 1, i64 %arg_len, ptr %f)
   call void @gf_fprint_cas_z(ptr %f, i32 %rw_id, i32 1)
   %rw_next = getelementptr inbounds i8, ptr %rw_col, i64 0

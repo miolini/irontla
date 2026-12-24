@@ -1,6 +1,12 @@
 # IronTLA Progress
 
-Current version: `v1.4.1` (updated December 24, 2026).
+Current version: `v1.4.2` (updated December 24, 2026).
+
+## `v1.4.2` - MLIR-Version-Independent SPIR-V CAS Rewriter for `dedup=1` GPU Hashing (December 24, 2026)
+
+- **GPU SPIR-V CAS Rewriter ([gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll)):**
+  - Updated `@extract_spirv_module` (`rw_ls_done` / `rw_find_col` / `rw_hit`) to match `"spirv.AtomicUMin "` and scan to the SSA operand list (`'%'`) instead of hardcoding a 57-byte MLIR 20/21 attribute string, and selected quoted vs angle-bracketed `spirv.AtomicCompareExchange` syntax based on the input dialect format. Fixes `dedup=1` GPU hash deduplication under MLIR 18 + Vulkan `llvmpipe` (`GpuSetMapFull`: `7` distinct states instead of `13`).
+- **Verification:** Cold-cache `make test-runtime`, `tests/test_upstream_fixes.sh`, `make test-gpu-corpus` (`26/26`), `tests/test_corpus117.sh` (`159/159`), `tests/verify.sh` (`12/12`), `make all-targets`, and `make check-version` all pass.
 
 ## `v1.4.1` - Cross-Platform CI Fixes for Windows AOT Fallback, macOS Non-GPU Runner, and Linux GPU MCInnerFIFO (December 24, 2026)
 
