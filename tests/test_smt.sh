@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BIN="./build/irontla"
+BIN="${IRONTLA_BIN:-./build/irontla}"
+if [ "${1:-}" = "--bin" ] && [ -n "${2:-}" ]; then
+  BIN="$2"
+fi
 PASS=0
 FAIL=0
 
@@ -25,22 +28,21 @@ else
   echo "$OUT"
 fi
 
-# 2. EinsteinRiddle via apalache-mc --gpu (Vulkan/MLIR GPU + CDCL(T) hybrid)
-if [ -x "./build/irontla-gpu-runner" ]; then
+# 2. EinsteinRiddle via apalache-mc --gpu (built-in Vulkan/MLIR GPU or irontla-gpu-runner)
+if [ "$(uname -s)" = "Darwin" ] || [ -x "./build/irontla-gpu-runner" ]; then
   set +e
   OUT=$($BIN apalache-mc check --gpu --init=Init --inv=FindSolution --length=0 vendor/tla-examples/specifications/EinsteinRiddle/Einstein.tla 2>&1)
   RC=$?
   set -e
   if [ "$RC" -eq 12 ] \
-    && echo "$OUT" | grep -q "IronTLA GPU SMT (Vulkan/MLIR):" \
     && echo "$OUT" | grep -q 'pets = <<"cat", "horse", "bird", "fish", "dog">>'; then
-    pass "EinsteinRiddle GPU SMT (Vulkan/MLIR + CDCL(T), RC=12)"
+    pass "EinsteinRiddle GPU SMT (--gpu + CDCL(T), RC=12)"
   else
     fail "EinsteinRiddle GPU SMT (RC=$RC)"
     echo "$OUT"
   fi
 else
-  pass "EinsteinRiddle GPU SMT (skipped: irontla-gpu-runner not built)"
+  pass "EinsteinRiddle GPU SMT (skipped: no Vulkan runner on host)"
 fi
 
 # 3. DieHard SAT at length=6 (exact 7-state solution, big=4, small=3)

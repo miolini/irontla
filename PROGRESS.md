@@ -1,6 +1,20 @@
 # IronTLA Progress
 
-Current version: `v1.2.0` (updated December 24, 2026).
+Current version: `v1.2.1` (updated December 24, 2026).
+
+## `v1.2.1` - GPU CHOOSE Trap, In-Process GPU SMT, Tableau Lasso Traces, CI Portability, and FuzzTLA Parity (December 24, 2026)
+
+- **GPU Runtime Error Handling & In-Process GPU SMT ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll), [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll), [src/smt.ll](file:///Users/mio/work/irontla/src/smt.ll), [tests/test_smt.sh](file:///Users/mio/work/irontla/tests/test_smt.sh)):**
+  - Tracked `%chfnd` in `k_choose` inside [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll) and emitted `memref.atomic_rmw maxs 75` into `ctrl[7]` when no `CHOOSE` witness exists, with error code `75` reporting in [gpu/irontla_gpu_runner.ll](file:///Users/mio/work/irontla/gpu/irontla_gpu_runner.ll).
+  - Dispatched `--gpu --smt` in-process via `@gpu_vk_available` / `@gpu_runner_main` inside [src/smt.ll](file:///Users/mio/work/irontla/src/smt.ll) without requiring an external `irontla-gpu-runner` binary.
+- **General LTL Tableau & FuzzTLA Parity ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Updated `@checker_ltl_tableau` to return accepting SCC state data for `@checker_print_lasso` trace output on violation, added algebraic folding and structural node deduplication in `@checker_ltl_add_node`, reordered `~>` compilation RHS-first, and substituted non-const 0-arg `LET` definitions via `@checker_subst_call_ast` / `@checker_subst_ast_expr`.
+  - Added `@checker_check_missing_recursive` (checking both flag `32` from `RECURSIVE` declarations and flag `2` for recursive functions), `@checker_ast_has_dia` so algebraic folding preserves liveness vs safety classification, labeled `PROPERTY` pre-check ordering, `checker_check_refine_init` labeled property handling, `AST_CALL` following in `@checker_has_temporal`, `Pick`/quantified/conditional constant-`FALSE` detection, and `lmode` 12/13 exit code parity in `rs_violated`.
+- **CI Portability & Regression Tests ([.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml), [tests/test_wave3.sh](file:///Users/mio/work/irontla/tests/test_wave3.sh), [tests/test_all_gaps.sh](file:///Users/mio/work/irontla/tests/test_all_gaps.sh), [tests/test_final_gaps.sh](file:///Users/mio/work/irontla/tests/test_final_gaps.sh), [tests/test_liveness_oom.sh](file:///Users/mio/work/irontla/tests/test_liveness_oom.sh), [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Auto-detected LLVM tools and OS/arch targets in `tests/test_wave3.sh`, `tests/test_all_gaps.sh`, `tests/test_final_gaps.sh`, and `tests/test_liveness_oom.sh`.
+  - Switched macOS CI runner to `macos-14`, added `LLVM_BIN=/usr/bin` and `test_smt.sh` to Linux CI, and added Windows `WinInv`/`WinDL` smoke checks.
+  - Added `v1.2.1` regression tests in [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh) (`135/135` passing).
+- **Verification:** Cross-suite FuzzTLA sweep (`1,205/1,401` conforming, `196` remaining violations vs `242` in `v1.2.0`, `0` default-vs-`--no-aot` divergences), `make test-gpu-corpus` (`26/26` GPU==CPU parity), and all 10 repo test scripts + `make all-targets` passing.
 
 ## `v1.2.0` - General LTL Tableau Checker, Cross-Suite FuzzTLA Fixes, AOT/GPU Parity, and CI Overhaul (December 24, 2026)
 

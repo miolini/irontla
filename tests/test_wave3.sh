@@ -111,12 +111,15 @@ run_case "wave3_disktrace (-disktrace on DieHard -> EC=12 + trace)" "12" "State 
   "$BIN" -disktrace "$DT_FILE" -workers 1 -cleanup -config "$DH_CFG" "$DH_TLA"
 
 echo "[8/8] Full-Spec AOT (@aot_init_native / @aot_next_native) & Win64 Multi-Core COFF"
+LLVM_AS="${LLVM_AS:-$(command -v "${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}/llvm-as" 2>/dev/null || command -v llvm-as)}"
+LLC="${LLC:-$(command -v "${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}/llc" 2>/dev/null || command -v llc)}"
+LLVM_NM="${LLVM_NM:-$(command -v "${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}/llvm-nm" 2>/dev/null || command -v llvm-nm)}"
 AOT_HC="$TMPDIR_RUN/hc_aot.ll"
 run_case "wave3_aot_emit (--aot HourClock)" "0" "" -- \
   "$BIN" --aot "$AOT_HC" -config "$HC_CFG" "$HC_TLA"
 if grep -q "@aot_init_native" "$AOT_HC" && grep -q "@aot_next_native" "$AOT_HC"; then
-  /opt/homebrew/opt/llvm/bin/llvm-as "$AOT_HC" -o /dev/null && \
-  /opt/homebrew/opt/llvm/bin/llc -O3 -mtriple=arm64-apple-macosx14.0.0 -filetype=obj "$AOT_HC" -o "$TMPDIR_RUN/hc_aot.o" && \
+  "$LLVM_AS" "$AOT_HC" -o /dev/null && \
+  "$LLC" -O3 -mtriple=arm64-apple-macosx14.0.0 -filetype=obj "$AOT_HC" -o "$TMPDIR_RUN/hc_aot.o" && \
   pass "wave3_aot_native_ir (@aot_init_native & @aot_next_native pass llvm-as + llc)" || \
   fail "wave3_aot_native_ir" "llvm-as/llc failed on $AOT_HC"
 else
@@ -128,14 +131,14 @@ WIN_OBJ="build/irontla-x86_64-windows.obj"
 WIN_DISPATCH_OBJS=(build/x86_64-windows.dispatch.o build/x86_64-windows.v1.o build/x86_64-windows.v2.o build/x86_64-windows.v3.o)
 WIN_ALLOW='^(__imp_)?(irontla_entry_v[123]|irontla_x86_64_isa_level|irontla_x86_isa_level|GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|UnmapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|WaitOnAddress|WakeByAddressAll|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA|__chkstk|_fltused)$'
 if [[ -f "$WIN_EXE" && -f "${WIN_DISPATCH_OBJS[0]}" ]]; then
-  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "${WIN_DISPATCH_OBJS[@]}" 2>/dev/null | awk '/:$/ || /^$/ {next} {print $NF}' | grep -vE "$WIN_ALLOW" || true)
+  CRT_SYMS=$("$LLVM_NM" -u "${WIN_DISPATCH_OBJS[@]}" 2>/dev/null | awk '/:$/ || /^$/ {next} {print $NF}' | grep -vE "$WIN_ALLOW" || true)
   if [[ -z "$CRT_SYMS" ]]; then
     pass "wave3_win64_multicore_obj (0 CRT/libc symbols, multi-tier Win32 kernel32 only)"
   else
     fail "wave3_win64_multicore_obj" "unexpected symbols: $CRT_SYMS"
   fi
 elif [[ -f "$WIN_OBJ" ]]; then
-  CRT_SYMS=$(/opt/homebrew/opt/llvm/bin/llvm-nm -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE "$WIN_ALLOW" || true)
+  CRT_SYMS=$("$LLVM_NM" -u "$WIN_OBJ" 2>/dev/null | awk '{print $NF}' | sed '/^$/d' | grep -vE "$WIN_ALLOW" || true)
   if [[ -z "$CRT_SYMS" ]]; then
     pass "wave3_win64_multicore_obj (0 CRT/libc symbols, Win32 kernel32 only)"
   else

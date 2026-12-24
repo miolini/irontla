@@ -120,6 +120,8 @@
 ; External Runtime, Parser, Value, Eval Declarations
 ; -----------------------------------------------------------------------------
 declare ptr  @arena_alloc(ptr, i64)
+declare i32  @gpu_vk_available()
+declare i32  @gpu_runner_main(i32, ptr)
 declare i32  @arena_init(ptr, i64)
 declare void @arena_destroy(ptr)
 declare i32  @buf_init(ptr, i64)
@@ -3579,6 +3581,17 @@ launch_gpu:
   store ptr @.smt_gpu_out,    ptr %a4, align 8
   store ptr null,             ptr %a5, align 8
   call void @io_flush_all()
+  %vk_av = call i32 @gpu_vk_available()
+  %vk_ok = icmp ne i32 %vk_av, 0
+  br i1 %vk_ok, label %gpu_inproc, label %gpu_fork_exec
+
+gpu_inproc:
+  %gr_ec = call i32 @gpu_runner_main(i32 5, ptr %argv)
+  call void @io_flush_all()
+  %gr_ok = icmp eq i32 %gr_ec, 0
+  br i1 %gr_ok, label %read_out, label %ret_handoff
+
+gpu_fork_exec:
   %pid = call i32 @sys_fork()
   %is_ch = icmp eq i32 %pid, 0
   br i1 %is_ch, label %gpu_ch, label %gpu_pa

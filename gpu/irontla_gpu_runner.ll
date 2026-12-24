@@ -340,6 +340,7 @@ declare i32  @vkQueueWaitIdle(ptr)
 @.s_msg_inv       = private unnamed_addr constant [31 x i8] c"Error: Invariant is violated.\0A\00"
 @.s_msg_inv_nm    = private unnamed_addr constant [36 x i8] c"Error: Invariant %.*s is violated.\0A\00"
 @.s_msg_dl        = private unnamed_addr constant [26 x i8] c"Error: Deadlock reached.\0A\00"
+@.s_err_rt        = private unnamed_addr constant [58 x i8] c"Error: Runtime error in GPU kernel (CHOOSE failed).\0A\00\00\00\00\00\00"
 @.s_msg_stats     = private unnamed_addr constant [76 x i8] c"%llu states generated, %llu distinct states found, 0 states left on queue.\0A\00"
 @.s_msg_depth     = private unnamed_addr constant [53 x i8] c"The depth of the complete state graph search is %u.\0A\00"
 @.s_msg_gpu_tm    = private unnamed_addr constant [61 x i8] c"GPU kernel time: %.3f ms (%.2fM states/s) [Vulkan/MLIR: %s]\0A\00"
@@ -1973,7 +1974,14 @@ bfs_done:
   %ghi_s = shl i64 %ghi, 32
   %generated = or i64 %ghi_s, %glo
 
-  ; Prioritize real TLA+ violations (12=invariant, 11=deadlock) BEFORE Vulkan error / overflow / it_lim!
+  ; Prioritize runtime errors (75) and real TLA+ violations (12=invariant, 11=deadlock) BEFORE Vulkan error / overflow / it_lim!
+  %is_75 = icmp eq i32 %err_c, 75
+  br i1 %is_75, label %out_75, label %chk_e12
+out_75:
+  call void @gf_print_cstr(ptr @.s_err_rt)
+  call void @gf_print_stats(i64 %generated, i64 %distinct)
+  br label %out_perf
+chk_e12:
   %is_12 = icmp eq i32 %err_c, 12
   br i1 %is_12, label %out_12, label %chk_e11
 out_12:
@@ -2201,7 +2209,7 @@ out_0_print:
   br label %out_perf
 
 out_perf:
-  %exit_rc = phi i32 [ 152, %out_ovf ], [ 153, %out_zero ], [ 150, %out_vk ], [ 150, %out_exp_fail ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %out_0_ecl ]
+  %exit_rc = phi i32 [ 75, %out_75 ], [ 152, %out_ovf ], [ 153, %out_zero ], [ 150, %out_vk ], [ 150, %out_exp_fail ], [ 12, %out_12 ], [ 11, %out_11 ], [ 0, %out_0_print ], [ 0, %out_0_ecl ]
   %ms_pos = fcmp ogt double %gpu_ms, 0.000000e+00
   %gen_d = uitofp i64 %generated to double
   %secs = fdiv double %gpu_ms, 1.000000e+03

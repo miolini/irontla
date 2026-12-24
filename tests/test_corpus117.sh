@@ -1336,6 +1336,217 @@ Inv == IF x = 2 THEN <<1>>[2] = 1 ELSE TRUE
 PROPERTY Prop
 INVARIANT Inv'
 
+# ---------------------------------------------------------------------------
+# v1.2.1 regressions: LTL tableau lasso trace, ~> ordering, non-const LET,
+# missing RECURSIVE, labeled pre-checks, Pick/Quant/If const-false, GPU CHOOSE
+# ---------------------------------------------------------------------------
+run_case "tableau_lasso_trace" 13 '
+---- MODULE MLassoTrace ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Prop == <>(x = 99)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+if grep -q "Back to state" "$TMP_DIR/tableau_lasso_trace/out.log"; then
+  echo "  [PASS] tableau_lasso_trace_output (Back to state present)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] tableau_lasso_trace_output: missing Back to state"
+  FAIL=$((FAIL + 1))
+fi
+
+run_case "tlx_028_leadsto_let_atom" 0 '
+---- MODULE MTlx028 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = 1 - x
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+P == x = 0
+Q == x = 1
+Prop == LET y == Q IN (<>P ~> y) ~> y
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_016_v6_dia_false_and_box_err" 13 '
+---- MODULE MManyan016v6 ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x < 10 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == <>(FALSE /\ [](Head(<<>>) = x))
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_023_v3_missing_recursive" 150 '
+---- MODULE MManyan023v3 ----
+EXTENDS Integers
+VARIABLE x
+F(n) == IF n = 0 THEN 0 ELSE F(n - 1)
+Init == x = F(2)
+Next == UNCHANGED x
+====' 'INIT Init
+NEXT Next'
+
+run_case "everystate_008_v8_labeled_init_prop" 13 '
+---- MODULE MEverystate008v8 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == lbl :: (x = 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "everystate_013_v3_labeled_let_false" 13 '
+---- MODULE MEverystate013v3 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == lbl :: (LET y == x IN FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "everystate_013_v4_labeled_never_false" 13 '
+---- MODULE MEverystate013v4 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Never(v) == FALSE
+Prop == lbl :: Never(x)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "everystate_013_v7_labeled_literal_false" 151 '
+---- MODULE MEverystate013v7 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == lbl :: FALSE
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "everystate_019_call_temporal" 13 '
+---- MODULE MEverystate019 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Wrap(p) == <>p
+Prop == Wrap(x = 5)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tla_rs_024_v6_param_let_false" 151 '
+---- MODULE MTlaRs024v6 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == LET N(v) == FALSE IN N(x)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlx_011_pick_param_false" 151 '
+---- MODULE MTlx011 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Pick(a, b) == b
+Prop == Pick(x, FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "ttla_016_labeled_tautology" 77 '
+---- MODULE MTtla016 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == lbl :: (\A q \in {} : <>(x > 5))
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "warpspec_018_v8_labeled_box_and_false" 12 '
+---- MODULE MWarpspec018v8 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == lbl :: ([](x >= 0) /\ FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "const_false_empty_exists_if" 12 '
+---- MODULE MConstFalseExIf ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == [](IF 1 = 1 THEN (\E q \in {} : x > 0) ELSE TRUE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "const_false_nonempty_forall" 151 '
+---- MODULE MConstFalseForall ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == \A q \in {1, 2} : (x >= 0 /\ FALSE)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+if [ "$(uname -s)" = "Darwin" ]; then
+  gdir="$TMP_DIR/gpu_choose_err"
+  mkdir -p "$gdir"
+  cat > "$gdir/GpuChooseErr.tla" <<'GEOF'
+---- MODULE GpuChooseErr ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' = (CHOOSE y \in {1, 2} : y > 5)
+Inv == x >= 0
+====
+GEOF
+  cat > "$gdir/GpuChooseErr.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  set +e
+  "$BIN" --gpu -workers 1 -deadlock -config "$gdir/GpuChooseErr.cfg" "$gdir/GpuChooseErr.tla" > "$gdir/out.log" 2>&1
+  grc=$?
+  set -e
+  if [ "$grc" -eq 75 ]; then
+    echo "  [PASS] gpu_choose_err (exit=$grc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_choose_err: expected exit 75, got $grc"
+    cat "$gdir/out.log"
+    FAIL=$((FAIL + 1))
+  fi
+fi
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

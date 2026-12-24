@@ -14,7 +14,21 @@ old = 'call i32 @arena_init(ptr %live_arena, i64 %live_bytes)'
 assert s.count(old) == 1
 path.write_text(s.replace(old, 'call i32 @arena_init(ptr %live_arena, i64 1)'))
 PY
-make -s -C "$tmp" -j2 >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
+HOST_OS="$(uname -s)"
+HOST_ARCH="$(uname -m)"
+if [[ "$HOST_OS" == "Darwin" ]]; then
+  L_TARGET="arm64-darwin"
+  L_BIN="$tmp/build/irontla"
+  [[ "$HOST_ARCH" == "x86_64" ]] && L_TARGET="x86_64-darwin" && L_BIN="$tmp/build/irontla-x86_64-darwin"
+  make -s -C "$tmp" -j2 TARGET="$L_TARGET" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
+else
+  L_TARGET="x86_64-linux"
+  L_BIN="$tmp/build/irontla-x86_64-linux"
+  [[ "$HOST_ARCH" == "aarch64" || "$HOST_ARCH" == "arm64" ]] && L_TARGET="arm64-linux" && L_BIN="$tmp/build/irontla-arm64-linux"
+  LLVM_BIN_ARG="${LLVM_BIN:-/usr/bin}"
+  LD_LLD_ARG="${LD_LLD:-$(command -v ld.lld || echo /usr/bin/ld.lld)}"
+  LLVM_BIN="$LLVM_BIN_ARG" LD_LLD="$LD_LLD_ARG" make -s -C "$tmp" -j2 TARGET="$L_TARGET" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
+fi
 for n in 500 1000; do
   cat >"$tmp/model.cfg" <<CFG
 SPECIFICATION Spec
@@ -23,7 +37,7 @@ PROPERTY Progress
 CHECK_DEADLOCK FALSE
 CFG
   set +e
-  output=$("$tmp/build/irontla" -workers 1 -cleanup -config "$tmp/model.cfg" "$root/tests/fixtures/LargeLive.tla" 2>&1)
+  output=$("$L_BIN" -workers 1 -cleanup -config "$tmp/model.cfg" "$root/tests/fixtures/LargeLive.tla" 2>&1)
   rc=$?
   set -e
   if [[ $rc -ne 152 ]] || ! grep -q "Liveness graph memory allocation failed (states: $n, edges: $n, requested bytes:" <<<"$output"; then

@@ -185,11 +185,18 @@ CL_DIR="vendor/kevburnsjr-tla-plus/distributed-algorithms/3.1 Chandy-Lamport"
 if [[ -f "$CL_DIR/spec.tla" ]]; then
   for w in 1 2 4; do
     set +e
-    out=$(/usr/bin/time -l "$BIN" -workers "$w" -cleanup -config "$CL_DIR/spec.cfg" "$CL_DIR/spec.tla" 2>&1)
-    rc=$?
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      out=$(/usr/bin/time -l "$BIN" -workers "$w" -cleanup -config "$CL_DIR/spec.cfg" "$CL_DIR/spec.tla" 2>&1)
+      rc=$?
+      rss=$(echo "$out" | awk '/maximum resident set size/{printf "%.1f MB", $1/1048576}')
+      real=$(echo "$out" | awk '/real/{print $1 "s"}')
+    else
+      out=$("$BIN" -workers "$w" -cleanup -config "$CL_DIR/spec.cfg" "$CL_DIR/spec.tla" 2>&1)
+      rc=$?
+      rss="N/A"
+      real="N/A"
+    fi
     set -e
-    rss=$(echo "$out" | awk '/maximum resident set size/{printf "%.1f MB", $1/1048576}')
-    real=$(echo "$out" | awk '/real/{print $1 "s"}')
     if [[ "$rc" -eq 0 ]] && echo "$out" | grep -q "604236 distinct states found"; then
       pass "chandy_lamport (-workers $w: 604236 distinct, wall=$real, RSS=$rss)"
     else

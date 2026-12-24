@@ -15105,6 +15105,7 @@ k_ch_go:
   %ch_ev0 = load i64, ptr %ch_ep0, align 8
   %r_ch_acc0 = call i64 @gm_emit_const_i32(ptr %ctx, i64 %ch_ev0)
   %r_ch_z = call i64 @gm_emit_const_i32(ptr %ctx, i64 0)
+  %r_ch_f0 = call i64 @gm_emit_const_i1(ptr %ctx, i64 0)
   %ch_nl64 = sext i32 %ch_nl to i64
   %ch_nl1 = add i32 %ch_nl, 1
   %ch_m1 = sub i64 %ch_cnt, 1
@@ -15112,6 +15113,7 @@ k_ch_go:
 k_ch_l:
   %chi = phi i64 [ %ch_m1, %k_ch_go ], [ %nchi, %k_ch_n ]
   %chacc = phi i64 [ %r_ch_acc0, %k_ch_go ], [ %chacc2, %k_ch_n ]
+  %chfnd = phi i64 [ %r_ch_f0, %k_ch_go ], [ %chfnd2, %k_ch_n ]
   %chd_end = icmp slt i64 %chi, 0
   br i1 %chd_end, label %k_ch_done, label %k_ch_s
 k_ch_s:
@@ -15135,9 +15137,26 @@ k_ch_n:
   %r_chin_b = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_cmp_ne, i64 %r_chin, i64 %r_ch_z, ptr @.g_t_i32)
   %r_ch_hit = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_and, i64 %r_chin_b, i64 %r_chp, ptr @.g_t_i1)
   %chacc2 = call i64 @gm_emit_select(ptr %ctx, i64 %r_ch_hit, i64 %r_chev, i64 %chacc, ptr @.g_t_i32)
+  %chfnd2 = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_or, i64 %chfnd, i64 %r_ch_hit, ptr @.g_t_i1)
   %nchi = sub i64 %chi, 1
   br label %k_ch_l
 k_ch_done:
+  %r_ch_one = call i64 @gm_emit_const_i1(ptr %ctx, i64 1)
+  %r_ch_nf = call i64 @gm_emit_binop(ptr %ctx, ptr @.g_op_xor, i64 %chfnd, i64 %r_ch_one, ptr @.g_t_i1)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void1)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ch_nf)
+  call void @gm_put_str(ptr %ctx, ptr @.g_if_void2)
+  %r_ch_75 = call i64 @gm_emit_const_i32(ptr %ctx, i64 75)
+  %r_ch_i7 = call i64 @gm_emit_const_idx(ptr %ctx, i64 7)
+  %r_ch_eo = call i64 @gm_new_reg(ptr %ctx)
+  call void @gm_put_str(ptr %ctx, ptr @.g_ind)
+  call void @gm_put_i64(ptr %ctx, i64 %r_ch_eo)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_max1)
+  call void @gm_put_reg(ptr %ctx, i64 %r_ch_75)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_ctrl)
+  call void @gm_put_reg(ptr %ctx, i64 %r_ch_i7)
+  call void @gm_put_str(ptr %ctx, ptr @.g_at_end)
+  call void @gm_put_str(ptr %ctx, ptr @.g_scf_end)
   %ch_rc = load i32, ptr %ch_sav_cnt, align 4
   store i32 %ch_rc, ptr %ch_s32_cp, align 4
   %ch_rtk = load i32, ptr %ch_sav_tk, align 4
