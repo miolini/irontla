@@ -1,6 +1,13 @@
 # IronTLA Progress
 
-Current version: `v1.3.0` (updated December 24, 2026).
+Current version: `v1.3.1` (updated December 24, 2026).
+
+## `v1.3.1` - Windows Demand-Paged VirtualAlloc + VEH for Multi-Worker BFS (December 24, 2026)
+
+- **Windows Demand-Paged Arenas ([runtime/kernel32.def](file:///Users/mio/work/irontla/runtime/kernel32.def), [runtime/sys_x86_64_windows.ll](file:///Users/mio/work/irontla/runtime/sys_x86_64_windows.ll), [runtime/sys_arm64_windows.ll](file:///Users/mio/work/irontla/runtime/sys_arm64_windows.ll)):**
+  - Exported `AddVectoredExceptionHandler` in [runtime/kernel32.def](file:///Users/mio/work/irontla/runtime/kernel32.def) and added `@win_demand_commit_veh` + `@win_ensure_veh` in both Windows runtime modules.
+  - Updated `@sys_mmap` and `@sys_mmap_shared` to reserve regions larger than `64 MB` with `MEM_RESERVE` (`0x2000`) and commit 64 KB / 4 KB pages on demand on first access, fixing `-workers >= 2` out-of-memory failures (`rc=152`) on Windows.
+- **Verification:** `make verify-ir`, `make check-version`, `make check-nostd`, `make test-runtime`, `make test-gpu-corpus` (`26/26` live `GPU==CPU`), `make all-targets` (all 8 targets), and green CI across `linux-x86_64-and-riscv64`, `macos-arm64`, and `windows-x86_64` (running `test_corpus117.sh`, `test_stability.sh`, `test_hardening.sh`, and `test_smt.sh` natively on Windows).
 
 ## `v1.3.0` - Live GPU Parity Harness, Lazy `IF`/Short-Circuit GPU Ops, GPU Div/Mod/Head Traps, LTL Tableau Scaling, and CI Expansion (December 24, 2026)
 

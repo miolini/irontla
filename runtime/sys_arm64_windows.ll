@@ -42,6 +42,9 @@ declare i32  @QueryPerformanceFrequency(ptr)
 declare i32  @CreateProcessA(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)
 declare i32  @GetExitCodeProcess(ptr, ptr)
 declare i32  @GetTempPathA(i32, ptr)
+declare ptr  @AddVectoredExceptionHandler(i32, ptr)
+
+@g_win_veh_init = internal global i32 0, align 4
 
 ; File descriptor table mapping POSIX-style fd (3..63) -> Win32 HANDLE
 @g_win_fds = internal global [64 x ptr] zeroinitializer, align 8
@@ -260,17 +263,82 @@ fail:
   ret i32 -1
 }
 
-; Anonymous memory via VirtualAlloc (MEM_COMMIT|MEM_RESERVE=0x3000, PAGE_READWRITE=4)
+; Demand-commit VEH handler for >64 MB MEM_RESERVE regions (mirrors POSIX demand paging)
+define internal i32 @win_demand_commit_veh(ptr %ep) {
+entry:
+  %rec = load ptr, ptr %ep, align 8
+  %rec_nn = icmp ne ptr %rec, null
+  br i1 %rec_nn, label %chk_code, label %cont_search
+chk_code:
+  %code = load i32, ptr %rec, align 4
+  %is_av = icmp eq i32 %code, -1073741819 ; STATUS_ACCESS_VIOLATION (0xC0000005)
+  br i1 %is_av, label %chk_np, label %cont_search
+chk_np:
+  %np_p = getelementptr inbounds i8, ptr %rec, i64 24
+  %np = load i32, ptr %np_p, align 4
+  %has_fa = icmp uge i32 %np, 2
+  br i1 %has_fa, label %chk_fa, label %cont_search
+chk_fa:
+  %fa_p = getelementptr inbounds i8, ptr %rec, i64 40
+  %fa = load i64, ptr %fa_p, align 8
+  %above_null = icmp uge i64 %fa, 65536
+  br i1 %above_null, label %try_64k, label %cont_search
+try_64k:
+  %caddr = and i64 %fa, -65536
+  %cp = inttoptr i64 %caddr to ptr
+  %r1 = call ptr @VirtualAlloc(ptr %cp, i64 65536, i32 4096, i32 4)
+  %ok1 = icmp ne ptr %r1, null
+  br i1 %ok1, label %cont_exec, label %try_4k
+try_4k:
+  %paddr = and i64 %fa, -4096
+  %pp = inttoptr i64 %paddr to ptr
+  %r2 = call ptr @VirtualAlloc(ptr %pp, i64 4096, i32 4096, i32 4)
+  %ok2 = icmp ne ptr %r2, null
+  br i1 %ok2, label %cont_exec, label %cont_search
+cont_exec:
+  ret i32 -1 ; EXCEPTION_CONTINUE_EXECUTION
+cont_search:
+  ret i32 0  ; EXCEPTION_CONTINUE_SEARCH
+}
+
+define internal void @win_ensure_veh() {
+entry:
+  %cm = cmpxchg ptr @g_win_veh_init, i32 0, i32 1 acq_rel monotonic
+  %won = extractvalue { i32, i1 } %cm, 1
+  br i1 %won, label %reg, label %done
+reg:
+  %h = call ptr @AddVectoredExceptionHandler(i32 1, ptr @win_demand_commit_veh)
+  br label %done
+done:
+  ret void
+}
+
+; Anonymous memory via VirtualAlloc: <=64 MB uses MEM_COMMIT|MEM_RESERVE (12288);
+; >64 MB uses MEM_RESERVE (8192) + demand-commit VEH so large arenas/pools match POSIX mmap.
 define ptr @sys_mmap(ptr %addr, i64 %len, i32 %prot, i32 %flags, i32 %fd, i64 %offset) {
 entry:
-  %p = call ptr @VirtualAlloc(ptr %addr, i64 %len, i32 12288, i32 4)
-  ret ptr %p
+  %big = icmp ugt i64 %len, 67108864
+  br i1 %big, label %res_big, label %commit_small
+res_big:
+  call void @win_ensure_veh()
+  %p1 = call ptr @VirtualAlloc(ptr %addr, i64 %len, i32 8192, i32 4)
+  ret ptr %p1
+commit_small:
+  %p2 = call ptr @VirtualAlloc(ptr %addr, i64 %len, i32 12288, i32 4)
+  ret ptr %p2
 }
 
 define ptr @sys_mmap_shared(i64 %len) {
 entry:
-  %p = call ptr @VirtualAlloc(ptr null, i64 %len, i32 12288, i32 4)
-  ret ptr %p
+  %big = icmp ugt i64 %len, 67108864
+  br i1 %big, label %res_big, label %commit_small
+res_big:
+  call void @win_ensure_veh()
+  %p1 = call ptr @VirtualAlloc(ptr null, i64 %len, i32 8192, i32 4)
+  ret ptr %p1
+commit_small:
+  %p2 = call ptr @VirtualAlloc(ptr null, i64 %len, i32 12288, i32 4)
+  ret ptr %p2
 }
 
 define ptr @sys_mmap_file(i32 %fd, i64 %len) {

@@ -264,7 +264,7 @@ check-nostd: $(TARGET_BIN)
 	@if [ "$(TARGET)" = "x86_64-windows" ] || [ "$(TARGET)" = "arm64-windows" ]; then \
 	  OBJS="$(T_PREFIX).o"; \
 	  if [ -n "$(X86_MULTI)" ]; then OBJS="$(T_PREFIX).dispatch.o $(T_PREFIX).v1.o $(T_PREFIX).v2.o $(T_PREFIX).v3.o"; fi; \
-	  BAD=$$($(NM_CMD) $$OBJS | awk '/:$$/ || /^$$/ {next} {print $$NF}' | grep -Ev '^(__imp_)?(irontla_entry_v[123]|irontla_x86_isa_level|__chkstk|_fltused|GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA)$$' || true); \
+	  BAD=$$($(NM_CMD) $$OBJS | awk '/:$$/ || /^$$/ {next} {print $$NF}' | grep -Ev '^(__imp_)?(irontla_entry_v[123]|irontla_x86_isa_level|__chkstk|_fltused|AddVectoredExceptionHandler|GetStdHandle|WriteFile|ReadFile|CreateFileA|CloseHandle|GetFileSizeEx|SetFilePointerEx|SetEndOfFile|VirtualAlloc|VirtualFree|CreateFileMappingA|MapViewOfFile|ExitProcess|GetSystemInfo|SwitchToThread|GetCommandLineA|CreateThread|WaitForSingleObject|CreateEventA|SetEvent|ResetEvent|GetTickCount64|GlobalMemoryStatusEx|LoadLibraryA|GetProcAddress|FreeLibrary|CreateDirectoryA|DeleteFileA|MoveFileExA|Sleep|QueryPerformanceCounter|QueryPerformanceFrequency|CreateProcessA|GetExitCodeProcess|GetTempPathA)$$' || true); \
 	  if [ -n "$$BAD" ]; then \
 	    echo "Disallowed CRT/libc symbols in $(T_PREFIX).o:"; \
 	    echo "$$BAD"; \
