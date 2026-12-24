@@ -10,20 +10,25 @@ jobs:
   macos-arm64:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install LLVM & lld
         run: brew install llvm lld
-      - name: Build all 8 no_std targets & verify 0 libc/CRT symbols
-        run: make clean && make all-targets
-      - name: Run runtime self-tests
-        run: make test-runtime
+      - name: Build Darwin no_std targets & verify 0 libc symbols
+        run: |
+          make clean
+          make TARGET=arm64-darwin check-nostd
+          make TARGET=x86_64-darwin check-nostd
+      - name: Run runtime self-tests & GPU parity corpus
+        run: |
+          make test-runtime
+          make test-gpu-corpus
       - name: Fetch tlaplus/Examples fixtures
         run: |
           if [ ! -d vendor/tla-examples ]; then
             mkdir -p vendor
             git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
           fi
-      - name: Run test suites (dropin, gaps, wave3, final_gaps, hardening, stability, liveness OOM, verify)
+      - name: Run test suites
         run: |
           ./tests/test_dropin.sh
           ./tests/test_all_gaps.sh
@@ -38,24 +43,27 @@ jobs:
   linux-x86_64-and-riscv64:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install LLVM, lld, and QEMU RISC-V user-mode
         run: |
           sudo apt-get update
           sudo apt-get install -y llvm lld qemu-user
-      - name: Build static ELF x86_64-linux & riscv64-linux (0 undef)
+      - name: Verify LLVM IR & cross-compile Linux/RISC-V/Windows no_std targets
         run: |
-          LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=x86_64-linux check-nostd
-          LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=riscv64-linux-gc check-nostd
-      - name: Run native x86_64-linux runtime self-tests & stability suite
+          LLVM_BIN=/usr/bin make verify-ir
+          for t in arm64-linux x86_64-linux riscv64-linux riscv64-linux-gc x86_64-windows arm64-windows; do
+            LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld LLD_LINK=/usr/bin/lld-link make TARGET="$t" check-nostd
+          done
+      - name: Run native x86_64-linux runtime self-tests & full test suites
         run: |
           if [ ! -d vendor/tla-examples ]; then
             mkdir -p vendor
             git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
           fi
           LLVM_BIN=/usr/bin LD_LLD=/usr/bin/ld.lld make TARGET=x86_64-linux test-runtime
-          IRONTLA_BIN=./build/irontla-x86_64-linux ./tests/test_stability.sh --bin ./build/irontla-x86_64-linux
-          IRONTLA_BIN=./build/irontla-x86_64-linux ./tests/test_hardening.sh --bin ./build/irontla-x86_64-linux
+          for s in test_dropin.sh test_all_gaps.sh test_wave3.sh test_final_gaps.sh test_hardening.sh test_corpus117.sh test_stability.sh test_liveness_oom.sh verify.sh; do
+            IRONTLA_BIN=./build/irontla-x86_64-linux bash "./tests/$s" --bin ./build/irontla-x86_64-linux
+          done
       - name: Run riscv64-linux-gc binary under qemu-riscv64
         run: |
           qemu-riscv64 ./build/irontla-riscv64-linux-gc -h || true
@@ -63,7 +71,7 @@ jobs:
   windows-x86_64:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Add pre-installed LLVM to PATH
         shell: pwsh
         run: |

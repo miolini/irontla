@@ -1,9 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="IronTLA — Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
+<img src="docs/assets/banner.png" alt="IronTLA: Pure no_std LLVM IR TLA+ Model Checker" width="100%" />
 
 <p>
-  <img src="https://img.shields.io/badge/version-v1.1.3-0ea5e9?style=flat-square" alt="Version v1.1.3" />
+  <img src="https://img.shields.io/badge/version-v1.2.0-0ea5e9?style=flat-square" alt="Version v1.2.0" />
   <img src="https://img.shields.io/badge/LLVM_IR-100%25_.ll-ff6b35?style=flat-square" alt="100% LLVM IR" />
   <img src="https://img.shields.io/badge/no__std-0_libc_symbols-ec4899?style=flat-square" alt="0 libc symbols" />
   <img src="https://img.shields.io/badge/tlaplus%2FExamples-192%2F192-22c55e?style=flat-square" alt="192/192 tlaplus Examples" />
@@ -34,13 +34,10 @@
 Requires LLVM (`llvm-link`, `opt`, `llc`). No C/Rust compiler or JVM required.
 
 ```sh
-# Build the standalone no_std binary (build/irontla)
+# Build the standalone no_std binary (build/irontla, includes built-in Vulkan GPU support)
 make
 
-# Optional: build the portable Vulkan/Metal MLIR GPU runner
-make gpu
-
-# Run any TLA+ spec — CPU cores, RAM budget, AOT, disk spill & GPU adapt automatically
+# Run any TLA+ spec (CPU cores, RAM budget, AOT, disk spill & GPU adapt automatically)
 ./build/irontla -config Spec.cfg Spec.tla
 ```
 
@@ -93,11 +90,11 @@ Full logs and methodology: [`tests/bench_results.md`](tests/bench_results.md) &b
 
 ## Features
 
-- **Autonomous, Zero-Flag Execution** — Probes host CPU cores, RAM, free disk, and GPU at startup. Automatically promotes large specs to native CPU AOT or MLIR GPU, reserves 25% RAM for the OS, and spills/compresses frontiers to disk when needed.
+- **Autonomous, Zero-Flag Execution:** Probes host CPU cores, RAM, free disk, and GPU at startup. Automatically promotes large specs to native CPU AOT or MLIR GPU, reserves 25% RAM for the OS, and spills/compresses frontiers to disk when needed.
 - **Native CPU AOT & 100B+ Scale:** Compiles TLA+ specs directly to native machine code (embedded `aot_runtime.o` + piped `opt -O2 | llc -O2`) with 1-bit/state dense bitmaps, `--compact` (16/24/32-bit), portable collision-free `--fp128`, parallel `Init`, TLC-formatted violating-state output, and 2-level LSM (`L0`+`L1` + `F_NOCACHE`) SSD disk-dedup.
-- **Portable MLIR GPU Backend** — Lowers flat-state and packed-state specs to MLIR `gpu` dialect targeting **Vulkan / Metal (MoltenVK)**, **NVIDIA CUDA (`nvptx`)**, and **AMD ROCm (`rocdl`)**, with hybrid GPU-BFS + CPU Tarjan SCC liveness and `--gpu-report --json` diagnostics.
+- **Portable MLIR GPU Backend:** Lowers flat-state and packed-state specs to MLIR `gpu` dialect targeting **Vulkan / Metal (MoltenVK)**, **NVIDIA CUDA (`nvptx`)**, and **AMD ROCm (`rocdl`)**, with hybrid GPU-BFS + CPU Tarjan SCC liveness and `--gpu-report --json` diagnostics.
 - **SIMD Everywhere (`arm64` NEON, `x86-64` runtime `cpuid` dispatch v1/v2/v3, `riscv64` RVV):** 32-way AVX2 SwissTable and 256-bit `rt_memcpy`/`rt_memset`/`rt_memcmp`/`rt_strlen` on `x86-64-v3`, SSE4.2/POPCNT on `x86-64-v2`, SSE2 on baseline `x86-64`, `alwaysinline` `pause` spin-waits, and 64B cache-line alignment.
-- **Complete Drop-In TLA+ Toolchain** — Includes `tlc2.TLC`, `sany`, `pcal` (PlusCal P & C syntax), `tlatex`, interactive `repl`, `CommunityModules`, Tarjan SCC liveness/fairness (`WF`/`SF`), and a native CDCL(T) Apalache-compatible `--smt` bounded model checker.
+- **Complete Drop-In TLA+ Toolchain:** Includes `tlc2.TLC`, `sany`, `pcal` (PlusCal P & C syntax), `tlatex`, interactive `repl`, `CommunityModules`, Tarjan SCC liveness/fairness (`WF`/`SF`), general LTL tableau checking, and a native CDCL(T) Apalache-compatible `--smt` bounded model checker.
 
 ---
 
@@ -151,13 +148,13 @@ All targets build with **0 undefined libc/CRT symbols**:
 
 ## Verification
 
-**192 / 192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) pass with **0 crashes, 0 OOMs, and 0 state-count divergences** (`183` full completions + `9` bounded `-depth` verifications).
+**192 / 192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) pass with **0 crashes, 0 OOMs, and 0 state-count divergences** (`183` full completions + `9` bounded `-depth` verifications), and **391 / 391** `tlaplus/fuzztla` `irontla` regression tests pass.
 
 ```sh
-make verify-ir          # Verify all 24 LLVM IR modules via llvm-as
+make verify-ir          # Verify all 37 LLVM IR modules via llvm-as
 make test-runtime       # Self-contained no_std runtime tests
-make all-targets        # Cross-compile & verify 0 libc/CRT symbols across all 6 targets
-make test-gpu-corpus    # 25/25 differential GPU-vs-CPU parity corpus
+make all-targets        # Cross-compile & verify 0 libc/CRT symbols across all 8 targets
+make test-gpu-corpus    # 26/26 differential GPU-vs-CPU parity corpus
 ./tests/verify.sh       # 12/12 golden differential benchmarks vs Java TLC
 ./tests/test_stability.sh # 19/19 edge-case, error-handling & multi-worker tests
 ```

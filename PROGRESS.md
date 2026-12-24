@@ -1,6 +1,19 @@
 # IronTLA Progress
 
-Current version: `v1.1.3` (updated December 23, 2026).
+Current version: `v1.2.0` (updated December 24, 2026).
+
+## `v1.2.0` - General LTL Tableau Checker, Cross-Suite FuzzTLA Fixes, AOT/GPU Parity, and CI Overhaul (December 24, 2026)
+
+- **General LTL Tableau & Recursive Temporal Simplifier ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Added `@checker_ltl_tableau` (NNF compiler `@checker_ltl_compile`, tableau expander `@checker_ltl_expand`, on-demand atom/edge evaluators `@checker_ltl_eval_node` and `@checker_ltl_eval_edge`, product-graph iterative Tarjan SCC, Generalized Buchi acceptance over all `<>` obligations, and `@checker_scc_is_fair` projection) as a general fallback at `prop_unsupported` for arbitrary temporal combinations, bounded `\A`/`\E` temporal quantifiers, `LET`/`IF`/`AST_CALL` temporal expressions, and action atoms.
+  - Added recursive child simplification (`chk_c0_rec`/`retry_with_cl`) in `@checker_simplify_temporal` (e.g. `[]~<>(P) -> []~P`), and expanded `@checker_is_temporal_tautology` for empty-domain `\A` properties and empty `\E ... => ...` implications (`ttla-008-repro`, `ttla-016-repro`, `tlx-011-v6`).
+- **AOT / GPU `CHOOSE` Soundness & Evaluation Fixes ([src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll), [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll), [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added runtime `%ch_fnd == 0` trap in `ch_dyn` (`e_choose`) in [src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll) and rejected constant-`FALSE` `CHOOSE` predicates in [src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll) (`TLC/tlc-029-v2` now exits `75` consistently across interpreter, `--aot-cpu`, and default GPU).
+  - Fixed `fs_stream_run` in [src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll) to return 0 elements for `[D -> {}]` even with infinite `D` (`manyan-020-v9`, `manyan-043-v6`), passed `ENV_FLAG_KEEP_LAZY` in `bi_isfin` for `IsFiniteSet` over lazy function sets (`tlx-009-repro`, `tlx-009-v11`), and shifted `cur = nxt` in `u_enabled` for primed `(ENABLED A)'` (`tlx-008-repro`).
+- **CI, Docs, and Regression Coverage ([.github/workflows/ci.yml](file:///Users/mio/work/irontla/.github/workflows/ci.yml), [README.md](file:///Users/mio/work/irontla/README.md), [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Updated `actions/checkout` to `v7.0.1`, moved `make verify-ir` and all 6 Linux/RISC-V/Windows cross-builds into `ubuntu-24.04`, expanded Linux CI to run all 9 test scripts, and removed stale `make gpu` / module count drift from [README.md](file:///Users/mio/work/irontla/README.md).
+  - Added 14 new regression cases to [tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh).
+- **Verification:** Cross-suite `tlaplus/fuzztla` sweep: `1,332/1,401` pass across all 9 suites (`irontla`: `391/391`, `everystate`: `122/130`, `manyan`: `272/285`, `tla-rs`: `123/127`, `tlx`: `117/133`, `ttla`: `147/156`, `warpspec`: `114/119`, `TLC`: `45/56`, `SANY`: `1/4`) with **0** default-vs-`--no-aot` divergences (`aot_diff=0`).
 
 ## `v1.1.3` - Full 391/391 FuzzTLA Corpus Parity, Temporal Operators, and Evaluation Fixes (December 23, 2026)
 

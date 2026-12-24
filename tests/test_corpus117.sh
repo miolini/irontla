@@ -1200,6 +1200,142 @@ Prop == (<>[](x = 7)) ~> (Head(<<>>) = x)
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
+# Additional FuzzTLA cross-suite parity tests (v1.2.0)
+run_case "tlc_014_double_not_box" 0 '
+---- MODULE MTlc014 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == (x < 3 /\ x'\'' = x + 1) \/ UNCHANGED x
+Spec == Init /\ [][Next]_x
+Prop == [](~(~([](x >= 0))))
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlc_029_v2_choose_no_witness" 75 '
+---- MODULE MTlc029v2 ----
+EXTENDS Integers
+VARIABLES x, b
+Init == x = 0 /\ b = FALSE
+Next == x'\'' = (CHOOSE k \in {1} : FALSE) /\ b'\'' = b
+Spec == Init /\ [][Next]_<<x, b>>
+====' 'SPECIFICATION Spec'
+
+run_case "tlc_029_v2_choose_no_witness_aot" 75 '
+---- MODULE MTlc029v2Aot ----
+EXTENDS Integers
+VARIABLES x, b
+Init == x = 0 /\ b = FALSE
+Next == x'\'' = (CHOOSE k \in {1} : FALSE) /\ b'\'' = b
+Spec == Init /\ [][Next]_<<x, b>>
+====' 'SPECIFICATION Spec' --aot-cpu
+
+run_case "everystate_003_dia_not_dia" 0 '
+---- MODULE MEv003 ----
+VARIABLE b
+Init == b \in {TRUE, FALSE}
+Next == b'\'' = FALSE
+Spec == Init /\ [][Next]_b
+Prop == <>~<>(<<CASE b -> FALSE>>_b)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_010_let_temporal" 13 '
+---- MODULE MM010 ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+P == [](LET c == 1 IN <>(x = 3))
+====' 'SPECIFICATION Spec
+PROPERTY P'
+
+run_case "manyan_017_v6_box_imp_box_err" 0 '
+---- MODULE MM017v6 ----
+EXTENDS Integers, Sequences
+VARIABLES x, b
+Init == x = 0 /\ b = FALSE
+Next == x < 2 /\ x'\'' = x + 1 /\ b'\'' = FALSE
+Spec == Init /\ [][Next]_<<x, b>>
+Prop == []b => [](Head(<<>>) = x)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_020_v9_nat_to_empty" 0 '
+---- MODULE MM020v9 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = IF \A f \in [Nat -> {}] : FALSE THEN 1 ELSE 2
+Spec == Init /\ [][Next]_x
+====' 'SPECIFICATION Spec'
+
+run_case "manyan_043_v6_inv_nat_to_empty" 0 '
+---- MODULE MM043v6 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == \A f \in [Nat -> {}] : FALSE
+====' 'SPECIFICATION Spec
+INVARIANT Inv'
+
+run_case "tlx_008_enabled_prime" 12 '
+---- MODULE MTlx008 ----
+VARIABLES b, c
+Init == b = FALSE /\ c = FALSE
+Next == b = FALSE /\ b'\'' = TRUE /\ c'\'' = (ENABLED b)'\''
+Inv == c = FALSE
+====' 'INIT Init
+NEXT Next
+INVARIANT Inv'
+
+run_case "tlx_009_isfiniteset_inf_funcs" 0 '
+---- MODULE MTlx009 ----
+EXTENDS Integers, FiniteSets
+VARIABLE x
+Init == x = {IsFiniteSet({[i \in Int |-> 1], [i \in {1} |-> 1]})}
+Next == x'\'' = {IsFiniteSet({[i \in Int |-> 1], [i \in Int |-> 2]})}
+====' 'INIT Init
+NEXT Next'
+
+run_case "ttla_008_empty_forall_prop" 77 '
+---- MODULE MTtla008 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == \A q \in {} : x > 5
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "ttla_014_v2_box_not_dia" 12 '
+---- MODULE MTtla014v2 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = <<1, 2>>[x + 1]
+Spec == Init /\ [][Next]_x
+Prop == []~<>(x >= 1)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "warpspec_007_v3_box_not_dia_before_err" 12 '
+---- MODULE MW007v3 ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Prop == [](~<>(x = 0))
+Inv == IF x = 2 THEN <<1>>[2] = 1 ELSE TRUE
+====' 'SPECIFICATION Spec
+PROPERTY Prop
+INVARIANT Inv'
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

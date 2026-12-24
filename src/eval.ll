@@ -6443,6 +6443,27 @@ fs_stream_run:
   %fs_clp = alloca i64, align 8
   %fs_carr = call ptr @val_set_to_array(ptr %arena, ptr %fs_cv, ptr %fs_clp)
   %fs_clen = load i64, ptr %fs_clp, align 8
+  %fs_dt1 = icmp eq i64 %fs_dlen, -1
+  %fs_ct1 = icmp eq i64 %fs_clen, -1
+  %fs_ist = or i1 %fs_dt1, %fs_ct1
+  br i1 %fs_ist, label %fs_type_err, label %fs_chk_empty_inf
+
+fs_type_err:
+  %p_fsln = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 2
+  %fsln = load i32, ptr %p_fsln, align 4
+  call ptr @eval_err(ptr @.str_err_type, i32 %fsln)
+  ret i32 -1
+
+fs_chk_empty_inf:
+  %fs_dnz = icmp ne i64 %fs_dlen, 0
+  %fs_cz = icmp eq i64 %fs_clen, 0
+  %fs_empty_fn = and i1 %fs_dnz, %fs_cz
+  br i1 %fs_empty_fn, label %fs_ret_empty, label %fs_chk_inf
+
+fs_ret_empty:
+  ret i32 0
+
+fs_chk_inf:
   %fs_d_inf = icmp slt i64 %fs_dlen, 0
   %fs_c_inf = icmp slt i64 %fs_clen, 0
   %fs_sc_inf = or i1 %fs_d_inf, %fs_c_inf
@@ -9947,7 +9968,13 @@ chk_isfin:
 bi_isfin:
   store i32 1, ptr %out_handled, align 4
   %a0_f = load ptr, ptr %args, align 8
-  %v0_f = call ptr @eval_expr(ptr %arena, ptr %env, ptr %a0_f)
+  %isf_env = alloca %Env, align 8
+  call ptr @rt_memcpy(ptr %isf_env, ptr %env, i64 48)
+  %p_isf_fl = getelementptr inbounds %Env, ptr %isf_env, i32 0, i32 6
+  %isf_fl0 = load i32, ptr %p_isf_fl, align 4
+  %isf_fl1 = or i32 %isf_fl0, 512
+  store i32 %isf_fl1, ptr %p_isf_fl, align 4
+  %v0_f = call ptr @eval_expr(ptr %arena, ptr %isf_env, ptr %a0_f)
   %e_f = icmp eq ptr %v0_f, null
   br i1 %e_f, label %ret_null, label %bi_isfin_ok
 
@@ -16725,6 +16752,22 @@ u_enabled:
   %en_nxt0 = call ptr @state_new(ptr %arena, i32 %en_nv)
   %en_env = alloca %Env, align 8
   call ptr @rt_memcpy(ptr %en_env, ptr %env, i64 48)
+  %p_en_fl = getelementptr inbounds %Env, ptr %en_env, i32 0, i32 6
+  %en_fl0 = load i32, ptr %p_en_fl, align 4
+  %en_is_p = and i32 %en_fl0, 1
+  %en_primed = icmp ne i32 %en_is_p, 0
+  br i1 %en_primed, label %u_en_shift, label %u_en_go
+
+u_en_shift:
+  %p_en_src_nxt = getelementptr inbounds %Env, ptr %env, i32 0, i32 2
+  %en_src_nxt = load ptr, ptr %p_en_src_nxt, align 8
+  %p_en_cur = getelementptr inbounds %Env, ptr %en_env, i32 0, i32 1
+  store ptr %en_src_nxt, ptr %p_en_cur, align 8
+  %en_fl1 = and i32 %en_fl0, -2
+  store i32 %en_fl1, ptr %p_en_fl, align 4
+  br label %u_en_go
+
+u_en_go:
   %p_en_nxt = getelementptr inbounds %Env, ptr %en_env, i32 0, i32 2
   store ptr %en_nxt0, ptr %p_en_nxt, align 8
   ; Save outer streaming globals and use 1-shot short-circuiting callback

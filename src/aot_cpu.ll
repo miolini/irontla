@@ -5698,10 +5698,17 @@ chc_next:
   br label %chc_loop
 
 chc_abort:
+  %ch_all_false = phi i1 [ true, %chc_loop ], [ false, %chc_body ]
   store i64 %ch_saved_len, ptr %ch_len_p, align 8
-  br label %ch_dyn
+  %ch_ism = call i1 @ac_is_mlir(ptr %cg)
+  %ch_mlir_fail = and i1 %ch_all_false, %ch_ism
+  br i1 %ch_mlir_fail, label %fail_e, label %ch_dyn
 
 ch_dyn:
+  %ch_dyn_ism = call i1 @ac_is_mlir(ptr %cg)
+  br i1 %ch_dyn_ism, label %fail_e, label %ch_dyn_go
+
+ch_dyn_go:
   %ch_acc = call i64 @ac_emit_alloca_i64(ptr %cg)
   %ch_fnd = call i64 @ac_emit_alloca_i64(ptr %cg)
   %ch_z = call i64 @ac_emit_const_i64(ptr %cg, i64 0)
@@ -5720,6 +5727,9 @@ ch_dyn:
   %cc5 = getelementptr inbounds %IterCtx, ptr %ch_ctx, i32 0, i32 5
   store i64 %ch_fnd, ptr %cc5, align 8
   call void @ac_iter_set(ptr %cg, ptr %ch_set, ptr @ac_iter_expr_cb, ptr %ch_ctx)
+  %ch_fv = call i64 @ac_emit_load_i64(ptr %cg, i64 %ch_fnd)
+  %ch_nf = call i64 @ac_emit_icmp(ptr %cg, ptr @.s_pr_eq, i64 %ch_fv, i64 %ch_z)
+  call void @ac_emit_trap_if_ne0(ptr %cg, i64 %ch_nf)
   %ch_out = call i64 @ac_emit_load_i64(ptr %cg, i64 %ch_acc)
   store i32 2, ptr %out_cgv, align 4
   %cho2 = getelementptr inbounds %CgVal, ptr %out_cgv, i32 0, i32 2

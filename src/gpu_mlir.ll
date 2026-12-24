@@ -14898,6 +14898,15 @@ k_choose:
   %ch_ok = and i1 %ch_ok1, %ch_ok2
   br i1 %ch_ok, label %k_ch2, label %fail
 k_ch2:
+  %chp_k = load i32, ptr %chp, align 4
+  %chp_is_b = icmp eq i32 %chp_k, 2
+  %chp_ivp = getelementptr inbounds %AstNode, ptr %chp, i32 0, i32 4
+  %chp_iv = load i64, ptr %chp_ivp, align 8
+  %chp_isf = icmp eq i64 %chp_iv, 0
+  %chp_cf = and i1 %chp_is_b, %chp_isf
+  br i1 %chp_cf, label %fail, label %k_ch2_go
+
+k_ch2_go:
   %p_chs = getelementptr inbounds %AstNode, ptr %chb, i32 0, i32 1
   %chs = load i32, ptr %p_chs, align 4
   %p_chd = getelementptr inbounds %AstNode, ptr %chb, i32 0, i32 5

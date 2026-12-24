@@ -154,7 +154,7 @@ run_case "wave3_fatal_handled_fail (\\A e \\in Fatal : [](e \\in posted => <>(e 
   "$BIN" -workers 1 -cleanup -config tests/fixtures/FatalHandledFail.cfg tests/fixtures/FatalHandledFail.tla
 run_case "wave3_fatal_handled_pass (with WF -> EC=0)" "0" "No error has been found" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/FatalHandledPass.cfg tests/fixtures/FatalHandledPass.tla
-run_case "wave3_unsupported_temporal_fails_loudly (never silent exit 0)" "75|77|10|150" "Temporal property not checked|Unsupported|Error:" -- \
+run_case "wave3_unsupported_temporal_fails_loudly (general LTL tableau checks \E y : []<>P -> EC=13)" "13" "Temporal properties BadProp were violated" -- \
   "$BIN" -workers 1 -cleanup -config tests/fixtures/UnsupportedTemporal.cfg tests/fixtures/UnsupportedTemporal.tla
 
 echo "[10/10] RECURSIVE Arity Check, Leaf Action Trace Naming, & 110k-State Liveness Stress Test"
