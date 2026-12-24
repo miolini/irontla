@@ -1516,7 +1516,7 @@ Prop == \A q \in {1, 2} : (x >= 0 /\ FALSE)
 ====' 'SPECIFICATION Spec
 PROPERTY Prop'
 
-if [ "$(uname -s)" = "Darwin" ]; then
+if [ "$(uname -s)" = "Darwin" ] && { [ -f /opt/homebrew/lib/libMoltenVK.dylib ] || [ -f /opt/homebrew/lib/libvulkan.dylib ] || [ -f /usr/local/lib/libMoltenVK.dylib ]; }; then
   gdir="$TMP_DIR/gpu_choose_err"
   mkdir -p "$gdir"
   cat > "$gdir/GpuChooseErr.tla" <<'GEOF'

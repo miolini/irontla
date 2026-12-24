@@ -55,13 +55,13 @@ for tla in "$CORPUS_DIR"/*.tla; do
   set -e
 
   if [ "$exp_eligible" = "true" ]; then
-    if [ "$jrc" -ne 0 ] || ! rg -q '"eligible":true' "$jout"; then
+    if [ "$jrc" -ne 0 ] || ! grep -q '"eligible":true' "$jout"; then
       echo "  [FAIL] $base (expected eligible=true/rc=0, got rc=$jrc: $(cat "$jout"))" >&2
       fail=$((fail + 1))
       continue
     fi
   else
-    if [ "$jrc" -ne 1 ] || ! rg -q '"eligible":false' "$jout"; then
+    if [ "$jrc" -ne 1 ] || ! grep -q '"eligible":false' "$jout"; then
       echo "  [FAIL] $base (expected eligible=false/rc=1, got rc=$jrc: $(cat "$jout"))" >&2
       fail=$((fail + 1))
       continue
@@ -89,13 +89,13 @@ for tla in "$CORPUS_DIR"/*.tla; do
     set -e
     gdist="$(sed -n 's/.*, \([0-9][0-9]*\) distinct states found.*/\1/p' "$glog" | tail -n 1)"
     cdist="$(sed -n 's/.*, \([0-9][0-9]*\) distinct states found.*/\1/p' "$clog" | tail -n 1)"
-    if ! rg -q 'GPU kernel time:' "$glog"; then
+    if ! grep -q 'GPU kernel time:' "$glog"; then
       echo "  [FAIL] $base (did not execute GPU kernel)" >&2
       fail=$((fail + 1))
       continue
     fi
     if [ "$exp_zero_fail" = "true" ]; then
-      if [ "$grc" -eq 0 ] || ! rg -q '0 distinct states' "$glog"; then
+      if [ "$grc" -eq 0 ] || ! grep -q '0 distinct states' "$glog"; then
         echo "  [FAIL] $base (expected nonzero zero-state error, got rc=$grc)" >&2
         fail=$((fail + 1))
         continue
