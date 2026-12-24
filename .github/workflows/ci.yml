@@ -147,6 +147,10 @@ jobs:
       - name: Run Windows test suites (corpus117, stability, hardening, smt)
         shell: bash
         run: |
+          if [ ! -d vendor/tla-examples ]; then
+            mkdir -p vendor
+            git clone --depth 1 https://github.com/tlaplus/Examples.git vendor/tla-examples
+          fi
           for s in test_corpus117.sh test_stability.sh test_hardening.sh test_smt.sh; do
             IRONTLA_BIN=./build/irontla.exe bash "./tests/$s" --bin ./build/irontla.exe
           done
