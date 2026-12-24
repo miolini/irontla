@@ -1,6 +1,16 @@
 # IronTLA Progress
 
-Current version: `v1.4.0` (updated December 24, 2026).
+Current version: `v1.4.1` (updated December 24, 2026).
+
+## `v1.4.1` - Cross-Platform CI Fixes for Windows AOT Fallback, macOS Non-GPU Runner, and Linux GPU MCInnerFIFO (December 24, 2026)
+
+- **Windows AOT Fallback ([src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll)):**
+  - Checked `@sys_fork()` and `@sys_wait4()` return values and initialized wait status buffers in `do_compile` and `term_argv` so platforms without fork (Windows) fall back cleanly to the interpreter instead of returning uninitialized exit code `3`.
+- **GPU Model-Value Set Range Scoping ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):**
+  - Scoped hi-range (`32..63`) `.cfg` model-value set encoding in `fold_c_set` to modules that also define scalar model-value constants (`scan_scalar_mv`), keeping `MCInnerFIFO` `q[0..3]` span at `3` (`bitset_states=58320`, `dedup=0`) on Vulkan/llvmpipe.
+- **Test Harness ([tests/test_upstream_fixes.sh](file:///Users/mio/work/irontla/tests/test_upstream_fixes.sh)):**
+  - Guarded the `Gpu8Unbounded` `--gpu` run with `HAS_LIVE_GPU=1` so macOS CI runners without Vulkan/MoltenVK pass cleanly.
+- **Verification:** `make verify-ir`, `make check-version`, `MCInnerFIFO` `--gpu-report` (`bitset_states=58320`), cold-cache `MCInnerFIFO --gpu` (`3864 distinct states`, exit `0`), `test_upstream_fixes.sh` (`HAS_LIVE_GPU=0` and `1`), `make test-runtime`, `test_corpus117.sh`, `make test-gpu-corpus`, `tests/verify.sh`, and `make all-targets` all pass.
 
 ## `v1.4.0` - Concurrent Temp-File Safety, GPU Model-Value Parity, Recursive Liveness Pre-Eval, and FuzzTLA Conformance (December 24, 2026)
 

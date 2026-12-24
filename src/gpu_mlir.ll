@@ -28015,9 +28015,32 @@ init_ctx:
   %ca = load ptr, ptr %p_ca, align 8
   %p_nca = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 9
   %nca = load i64, ptr %p_nca, align 8
-  br label %fold_c_loop
+  br label %scan_scalar_mv
+
+scan_scalar_mv:
+  %sci = phi i64 [ 0, %init_ctx ], [ %nsci, %scan_scalar_next ]
+  %has_scalar_mv = phi i1 [ false, %init_ctx ], [ %nhas_smv, %scan_scalar_next ]
+  %sc_done = icmp sge i64 %sci, %nca
+  br i1 %sc_done, label %fold_c_loop, label %scan_scalar_step
+
+scan_scalar_step:
+  %sc_sl = getelementptr inbounds ptr, ptr %ca, i64 %sci
+  %sc_nd = load ptr, ptr %sc_sl, align 8
+  %sc_rp = getelementptr inbounds %AstNode, ptr %sc_nd, i32 0, i32 5
+  %sc_rhs = load ptr, ptr %sc_rp, align 8
+  %sc_rk = load i32, ptr %sc_rhs, align 4
+  %sc_k4 = icmp eq i32 %sc_rk, 4
+  %sc_k7 = icmp eq i32 %sc_rk, 7
+  %sc_mv = or i1 %sc_k4, %sc_k7
+  %nhas_smv = or i1 %has_scalar_mv, %sc_mv
+  br label %scan_scalar_next
+
+scan_scalar_next:
+  %nsci = add i64 %sci, 1
+  br label %scan_scalar_mv
+
 fold_c_loop:
-  %ci = phi i64 [ 0, %init_ctx ], [ %nci, %fold_c_ok ]
+  %ci = phi i64 [ 0, %scan_scalar_mv ], [ %nci, %fold_c_ok ]
   %cdone = icmp sge i64 %ci, %nca
   br i1 %cdone, label %resolve_init_next, label %fold_c_step
 fold_c_step:
@@ -28056,7 +28079,8 @@ fold_cs_chk_k0:
   %cs_mv4 = icmp eq i32 %cs_k0, 4
   %cs_mv7 = icmp eq i32 %cs_k0, 7
   %cs_mv = or i1 %cs_mv4, %cs_mv7
-  %cs_hiv = zext i1 %cs_mv to i32
+  %cs_use_hi = and i1 %cs_mv, %has_scalar_mv
+  %cs_hiv = zext i1 %cs_use_hi to i32
   store i32 %cs_hiv, ptr @g_gpu_intern_hi, align 4
   br label %fold_cs_res
 

@@ -101,11 +101,13 @@ Spec == Init /\ [][Next]_vars
 Inv == s1 <= 3
 ==============================================================================
 EOF
-"$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
-if ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpu8u.log" || ! grep -Eq '4 distinct states found' "$tmp_dir/gpu8u.log"; then
-  cat "$tmp_dir/gpu8u.log"
-  echo 'Unbounded 8-slot safety spec must now run on GPU via dedup=1 CAS hash table (4 distinct states).' >&2
-  exit 1
+if [ "$HAS_LIVE_GPU" -eq 1 ]; then
+  "$bin" --gpu -config "$tmp_dir/Common.cfg" "$tmp_dir/Gpu8Unbounded.tla" > "$tmp_dir/gpu8u.log" 2>&1
+  if ! grep -Eq 'GPU kernel time:' "$tmp_dir/gpu8u.log" || ! grep -Eq '4 distinct states found' "$tmp_dir/gpu8u.log"; then
+    cat "$tmp_dir/gpu8u.log"
+    echo 'Unbounded 8-slot safety spec must now run on GPU via dedup=1 CAS hash table (4 distinct states).' >&2
+    exit 1
+  fi
 fi
 cat <<'EOF' > "$tmp_dir/GpuFullApp.tla"
 ---------------------------- MODULE GpuFullApp ----------------------------

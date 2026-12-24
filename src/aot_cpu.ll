@@ -9128,6 +9128,14 @@ do_compile:
   store ptr null, ptr %sa3, align 8
 
   %cpid = call i32 @sys_fork()
+  %c_fork_err = icmp slt i32 %cpid, 0
+  br i1 %c_fork_err, label %c_fork_fail, label %c_fork_ok
+
+c_fork_fail:
+  call void @buf_free(ptr %cbuf)
+  br label %ret_fb
+
+c_fork_ok:
   %c_is_ch = icmp eq i32 %cpid, 0
   br i1 %c_is_ch, label %c_exec, label %c_wait
 
@@ -9138,11 +9146,14 @@ c_exec:
 
 c_wait:
   %cstat = alloca i32, align 4
-  call i32 @sys_wait4(i32 %cpid, ptr %cstat)
+  store i32 -1, ptr %cstat, align 4
+  %cw_rc = call i32 @sys_wait4(i32 %cpid, ptr %cstat)
   call void @buf_free(ptr %cbuf)
   call i32 @sys_unlink(ptr %tmp_ll)
   %cs = load i32, ptr %cstat, align 4
-  %c_ok = icmp eq i32 %cs, 0
+  %cw_ok = icmp sge i32 %cw_rc, 0
+  %cs_zero = icmp eq i32 %cs, 0
+  %c_ok = and i1 %cw_ok, %cs_zero
   br i1 %c_ok, label %run_bin, label %ret_fb
 
 run_bin:
@@ -9396,6 +9407,13 @@ term_argv:
   call void @io_flush_all()
   %envp2 = call ptr @sys_get_envp()
   %rpid = call i32 @sys_fork()
+  %r_fork_err = icmp slt i32 %rpid, 0
+  br i1 %r_fork_err, label %r_err_ret, label %r_fork_ok
+
+r_err_ret:
+  ret i32 -1
+
+r_fork_ok:
   %r_is_ch = icmp eq i32 %rpid, 0
   br i1 %r_is_ch, label %r_exec, label %r_wait
 
@@ -9406,7 +9424,12 @@ r_exec:
 
 r_wait:
   %rstat = alloca i32, align 4
-  call i32 @sys_wait4(i32 %rpid, ptr %rstat)
+  store i32 -1, ptr %rstat, align 4
+  %rw_rc = call i32 @sys_wait4(i32 %rpid, ptr %rstat)
+  %rw_err = icmp slt i32 %rw_rc, 0
+  br i1 %rw_err, label %r_err_ret, label %r_wait_ok
+
+r_wait_ok:
   %rs = load i32, ptr %rstat, align 4
   %rc_raw = lshr i32 %rs, 8
   %rc = and i32 %rc_raw, 255
