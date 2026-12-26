@@ -1,6 +1,24 @@
 # IronTLA Progress
 
-Current version: `v1.5.0` (updated December 26, 2026).
+Current version: `v1.6.0` (updated December 26, 2026).
+
+## `v1.6.0` - AOT CPU Parity, GPU MLIR Safety Guards, Interval Streaming, and Conformance (December 26, 2026)
+
+- **GPU MLIR Safety, Recursion, & Alias Fixes ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):**
+  - Added NULL domain guard and fixed `AST_BOUND_VAR.items` symbol ID indexing in `@gm_scan_ranges`.
+  - Added `@g_gpu_call_depth` recursion caps (`< 32`) across `gm_emit_set_mask`, `gm_emit_i1` (`k_call_go`), and `gm_emit_card_dyn_flt`, plus a 2 MB MLIR buffer cap in `@gm_emit_exists_bounds` and `@gm_emit_action_one`.
+  - Fixed variable-alias set expression resolution in `gm_bind_call_args`, `gm_is_set_expr`, `gm_find_set_ref_slot`, and `gm_emit_set_mask`.
+  - Verified 0 crashes across 213 `vendor/tla-examples` `--gpu-report` configs and all `tests/test_upstream_fixes.sh` / `make test-gpu-corpus` (`26/26`) GPU tests.
+- **Interpreter Interval Streaming & Temporal Conformance ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll), [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Added finite `VAL_INTERVAL` streaming in `@eval_bounds_iter` (`mat_dom:`) for single non-tuple bounds in modes `0, 1, 4, 5` without materializing large integer ranges.
+  - Added `@checker_op_uses_param` and updated `@checker_is_const_level` (`AST_OP_CALL`, `AST_LET`) to ignore unused operator parameters and unused `LET` bindings.
+- **AOT CPU Parity & Runtime Hardening ([src/aot_cpu.ll](file:///Users/mio/work/irontla/src/aot_cpu.ll), [runtime/aot_bfs_runtime.ll](file:///Users/mio/work/irontla/runtime/aot_bfs_runtime.ll)):**
+  - Fixed `c2` non-AST pointer dereferences (`k == 14 || k == 15`), missing `CASE` `OTHER` runtime trap, constant invariant skipping (`rmask == 0`), finite interval iteration cap, strict set/comparability/infinite-set guards, `e_unary` operator validation, `UNCHANGED` / primed-guard action checks, and signal exit status decoding in `r_wait_ok`.
+  - Added `@g_aot_in_drain` re-entrancy guard in `@aot_bfs_drain_cands` / `@aot_runtime_err`, broke on `inv_viol` / `store_inv`, and mixed `@g_aot_rt_data` FNV-1a hash into the cached AOT binary key in `@aot_cpu_run`.
+  - Verified 0 diffs across all 1,404 FuzzTLA `--aot-cpu` vs `--no-aot` comparisons.
+- **Verification ([tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Added 6 regression tests to `tests/test_corpus117.sh` (`173/173` passed).
+  - Verified `tests/test_upstream_fixes.sh`, `make test-gpu-corpus`, `tests/verify.sh` (`12/12`), `tests/test_hardening.sh`, `tests/test_smt.sh`, `tests/test_dropin.sh`, `tests/test_stability.sh`, `tests/test_all_gaps.sh`, `tests/test_wave3.sh`, `tests/test_final_gaps.sh`, `tests/test_liveness_oom.sh`, `tests/test_issue1.sh`, `make test-runtime`, and `make all-targets` all pass.
 
 ## `v1.5.0` - GPU Pre-Checks, Lazy GPU `LET` Traps, and FuzzTLA Temporal/SANY Fixes (December 26, 2026)
 

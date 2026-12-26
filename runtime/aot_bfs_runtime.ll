@@ -2109,11 +2109,38 @@ done:
   ret void
 }
 
+@g_aot_active_ctx = internal global ptr null, align 8
+@g_aot_in_drain = internal global i32 0, align 4
+
 @.str_aot_arith_err = private unnamed_addr constant [53 x i8] c"Error: Arithmetic error or 32-bit integer overflow.\0A\00"
 
-define void @aot_runtime_err(i32 %code) noinline noreturn {
+define void @aot_runtime_err(i32 %code) noinline {
 entry:
+  %actx = load ptr, ptr @g_aot_active_ctx, align 8
+  %has_ctx = icmp ne ptr %actx, null
+  br i1 %has_ctx, label %chk_reent, label %do_exit
+chk_reent:
+  %in_dr = load i32, ptr @g_aot_in_drain, align 4
+  %is_dr = icmp ne i32 %in_dr, 0
+  br i1 %is_dr, label %chk_ctrl_only, label %chk_pending
+chk_pending:
+  call void @aot_bfs_drain_cands(ptr %actx)
+  br label %chk_ctrl_only
+chk_ctrl_only:
+  %p_ctrl = getelementptr inbounds %AotCtx, ptr %actx, i32 0, i32 0
+  %ctrl = load ptr, ptr %p_ctrl, align 8
+  %has_ctrl = icmp ne ptr %ctrl, null
+  br i1 %has_ctrl, label %chk_ec, label %do_exit
+chk_ec:
+  %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
+  %ec = load atomic i32, ptr %p_ec acquire, align 4
+  %already_err = icmp ne i32 %ec, 0
+  br i1 %already_err, label %ret_suppressed, label %do_exit
+ret_suppressed:
+  ret void
+do_exit:
   call void @io_write_cstr(i32 2, ptr @.str_aot_arith_err)
+  call void @io_flush_all()
   call void @sys_exit(i32 %code)
   unreachable
 }
@@ -2227,6 +2254,7 @@ entry:
   br i1 %empty, label %ret_done, label %prep
 
 prep:
+  store i32 1, ptr @g_aot_in_drain, align 4
   %p_fps = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 11
   %cfps = load ptr, ptr %p_fps, align 8
   %p_dms = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 12
@@ -2581,13 +2609,13 @@ inv_viol:
   %p_ec = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 13
   %ecas = cmpxchg ptr %p_ec, i32 0, i32 12 acq_rel monotonic, align 4
   %ewon = extractvalue { i32, i1 } %ecas, 1
-  br i1 %ewon, label %store_inv, label %cand_next
+  br i1 %ewon, label %store_inv, label %drain_done
 
 store_inv:
   %p_ei = getelementptr inbounds %AotCtrl, ptr %ctrl, i32 0, i32 14
   store atomic i32 %inv_rc, ptr %p_ei release, align 4
   call void @aot_save_err_state(ptr %nxt_st)
-  br label %cand_next
+  br label %drain_done
 
 push_buf:
   %p_cnt = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 5
@@ -2611,6 +2639,7 @@ cand_next:
   br label %cand_loop
 
 drain_done:
+  store i32 0, ptr @g_aot_in_drain, align 4
   store i64 0, ptr %p_cc, align 8
   br label %ret_done
 
@@ -2636,6 +2665,7 @@ entry:
 ; -----------------------------------------------------------------------------
 define void @aot_bfs_emit(ptr %ctx, ptr %nxt_st) alwaysinline {
 entry:
+  store ptr %ctx, ptr @g_aot_active_ctx, align 8
   %p_hs = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 9
   store i32 1, ptr %p_hs, align 4
   %p_gen = getelementptr inbounds %AotCtx, ptr %ctx, i32 0, i32 6

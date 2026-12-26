@@ -2020,6 +2020,185 @@ GEOF
   fi
 fi
 
+# v1.6.0 regression suite: GPU MLIR guards, interval streaming, temporal const-level, AOT parity
+v16dir="$TMP_DIR/v16_regressions"
+mkdir -p "$v16dir"
+
+# 1. GPU --gpu-report on deep recursive operator + tuple bound (must exit 1 cleanly, no crash)
+cat > "$v16dir/GpuRecFold.tla" <<'GEOF'
+---- MODULE GpuRecFold ----
+EXTENDS Integers
+RECURSIVE Fact(_)
+Fact(n) == IF n <= 0 THEN 1 ELSE n + Fact(n - 1)
+VARIABLE x
+Init == x \in 0..2
+Next == \E <<a, b>> \in {<<0, 1>>} : x' = Fact(a + 35 + b) % 3
+Inv == x >= 0
+====
+GEOF
+cat > "$v16dir/GpuRecFold.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+set +e
+"$BIN" --gpu-report --no-aot -config "$v16dir/GpuRecFold.cfg" "$v16dir/GpuRecFold.tla" > "$v16dir/gpurec.log" 2>&1
+grrc=$?
+set -e
+if [ "$grrc" -eq 1 ]; then
+  echo "  [PASS] v16_gpu_report_rec_fold (exit=$grrc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_gpu_report_rec_fold: expected exit 1, got $grrc"
+  cat "$v16dir/gpurec.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 2. Interpreter large finite VAL_INTERVAL streaming (CHOOSE + early-exit \A)
+cat > "$v16dir/IntervalStream.tla" <<'GEOF'
+---- MODULE IntervalStream ----
+EXTENDS Integers
+VARIABLE x
+Init == x = CHOOSE y \in 0..1000000000 : y = 5
+Next == UNCHANGED x
+Inv == ~(\A y \in 0..1000000000 : y < 3) /\ (x = 5)
+====
+GEOF
+cat > "$v16dir/IntervalStream.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -config "$v16dir/IntervalStream.cfg" "$v16dir/IntervalStream.tla" > "$v16dir/ivstream.log" 2>&1
+ivrc=$?
+set -e
+if [ "$ivrc" -eq 0 ] && grep -Fq "1 distinct state" "$v16dir/ivstream.log"; then
+  echo "  [PASS] v16_interval_streaming (exit=$ivrc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_interval_streaming: expected exit 0, got $ivrc"
+  cat "$v16dir/ivstream.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 3. Temporal const-level conformance with unused param & unused LET
+cat > "$v16dir/TemporalUnused.tla" <<'GEOF'
+---- MODULE TemporalUnused ----
+EXTENDS Integers
+VARIABLE x
+Op(a, b) == a = 0
+Init == x = 0
+Next == x' = (x + 1) % 2
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Prop == LET unused == x' IN Op(x, x') ~> (x = 1)
+====
+GEOF
+cat > "$v16dir/TemporalUnused.cfg" <<'GEOF'
+SPECIFICATION Spec
+PROPERTY Prop
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -config "$v16dir/TemporalUnused.cfg" "$v16dir/TemporalUnused.tla" > "$v16dir/tempu.log" 2>&1
+turc=$?
+set -e
+if [ "$turc" -eq 0 ]; then
+  echo "  [PASS] v16_temporal_unused_param_let (exit=$turc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_temporal_unused_param_let: expected exit 0, got $turc"
+  cat "$v16dir/tempu.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 4a. AOT parity: CASE without OTHER + invariant error-first (rc=75)
+cat > "$v16dir/AotCaseErr.tla" <<'GEOF'
+---- MODULE AotCaseErr ----
+EXTENDS Integers
+VARIABLE x
+Init == x \in {TRUE, FALSE}
+Next == UNCHANGED x
+Inv == CASE x -> FALSE
+====
+GEOF
+cat > "$v16dir/AotCaseErr.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --aot-cpu --no-gpu -config "$v16dir/AotCaseErr.cfg" "$v16dir/AotCaseErr.tla" > "$v16dir/aotcase.log" 2>&1
+acrc=$?
+set -e
+if [ "$acrc" -eq 75 ]; then
+  echo "  [PASS] v16_aot_case_error_first (exit=$acrc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_aot_case_error_first: expected exit 75, got $acrc"
+  cat "$v16dir/aotcase.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 4b. AOT parity: invariant violation before arithmetic error on later state (rc=12)
+cat > "$v16dir/AotInvBeforeErr.tla" <<'GEOF'
+---- MODULE AotInvBeforeErr ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == (x = 0 /\ x' = 1) \/ (x = 1 /\ (1 \div 0 = 0) /\ x' = 2)
+Inv == x = 0
+====
+GEOF
+cat > "$v16dir/AotInvBeforeErr.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --aot-cpu --no-gpu -config "$v16dir/AotInvBeforeErr.cfg" "$v16dir/AotInvBeforeErr.tla" > "$v16dir/aotinv.log" 2>&1
+airc=$?
+set -e
+if [ "$airc" -eq 12 ]; then
+  echo "  [PASS] v16_aot_inv_before_arith_err (exit=$airc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_aot_inv_before_arith_err: expected exit 12, got $airc"
+  cat "$v16dir/aotinv.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 4c. AOT parity: UNCHANGED on non-variable + primed var inside guard (rc=75)
+cat > "$v16dir/AotPrimeGuard.tla" <<'GEOF'
+---- MODULE AotPrimeGuard ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == (x' = 1 => x' = 1) /\ UNCHANGED 1
+Inv == x >= 0
+====
+GEOF
+cat > "$v16dir/AotPrimeGuard.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --aot-cpu --no-gpu -config "$v16dir/AotPrimeGuard.cfg" "$v16dir/AotPrimeGuard.tla" > "$v16dir/aotpg.log" 2>&1
+aprc=$?
+set -e
+if [ "$aprc" -eq 75 ]; then
+  echo "  [PASS] v16_aot_prime_guard_unchanged (exit=$aprc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v16_aot_prime_guard_unchanged: expected exit 75, got $aprc"
+  cat "$v16dir/aotpg.log"
+  FAIL=$((FAIL + 1))
+fi
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

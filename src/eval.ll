@@ -6489,13 +6489,132 @@ eval_dom_mat:
   br i1 %dv_null, label %ret_err, label %mat_dom
 
 mat_dom:
+  ; Stream finite VAL_INTERVAL (tag=8, (flags & 8)==0) for single non-tuple bound in modes 0,1,4,5
+  %iv_tag = load i32, ptr %dom_v, align 4
+  %iv_is8 = icmp eq i32 %iv_tag, 8
+  %iv_flp = getelementptr inbounds %Val, ptr %dom_v, i32 0, i32 1
+  %iv_fl = load i32, ptr %iv_flp, align 4
+  %iv_inf_b = and i32 %iv_fl, 8
+  %iv_fin = icmp eq i32 %iv_inf_b, 0
+  %iv_ok1 = and i1 %iv_is8, %iv_fin
+  br i1 %iv_ok1, label %iv_stream_chk, label %mat_dom_arr
+
+iv_stream_chk:
+  %iv_m0 = icmp eq i32 %mode, 0
+  %iv_m1 = icmp eq i32 %mode, 1
+  %iv_m4 = icmp eq i32 %mode, 4
+  %iv_m5 = icmp eq i32 %mode, 5
+  %iv_m01 = or i1 %iv_m0, %iv_m1
+  %iv_m45 = or i1 %iv_m4, %iv_m5
+  %iv_mok = or i1 %iv_m01, %iv_m45
+  %iv_bfp = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 3
+  %iv_bf = load i32, ptr %iv_bfp, align 4
+  %iv_tb = and i32 %iv_bf, 8
+  %iv_nt = icmp eq i32 %iv_tb, 0
+  %iv_vcp = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 9
+  %iv_vc = load i64, ptr %iv_vcp, align 8
+  %iv_v1 = icmp sle i64 %iv_vc, 1
+  %iv_ok2 = and i1 %iv_mok, %iv_nt
+  %iv_go = and i1 %iv_ok2, %iv_v1
+  br i1 %iv_go, label %iv_stream_prep, label %mat_dom_arr
+
+iv_stream_prep:
+  %iv_lop = getelementptr inbounds %Val, ptr %dom_v, i32 0, i32 3
+  %iv_hip = getelementptr inbounds %Val, ptr %dom_v, i32 0, i32 4
+  %iv_lo = load i64, ptr %iv_lop, align 8
+  %iv_hi = load i64, ptr %iv_hip, align 8
+  %iv_emp = icmp sgt i64 %iv_lo, %iv_hi
+  br i1 %iv_emp, label %mat_dom_chk_e, label %iv_stream_sym
+
+iv_stream_sym:
+  %iv_vsp = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 8
+  %iv_vsyms = load ptr, ptr %iv_vsp, align 8
+  %iv_s0p = getelementptr inbounds %AstNode, ptr %bnode, i32 0, i32 1
+  %iv_sym0 = load i32, ptr %iv_s0p, align 4
+  %iv_has_vs = icmp ne ptr %iv_vsyms, null
+  %iv_has_vc = icmp sgt i64 %iv_vc, 0
+  %iv_use_a = and i1 %iv_has_vs, %iv_has_vc
+  br i1 %iv_use_a, label %iv_lsym, label %iv_sym_ok
+
+iv_lsym:
+  %iv_vs0 = load i32, ptr %iv_vsyms, align 4
+  br label %iv_sym_ok
+
+iv_sym_ok:
+  %iv_sym = phi i32 [ %iv_vs0, %iv_lsym ], [ %iv_sym0, %iv_stream_sym ]
+  %iv_nb = add i64 %b_idx, 1
+  %iv_nkl = add i64 %key_len, 1
+  %iv_nenv = alloca %Env, align 8
+  %iv_sval = alloca %Val, align 8
+  call ptr @rt_memset(ptr %iv_sval, i8 0, i64 40)
+  store i32 1, ptr %iv_sval, align 4
+  %iv_sval_a = getelementptr inbounds %Val, ptr %iv_sval, i32 0, i32 3
+  %iv_old_v = call ptr @loc_swap(i32 %iv_sym, ptr null)
+  br label %iv_loop
+
+iv_loop:
+  %iv_cur = phi i64 [ %iv_lo, %iv_sym_ok ], [ %iv_nxt, %iv_next ]
+  %iv_done = icmp sgt i64 %iv_cur, %iv_hi
+  br i1 %iv_done, label %iv_done_lbl, label %iv_body
+
+iv_body:
+  br i1 %iv_m4, label %iv_mk_arena, label %iv_mk_stack
+
+iv_mk_arena:
+  %iv_av = call ptr @val_make_int(ptr %arena, i64 %iv_cur)
+  br label %iv_step
+
+iv_mk_stack:
+  store i64 %iv_cur, ptr %iv_sval_a, align 8
+  br label %iv_step
+
+iv_step:
+  %iv_el = phi ptr [ %iv_av, %iv_mk_arena ], [ %iv_sval, %iv_mk_stack ]
+  %iv_kslot = getelementptr inbounds ptr, ptr %key_buf, i64 %key_len
+  store ptr %iv_el, ptr %iv_kslot, align 8
+  call void @env_push(ptr %iv_nenv, ptr %env, i32 %iv_sym, ptr %iv_el, i32 0)
+  call void @loc_restore(i32 %iv_sym, ptr %iv_el)
+  %iv_vr = call i32 @eval_bounds_iter(ptr %arena, ptr %iv_nenv, ptr %bounds, i64 %iv_nb, i64 %b_cnt, i64 0, i32 %mode, ptr %body, ptr %acc, ptr %key_buf, i64 %iv_nkl)
+  %iv_stop = icmp ne i32 %iv_vr, 0
+  br i1 %iv_stop, label %iv_ret_vr, label %iv_next
+
+iv_ret_vr:
+  %iv_is_ch_hit = icmp eq i32 %iv_vr, 3
+  %iv_clone_ch = and i1 %iv_m5, %iv_is_ch_hit
+  br i1 %iv_clone_ch, label %iv_chk_acc, label %iv_ret_rst
+
+iv_chk_acc:
+  %iv_accv = load ptr, ptr %acc, align 8
+  %iv_is_stk = icmp eq ptr %iv_accv, %iv_sval
+  br i1 %iv_is_stk, label %iv_do_clone, label %iv_ret_rst
+
+iv_do_clone:
+  %iv_cv = call ptr @val_make_int(ptr %arena, i64 %iv_cur)
+  store ptr %iv_cv, ptr %acc, align 8
+  br label %iv_ret_rst
+
+iv_ret_rst:
+  call void @loc_restore(i32 %iv_sym, ptr %iv_old_v)
+  ret i32 %iv_vr
+
+iv_next:
+  %iv_nxt = add i64 %iv_cur, 1
+  br label %iv_loop
+
+iv_done_lbl:
+  call void @loc_restore(i32 %iv_sym, ptr %iv_old_v)
+  ret i32 0
+
+mat_dom_arr:
   %dlen_p = alloca i64, align 8
-  %darr = call ptr @val_set_to_array(ptr %arena, ptr %dom_v, ptr %dlen_p)
-  %dlen = load i64, ptr %dlen_p, align 8
-  %dlen_inf = icmp slt i64 %dlen, 0
+  %darr0 = call ptr @val_set_to_array(ptr %arena, ptr %dom_v, ptr %dlen_p)
+  %dlen0 = load i64, ptr %dlen_p, align 8
+  %dlen_inf = icmp slt i64 %dlen0, 0
   br i1 %dlen_inf, label %err_inf, label %mat_dom_chk_e
 
 mat_dom_chk_e:
+  %darr = phi ptr [ %darr0, %mat_dom_arr ], [ null, %iv_stream_prep ]
+  %dlen = phi i64 [ %dlen0, %mat_dom_arr ], [ 0, %iv_stream_prep ]
   %is_empty_d = icmp eq i64 %dlen, 0
   %eb_start = add i64 %b_idx, 1
   %has_more_b = icmp slt i64 %eb_start, %b_cnt

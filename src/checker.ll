@@ -15075,9 +15075,103 @@ do_call_chk_params:
   %cop_npp = getelementptr inbounds %AstNode, ptr %cop, i32 0, i32 9
   %cop_ps = load ptr, ptr %cop_psp, align 8
   %cop_np = load i64, ptr %cop_npp, align 8
-  %cop_uses_p = call i1 @checker_ast_uses_any_sym(ptr %cob, ptr %cop_ps, i64 %cop_np, i32 0)
-  br i1 %cop_uses_p, label %chk_c0, label %ret_yes
+  %ca_ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %ca_cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %ca_it = load ptr, ptr %ca_ip, align 8
+  %ca_cn = load i64, ptr %ca_cp, align 8
+  %ca_ok1 = icmp ne ptr %ca_it, null
+  %ca_ok2 = icmp sgt i64 %ca_cn, 0
+  %ca_go = and i1 %ca_ok1, %ca_ok2
+  br i1 %ca_go, label %ca_loop, label %ret_yes
+ca_loop:
+  %cai = phi i64 [ 0, %do_call_chk_params ], [ %cai_n, %ca_cont ]
+  %ca_has_p = icmp slt i64 %cai, %cop_np
+  %ca_ps_ok = icmp ne ptr %cop_ps, null
+  %ca_chk_p = and i1 %ca_has_p, %ca_ps_ok
+  br i1 %ca_chk_p, label %ca_test_p, label %ca_eval_arg
+ca_test_p:
+  %ca_psp = getelementptr inbounds i32, ptr %cop_ps, i64 %cai
+  %ca_psym = load i32, ptr %ca_psp, align 4
+  %ca_used = call i1 @checker_op_uses_param(ptr %mod, ptr %cob, i32 %ca_psym, i32 0)
+  br i1 %ca_used, label %ca_eval_arg, label %ca_cont
+ca_eval_arg:
+  %ca_sl = getelementptr inbounds ptr, ptr %ca_it, i64 %cai
+  %ca_arg = load ptr, ptr %ca_sl, align 8
+  %ca_nn = icmp ne ptr %ca_arg, null
+  br i1 %ca_nn, label %ca_eval_go, label %ca_cont
+ca_eval_go:
+  %ca_r = call i1 @checker_is_const_level(ptr %mod, ptr %ca_arg, i32 %d_cb)
+  br i1 %ca_r, label %ca_cont, label %ret_no
+ca_cont:
+  %cai_n = add i64 %cai, 1
+  %ca_more = icmp slt i64 %cai_n, %ca_cn
+  br i1 %ca_more, label %ca_loop, label %ret_yes
 chk_c0:
+  %is_let = icmp eq i32 %k, 17
+  br i1 %is_let, label %do_let, label %chk_c0_go
+do_let:
+  %d1_let = add i32 %depth, 1
+  %lt_bdp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %lt_bd = load ptr, ptr %lt_bdp, align 8
+  %lt_bd_ok = call i1 @checker_is_const_level(ptr %mod, ptr %lt_bd, i32 %d1_let)
+  br i1 %lt_bd_ok, label %do_let_defs, label %ret_no
+do_let_defs:
+  %lt_ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %lt_cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %lt_it = load ptr, ptr %lt_ip, align 8
+  %lt_cn = load i64, ptr %lt_cp, align 8
+  %lt_ok1 = icmp ne ptr %lt_it, null
+  %lt_ok2 = icmp sgt i64 %lt_cn, 0
+  %lt_go = and i1 %lt_ok1, %lt_ok2
+  br i1 %lt_go, label %lt_loop, label %ret_yes
+lt_loop:
+  %lti = phi i64 [ 0, %do_let_defs ], [ %lti_n, %lt_cont ]
+  %lt_sl = getelementptr inbounds ptr, ptr %lt_it, i64 %lti
+  %lt_def = load ptr, ptr %lt_sl, align 8
+  %lt_dnn = icmp ne ptr %lt_def, null
+  br i1 %lt_dnn, label %lt_chk_use, label %lt_cont
+lt_chk_use:
+  %lt_op_p = getelementptr inbounds %AstNode, ptr %lt_def, i32 0, i32 1
+  %lt_op = load i32, ptr %lt_op_p, align 4
+  %lt_in_bd = call i1 @checker_op_uses_param(ptr %mod, ptr %lt_bd, i32 %lt_op, i32 0)
+  br i1 %lt_in_bd, label %lt_chk_def, label %lt_chk_other
+lt_chk_other:
+  br label %lt_o_loop
+lt_o_loop:
+  %lto = phi i64 [ 0, %lt_chk_other ], [ %lto_n, %lt_o_next ]
+  %lto_done = icmp sge i64 %lto, %lt_cn
+  br i1 %lto_done, label %lt_cont, label %lt_o_body
+lt_o_body:
+  %lto_same = icmp eq i64 %lto, %lti
+  br i1 %lto_same, label %lt_o_next, label %lt_o_b2
+lt_o_b2:
+  %lto_sl = getelementptr inbounds ptr, ptr %lt_it, i64 %lto
+  %lto_def = load ptr, ptr %lto_sl, align 8
+  %lto_nn = icmp ne ptr %lto_def, null
+  br i1 %lto_nn, label %lt_o_b3, label %lt_o_next
+lt_o_b3:
+  %lto_opp = getelementptr inbounds %AstNode, ptr %lto_def, i32 0, i32 1
+  %lto_op = load i32, ptr %lto_opp, align 4
+  %lto_u1 = call i1 @checker_op_uses_param(ptr %mod, ptr %lt_bd, i32 %lto_op, i32 0)
+  br i1 %lto_u1, label %lt_o_b4, label %lt_o_next
+lt_o_b4:
+  %lto_rhsp = getelementptr inbounds %AstNode, ptr %lto_def, i32 0, i32 5
+  %lto_rhs = load ptr, ptr %lto_rhsp, align 8
+  %lto_u2 = call i1 @checker_op_uses_param(ptr %mod, ptr %lto_rhs, i32 %lt_op, i32 0)
+  br i1 %lto_u2, label %lt_chk_def, label %lt_o_next
+lt_o_next:
+  %lto_n = add i64 %lto, 1
+  br label %lt_o_loop
+lt_chk_def:
+  %lt_rhsp = getelementptr inbounds %AstNode, ptr %lt_def, i32 0, i32 5
+  %lt_rhs = load ptr, ptr %lt_rhsp, align 8
+  %lt_r = call i1 @checker_is_const_level(ptr %mod, ptr %lt_rhs, i32 %d1_let)
+  br i1 %lt_r, label %lt_cont, label %ret_no
+lt_cont:
+  %lti_n = add i64 %lti, 1
+  %lt_more = icmp slt i64 %lti_n, %lt_cn
+  br i1 %lt_more, label %lt_loop, label %ret_yes
+chk_c0_go:
   %d1 = add i32 %depth, 1
   %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %c0 = load ptr, ptr %c0p, align 8
@@ -15134,6 +15228,157 @@ it_cont:
   %i_n = add i64 %i, 1
   %more = icmp slt i64 %i_n, %cnt
   br i1 %more, label %it_loop, label %ret_yes
+ret_yes:
+  ret i1 true
+ret_no:
+  ret i1 false
+}
+
+define internal i1 @checker_op_uses_param(ptr %mod, ptr %node, i32 %psym, i32 %depth) {
+entry:
+  %isn = icmp eq ptr %node, null
+  %tood = icmp sgt i32 %depth, 24
+  %stop = or i1 %isn, %tood
+  br i1 %stop, label %ret_no, label %chk
+chk:
+  %d1 = add i32 %depth, 1
+  %kp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %opp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %k = load i32, ptr %kp, align 4
+  %o = load i32, ptr %opp, align 4
+  %is_id = icmp eq i32 %k, 4
+  br i1 %is_id, label %do_id, label %chk_call
+do_id:
+  %hit = icmp eq i32 %o, %psym
+  ret i1 %hit
+chk_call:
+  %is_cl = icmp eq i32 %k, 40
+  br i1 %is_cl, label %do_call, label %chk_let
+do_call:
+  %cl_hit = icmp eq i32 %o, %psym
+  br i1 %cl_hit, label %ret_yes, label %do_call_lu
+do_call_lu:
+  %callee = call ptr @module_find_op(ptr %mod, i32 %o)
+  %cal_nn = icmp ne ptr %callee, null
+  br i1 %cal_nn, label %do_call_ar, label %chk_c0
+do_call_ar:
+  %cal_c0p = getelementptr inbounds %AstNode, ptr %callee, i32 0, i32 5
+  %cal_c0 = load ptr, ptr %cal_c0p, align 8
+  %cal_psp = getelementptr inbounds %AstNode, ptr %callee, i32 0, i32 8
+  %cal_ps = load ptr, ptr %cal_psp, align 8
+  %cal_npp = getelementptr inbounds %AstNode, ptr %callee, i32 0, i32 9
+  %cal_np = load i64, ptr %cal_npp, align 8
+  %n_ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %n_it = load ptr, ptr %n_ip, align 8
+  %n_cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %n_cn = load i64, ptr %n_cp, align 8
+  %ar_eq = icmp eq i64 %cal_np, %n_cn
+  %c0_nn = icmp ne ptr %cal_c0, null
+  %ps_nn = icmp ne ptr %cal_ps, null
+  %it_nn = icmp ne ptr %n_it, null
+  %ok_a = and i1 %ar_eq, %c0_nn
+  %ok_b = and i1 %ps_nn, %it_nn
+  %ok_c = and i1 %ok_a, %ok_b
+  br i1 %ok_c, label %cl_loop_pre, label %chk_c0
+cl_loop_pre:
+  %n_gt0 = icmp sgt i64 %n_cn, 0
+  br i1 %n_gt0, label %cl_loop, label %ret_no
+cl_loop:
+  %ji = phi i64 [ 0, %cl_loop_pre ], [ %ji_n, %cl_cont ]
+  %j_psp = getelementptr inbounds i32, ptr %cal_ps, i64 %ji
+  %j_psym = load i32, ptr %j_psp, align 4
+  %j_u1 = call i1 @checker_op_uses_param(ptr %mod, ptr %cal_c0, i32 %j_psym, i32 %d1)
+  br i1 %j_u1, label %cl_chk_arg, label %cl_cont
+cl_chk_arg:
+  %j_ap = getelementptr inbounds ptr, ptr %n_it, i64 %ji
+  %j_arg = load ptr, ptr %j_ap, align 8
+  %j_u2 = call i1 @checker_op_uses_param(ptr %mod, ptr %j_arg, i32 %psym, i32 %d1)
+  br i1 %j_u2, label %ret_yes, label %cl_cont
+cl_cont:
+  %ji_n = add i64 %ji, 1
+  %j_more = icmp slt i64 %ji_n, %n_cn
+  br i1 %j_more, label %cl_loop, label %ret_no
+chk_let:
+  %is_let = icmp eq i32 %k, 17
+  br i1 %is_let, label %do_let, label %chk_c0
+do_let:
+  %l_bdp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %l_bd = load ptr, ptr %l_bdp, align 8
+  %l_ubd = call i1 @checker_op_uses_param(ptr %mod, ptr %l_bd, i32 %psym, i32 %d1)
+  br i1 %l_ubd, label %ret_yes, label %do_let_defs
+do_let_defs:
+  %l_ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %l_it = load ptr, ptr %l_ip, align 8
+  %l_cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %l_cn = load i64, ptr %l_cp, align 8
+  %l_ok1 = icmp ne ptr %l_it, null
+  %l_ok2 = icmp sgt i64 %l_cn, 0
+  %l_go = and i1 %l_ok1, %l_ok2
+  br i1 %l_go, label %dl_loop, label %ret_no
+dl_loop:
+  %li = phi i64 [ 0, %do_let_defs ], [ %li_n, %dl_cont ]
+  %l_sl = getelementptr inbounds ptr, ptr %l_it, i64 %li
+  %l_def = load ptr, ptr %l_sl, align 8
+  %l_dnn = icmp ne ptr %l_def, null
+  br i1 %l_dnn, label %dl_chk, label %dl_cont
+dl_chk:
+  %l_opp = getelementptr inbounds %AstNode, ptr %l_def, i32 0, i32 1
+  %l_op = load i32, ptr %l_opp, align 4
+  %l_u1 = call i1 @checker_op_uses_param(ptr %mod, ptr %l_bd, i32 %l_op, i32 %d1)
+  br i1 %l_u1, label %dl_chk_rhs, label %dl_cont
+dl_chk_rhs:
+  %l_rhsp = getelementptr inbounds %AstNode, ptr %l_def, i32 0, i32 5
+  %l_rhs = load ptr, ptr %l_rhsp, align 8
+  %l_u2 = call i1 @checker_op_uses_param(ptr %mod, ptr %l_rhs, i32 %psym, i32 %d1)
+  br i1 %l_u2, label %ret_yes, label %dl_cont
+dl_cont:
+  %li_n = add i64 %li, 1
+  %l_more = icmp slt i64 %li_n, %l_cn
+  br i1 %l_more, label %dl_loop, label %ret_no
+chk_c0:
+  %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %c0p, align 8
+  %r0 = call i1 @checker_op_uses_param(ptr %mod, ptr %c0, i32 %psym, i32 %d1)
+  br i1 %r0, label %ret_yes, label %chk_c1
+chk_c1:
+  %c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %c1p, align 8
+  %r1 = call i1 @checker_op_uses_param(ptr %mod, ptr %c1, i32 %psym, i32 %d1)
+  br i1 %r1, label %ret_yes, label %chk_c2
+chk_c2:
+  %is_if = icmp eq i32 %k, 14
+  %is_cs = icmp eq i32 %k, 15
+  %has_c2 = or i1 %is_if, %is_cs
+  br i1 %has_c2, label %do_c2, label %chk_it
+do_c2:
+  %c2p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %c2p, align 8
+  %r2 = call i1 @checker_op_uses_param(ptr %mod, ptr %c2, i32 %psym, i32 %d1)
+  br i1 %r2, label %ret_yes, label %chk_it
+chk_it:
+  %is_bnd = icmp eq i32 %k, 22
+  %is_opd = icmp eq i32 %k, 42
+  %skip_it = or i1 %is_bnd, %is_opd
+  br i1 %skip_it, label %ret_no, label %do_it
+do_it:
+  %ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %items = load ptr, ptr %ip, align 8
+  %icnt = load i64, ptr %cp, align 8
+  %ok1 = icmp ne ptr %items, null
+  %ok2 = icmp sgt i64 %icnt, 0
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %it_loop, label %ret_no
+it_loop:
+  %i = phi i64 [ 0, %do_it ], [ %i_n, %it_cont ]
+  %sl = getelementptr inbounds ptr, ptr %items, i64 %i
+  %ch = load ptr, ptr %sl, align 8
+  %ri = call i1 @checker_op_uses_param(ptr %mod, ptr %ch, i32 %psym, i32 %d1)
+  br i1 %ri, label %ret_yes, label %it_cont
+it_cont:
+  %i_n = add i64 %i, 1
+  %more = icmp slt i64 %i_n, %icnt
+  br i1 %more, label %it_loop, label %ret_no
 ret_yes:
   ret i1 true
 ret_no:
