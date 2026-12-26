@@ -9490,6 +9490,98 @@ ret_orig:
 }
 
 ; Bind all 0-arg LET definitions into ctx->local_syms/local_regs (supporting scalar/bool & set exprs)
+define internal i1 @gm_ast_may_trap(ptr %node, i32 %depth) {
+entry:
+  %isn = icmp eq ptr %node, null
+  %tood = icmp sgt i32 %depth, 16
+  %stop = or i1 %isn, %tood
+  br i1 %stop, label %ret_no, label %chk
+
+chk:
+  %kp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 0
+  %opp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
+  %k = load i32, ptr %kp, align 4
+  %op = load i32, ptr %opp, align 4
+  %is_ch = icmp eq i32 %k, 21
+  br i1 %is_ch, label %ret_yes, label %chk_bin
+
+chk_bin:
+  %is_b = icmp eq i32 %k, 11
+  %is_div = icmp eq i32 %op, 14
+  %is_mod = icmp eq i32 %op, 15
+  %is_dm = or i1 %is_div, %is_mod
+  %b_trap = and i1 %is_b, %is_dm
+  br i1 %b_trap, label %ret_yes, label %chk_head
+
+chk_head:
+  %is_cl = icmp eq i32 %k, 40
+  br i1 %is_cl, label %chk_head2, label %chk_c0
+
+chk_head2:
+  %s_hd = call i32 @intern_str(ptr @.g_head_s, i64 4)
+  %is_hd = icmp eq i32 %op, %s_hd
+  br i1 %is_hd, label %ret_yes, label %chk_c0
+
+chk_c0:
+  %d1 = add i32 %depth, 1
+  %c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
+  %c0 = load ptr, ptr %c0p, align 8
+  %r0 = call i1 @gm_ast_may_trap(ptr %c0, i32 %d1)
+  br i1 %r0, label %ret_yes, label %chk_c1
+
+chk_c1:
+  %c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
+  %c1 = load ptr, ptr %c1p, align 8
+  %r1 = call i1 @gm_ast_may_trap(ptr %c1, i32 %d1)
+  br i1 %r1, label %ret_yes, label %chk_c2
+
+chk_c2:
+  %is_if = icmp eq i32 %k, 14
+  %is_cs = icmp eq i32 %k, 15
+  %has_c2 = or i1 %is_if, %is_cs
+  br i1 %has_c2, label %do_c2, label %chk_items
+
+do_c2:
+  %c2p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
+  %c2 = load ptr, ptr %c2p, align 8
+  %r2 = call i1 @gm_ast_may_trap(ptr %c2, i32 %d1)
+  br i1 %r2, label %ret_yes, label %chk_items
+
+chk_items:
+  %is_bnd = icmp eq i32 %k, 22
+  %is_opd = icmp eq i32 %k, 42
+  %skip_it = or i1 %is_bnd, %is_opd
+  br i1 %skip_it, label %ret_no, label %do_items
+
+do_items:
+  %ip = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 8
+  %cp = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 9
+  %items = load ptr, ptr %ip, align 8
+  %cnt = load i64, ptr %cp, align 8
+  %ok1 = icmp ne ptr %items, null
+  %ok2 = icmp sgt i64 %cnt, 0
+  %ok_it = and i1 %ok1, %ok2
+  br i1 %ok_it, label %it_loop, label %ret_no
+
+it_loop:
+  %ii = phi i64 [ 0, %do_items ], [ %ii1, %it_next ]
+  %sl = getelementptr inbounds ptr, ptr %items, i64 %ii
+  %ch = load ptr, ptr %sl, align 8
+  %ri = call i1 @gm_ast_may_trap(ptr %ch, i32 %d1)
+  br i1 %ri, label %ret_yes, label %it_next
+
+it_next:
+  %ii1 = add i64 %ii, 1
+  %more = icmp slt i64 %ii1, %cnt
+  br i1 %more, label %it_loop, label %ret_no
+
+ret_yes:
+  ret i1 true
+
+ret_no:
+  ret i1 false
+}
+
 define internal i32 @gm_bind_let_defs(ptr %ctx, ptr %let_node, i32 %use_next, ptr %out_old_nl) {
 entry:
   %p_nl = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 12
@@ -9544,7 +9636,9 @@ eval_def:
   %dbk = load i32, ptr %db, align 4
   %db_is_ex = icmp eq i32 %dbk, 37
   %db_is_fd = icmp eq i32 %dbk, 34
-  %db_is_sp = or i1 %db_is_ex, %db_is_fd
+  %db_traps = call i1 @gm_ast_may_trap(ptr %db, i32 0)
+  %db_is_sp0 = or i1 %db_is_ex, %db_is_fd
+  %db_is_sp = or i1 %db_is_sp0, %db_traps
   br i1 %db_is_sp, label %store_let_ex, label %eval_def_v
 store_let_ex:
   %cnl64_e = sext i32 %cnl to i64
@@ -14642,9 +14736,30 @@ k_ident:
   ; 1. Local bound variable (e.g. \E x \in lo..hi)
   %lreg = call i64 @gm_find_local(ptr %ctx, i32 %sym)
   %has_l = icmp sge i64 %lreg, 0
-  br i1 %has_l, label %ret_lreg, label %chk_var
+  br i1 %has_l, label %ret_lreg, label %chk_loc_op
 ret_lreg:
   ret i64 %lreg
+
+chk_loc_op:
+  %kl_li = call i32 @gm_find_local_idx(ptr %ctx, i32 %sym)
+  %kl_hli = icmp sge i32 %kl_li, 0
+  br i1 %kl_hli, label %chk_loc_op2, label %chk_var
+chk_loc_op2:
+  %kl_li64 = sext i32 %kl_li to i64
+  %kl_opp = getelementptr inbounds [32 x ptr], ptr @g_gpu_loc_op_ptr, i64 0, i64 %kl_li64
+  %kl_op = load ptr, ptr %kl_opp, align 8
+  %kl_hop = icmp ne ptr %kl_op, null
+  br i1 %kl_hop, label %chk_loc_op3, label %chk_var
+chk_loc_op3:
+  %kl_dep = load i32, ptr @g_gpu_call_depth, align 4
+  %kl_dok = icmp slt i32 %kl_dep, 16
+  br i1 %kl_dok, label %chk_loc_op4, label %fail
+chk_loc_op4:
+  %kl_dep1 = add i32 %kl_dep, 1
+  store i32 %kl_dep1, ptr @g_gpu_call_depth, align 4
+  %kl_rv = call i64 @gm_emit_i32(ptr %ctx, ptr %kl_op, i32 %use_next)
+  store i32 %kl_dep, ptr @g_gpu_call_depth, align 4
+  ret i64 %kl_rv
 
 chk_var:
   %p_mod = getelementptr inbounds %GpuCtx, ptr %ctx, i32 0, i32 1
@@ -17596,6 +17711,26 @@ k_id:
   %hop = icmp ne ptr %op, null
   br i1 %hop, label %k_id_np, label %k_id_bvar
 k_id_bvar:
+  %ki_li = call i32 @gm_find_local_idx(ptr %ctx, i32 %s)
+  %ki_hli = icmp sge i32 %ki_li, 0
+  br i1 %ki_hli, label %ki_loc_op2, label %k_id_bvar_i32
+ki_loc_op2:
+  %ki_li64 = sext i32 %ki_li to i64
+  %ki_opp = getelementptr inbounds [32 x ptr], ptr @g_gpu_loc_op_ptr, i64 0, i64 %ki_li64
+  %ki_op = load ptr, ptr %ki_opp, align 8
+  %ki_hop = icmp ne ptr %ki_op, null
+  br i1 %ki_hop, label %ki_loc_op3, label %k_id_bvar_i32
+ki_loc_op3:
+  %ki_dep = load i32, ptr @g_gpu_call_depth, align 4
+  %ki_dok = icmp slt i32 %ki_dep, 16
+  br i1 %ki_dok, label %ki_loc_op4, label %fail
+ki_loc_op4:
+  %ki_dep1 = add i32 %ki_dep, 1
+  store i32 %ki_dep1, ptr @g_gpu_call_depth, align 4
+  %ki_rv = call i64 @gm_emit_i1(ptr %ctx, ptr %ki_op, i32 %use_next)
+  store i32 %ki_dep, ptr @g_gpu_call_depth, align 4
+  ret i64 %ki_rv
+k_id_bvar_i32:
   %r_bvv = call i64 @gm_emit_i32(ptr %ctx, ptr %node, i32 %use_next)
   %ok_bvv = icmp sge i64 %r_bvv, 0
   br i1 %ok_bvv, label %k_id_bcmp, label %fail

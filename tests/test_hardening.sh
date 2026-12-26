@@ -219,8 +219,8 @@ run_case "bi_foldfn_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE 
 run_case "bi_bagcard_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = BagCardinality(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
 run_case "bi_antifn_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = AntiFunction(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
 run_case "bi_isinj_nonfn" 75 $'---- MODULE M ----\nEXTENDS Functions\nVARIABLE x\nInit == x = IsInjective(42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
-run_case "bi_bagplus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = (42 (+) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
-run_case "bi_bagminus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags\nVARIABLE x\nInit == x = (42 (-) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagplus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags, TLC\nVARIABLE x\nInit == x = (42 (+) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
+run_case "bi_bagminus_nonfn" 75 $'---- MODULE M ----\nEXTENDS Bags, TLC\nVARIABLE x\nInit == x = (42 (-) (1 :> 1))\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
 run_case "bi_bagadd_nonfn" 75 $'---- MODULE M ----\nEXTENDS BagsExt\nVARIABLE x\nInit == x = BagAdd(42, 1)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
 run_case "bi_apafoldseq_nonseq" 75 $'---- MODULE M ----\nEXTENDS Apalache\nVARIABLE x\nInit == x = ApaFoldSeqLeft(LAMBDA a,b: a+b, 0, 42)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu
 run_case "bi_causal_nonseq" 75 $'---- MODULE M ----\nEXTENDS VectorClocks\nVARIABLE x\nInit == x = CausalOrder(42, LAMBDA a: a, LAMBDA a: 1, LAMBDA a: a)\nNext == UNCHANGED x\n====' $'INIT Init\nNEXT Next' --no-gpu

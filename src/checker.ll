@@ -429,6 +429,9 @@ declare void @eval_clear_state_cache()
 @.str_err_nl           = private unnamed_addr constant [2 x i8]  c"\0A\00"
 @.str_err_sany_ta      = private unnamed_addr constant [50 x i8] c"Error: Temporal formula in arithmetic operation.\0A\00"
 @.str_err_sany_le      = private unnamed_addr constant [41 x i8] c"Error: Label not allowed inside EXCEPT.\0A\00"
+@.s_TLC_chk            = private unnamed_addr constant [4 x i8]  c"TLC\00"
+@.s_TLCExt_chk         = private unnamed_addr constant [7 x i8]  c"TLCExt\00"
+@.str_err_sany_tlc     = private unnamed_addr constant [46 x i8] c"Error: Operator :> or @@ requires module TLC\0A\00"
 @g_ltl_must_eval       = internal global i64 0
 
 ; -----------------------------------------------------------------------------
@@ -870,7 +873,18 @@ do_box_pure:
   %b_ht = call i1 @checker_has_temporal(ptr %mod, ptr %c0, i32 0)
   %b_hp = call i1 @checker_has_prime(ptr %mod, ptr %c0, i32 0)
   %b_np = or i1 %b_ht, %b_hp
-  br i1 %b_np, label %rec_c0_tail, label %ret_0
+  br i1 %b_np, label %do_box_ae, label %ret_0
+
+do_box_ae:
+  %b_dia = call ptr @checker_tchild(ptr %c0, i32 9)
+  %b_dia_nn = icmp ne ptr %b_dia, null
+  br i1 %b_dia_nn, label %do_box_ae_pure, label %rec_c0_tail
+
+do_box_ae_pure:
+  %ba_ht = call i1 @checker_has_temporal(ptr %mod, ptr %b_dia, i32 0)
+  %ba_hp = call i1 @checker_has_prime(ptr %mod, ptr %b_dia, i32 0)
+  %ba_np = or i1 %ba_ht, %ba_hp
+  br i1 %ba_np, label %rec_c0_tail, label %ret_0
 
 rec_c0_tail:
   %r_t = call i32 @checker_sp512_eval_preds(ptr %state_arena, ptr %mod, ptr %env, ptr %c0, i32 %d1)
@@ -967,11 +981,22 @@ bin_lt_lchk2:
   %l0_46 = icmp eq i32 %l0_k, 46
   %l0_8 = icmp eq i32 %l0_op, 8
   %l0_box = and i1 %l0_46, %l0_8
+  br i1 %l0_box, label %ret_0, label %bin_lt_lchk_dia
+
+bin_lt_lchk_dia:
+  %l0_9 = icmp eq i32 %l0_op, 9
+  %l0_dia = and i1 %l0_46, %l0_9
+  br i1 %l0_dia, label %rec_both_1, label %bin_lt_lchk_lt
+
+bin_lt_lchk_lt:
   %l0_11 = icmp eq i32 %l0_k, 11
   %l0_28 = icmp eq i32 %l0_op, 28
   %l0_lt = and i1 %l0_11, %l0_28
-  %l0_skip = or i1 %l0_box, %l0_lt
-  br i1 %l0_skip, label %ret_0, label %bin_lt_rchk
+  br i1 %l0_lt, label %bin_lt_lchk_lt_rhs, label %bin_lt_rchk
+
+bin_lt_lchk_lt_rhs:
+  %l1_cf = call i1 @checker_is_const_false_expr(ptr %state_arena, ptr %mod, ptr %c1)
+  br i1 %l1_cf, label %bin_lt_rchk, label %ret_0
 
 bin_lt_rchk:
   %l1_nn = icmp ne ptr %c1, null
@@ -4492,12 +4517,12 @@ mode_leadsto:
   %lt_q_dia = call ptr @checker_tchild(ptr %lt_q1, i32 9)
   %lt_q_unw = icmp ne ptr %lt_q_dia, null
   %lt_q = select i1 %lt_q_unw, ptr %lt_q_dia, ptr %lt_q1
-  %lt_q_has_prime = call i1 @checker_has_prime(ptr %mod, ptr %lt_q, i32 0)
-  br i1 %lt_q_has_prime, label %liveness_err_75, label %lt_chk_cf
-
-lt_chk_cf:
   %lt_is_cf = call i1 @checker_is_const_false_expr(ptr %scratch_arena, ptr %mod, ptr %lt_p)
-  br i1 %lt_is_cf, label %q_iter_next, label %lt_chk_rhs_box
+  br i1 %lt_is_cf, label %q_iter_next, label %lt_chk_prime
+
+lt_chk_prime:
+  %lt_q_has_prime = call i1 @checker_has_prime(ptr %mod, ptr %lt_q, i32 0)
+  br i1 %lt_q_has_prime, label %liveness_err_75, label %lt_chk_rhs_box
 
 lt_chk_rhs_box:
   ; P ~> []<>Q -> P ~> Q [mode 2]; P ~> []Q -> mode 15
@@ -9349,6 +9374,67 @@ ret_null:
   ret ptr null
 }
 
+define internal i1 @checker_mod_extends_tlc(ptr %mod) {
+entry:
+  %isn = icmp eq ptr %mod, null
+  br i1 %isn, label %ret_no, label %chk_ext
+
+chk_ext:
+  %s_tlc = call i32 @intern_str(ptr @.s_TLC_chk, i64 3)
+  %s_tlce = call i32 @intern_str(ptr @.s_TLCExt_chk, i64 6)
+  %p_ne = getelementptr inbounds %Module, ptr %mod, i32 0, i32 4
+  %p_es = getelementptr inbounds %Module, ptr %mod, i32 0, i32 7
+  %ne = load i32, ptr %p_ne, align 4
+  %es = load ptr, ptr %p_es, align 8
+  %ne64 = sext i32 %ne to i64
+  %has_e = icmp sgt i64 %ne64, 0
+  %e_ok = icmp ne ptr %es, null
+  %go_e = and i1 %has_e, %e_ok
+  br i1 %go_e, label %eloop, label %chk_sub
+
+eloop:
+  %ei = phi i64 [ 0, %chk_ext ], [ %ei_n, %enext ]
+  %ep = getelementptr inbounds i32, ptr %es, i64 %ei
+  %ev = load i32, ptr %ep, align 4
+  %m0 = icmp eq i32 %ev, %s_tlc
+  %m1 = icmp eq i32 %ev, %s_tlce
+  %m01 = or i1 %m0, %m1
+  br i1 %m01, label %ret_yes, label %enext
+
+enext:
+  %ei_n = add i64 %ei, 1
+  %emore = icmp slt i64 %ei_n, %ne64
+  br i1 %emore, label %eloop, label %chk_sub
+
+chk_sub:
+  %p_ns = getelementptr inbounds %Module, ptr %mod, i32 0, i32 13
+  %p_sm = getelementptr inbounds %Module, ptr %mod, i32 0, i32 12
+  %ns = load i64, ptr %p_ns, align 8
+  %sm = load ptr, ptr %p_sm, align 8
+  %has_s = icmp sgt i64 %ns, 0
+  %s_ok = icmp ne ptr %sm, null
+  %go_s = and i1 %has_s, %s_ok
+  br i1 %go_s, label %sloop, label %ret_no
+
+sloop:
+  %si = phi i64 [ 0, %chk_sub ], [ %si_n, %snext ]
+  %sp = getelementptr inbounds ptr, ptr %sm, i64 %si
+  %sub = load ptr, ptr %sp, align 8
+  %sr = call i1 @checker_mod_extends_tlc(ptr %sub)
+  br i1 %sr, label %ret_yes, label %snext
+
+snext:
+  %si_n = add i64 %si, 1
+  %smore = icmp slt i64 %si_n, %ns
+  br i1 %smore, label %sloop, label %ret_no
+
+ret_yes:
+  ret i1 true
+
+ret_no:
+  ret i1 false
+}
+
 define internal i1 @checker_mod_extends_finitesets(ptr %mod) {
 entry:
   %isn = icmp eq ptr %mod, null
@@ -9585,7 +9671,23 @@ chk_ta:
   %le16 = icmp sle i32 %o, 16
   %is_ar = and i1 %ge11, %le16
   %ta_go = and i1 %is_bin, %is_ar
-  br i1 %ta_go, label %do_ta, label %chk_exc
+  br i1 %ta_go, label %do_ta, label %chk_tlc_op
+
+chk_tlc_op:
+  %is_o26 = icmp eq i32 %o, 26
+  %is_o27 = icmp eq i32 %o, 27
+  %is_tlc_o = or i1 %is_o26, %is_o27
+  %tlc_go = and i1 %is_bin, %is_tlc_o
+  br i1 %tlc_go, label %do_tlc_chk, label %chk_exc
+
+do_tlc_chk:
+  %has_tlc = call i1 @checker_mod_extends_tlc(ptr %mod)
+  br i1 %has_tlc, label %chk_c0, label %err_tlc_op
+
+err_tlc_op:
+  call void @io_write_cstr(i32 2, ptr @.str_err_sany_tlc)
+  call void @io_flush_all()
+  ret i32 150
 do_ta:
   %ta_c0p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %ta_c1p = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
@@ -9830,6 +9932,55 @@ next:
   br i1 %more, label %loop, label %ret_ok
 ret_ok:
   ret i32 0
+}
+
+; -----------------------------------------------------------------------------
+; Exported: @checker_run_prechecks(ptr %mod) -> i32
+; Runs ASSUME / missing RECURSIVE / SANY / int32-literal checks before GPU dispatch.
+; -----------------------------------------------------------------------------
+define i32 @checker_run_prechecks(ptr %mod) {
+entry:
+  %sc = alloca %Arena, align 8
+  %rc0 = call i32 @arena_init(ptr %sc, i64 67108864)
+  %err0 = icmp slt i32 %rc0, 0
+  br i1 %err0, label %ret_oom, label %chk_assume
+
+ret_oom:
+  ret i32 152
+
+chk_assume:
+  %a_rc = call i32 @checker_check_assumes(ptr %sc, ptr %mod)
+  call void @eval_clear_state_cache()
+  call void @arena_reset(ptr %sc)
+  %a_fail = icmp ne i32 %a_rc, 0
+  br i1 %a_fail, label %ret_err_a, label %chk_mrec
+
+ret_err_a:
+  call void @arena_destroy(ptr %sc)
+  ret i32 %a_rc
+
+chk_mrec:
+  %m_rc = call i32 @checker_check_missing_recursive(ptr %mod)
+  %m_fail = icmp ne i32 %m_rc, 0
+  br i1 %m_fail, label %ret_err_m, label %chk_sany
+
+ret_err_m:
+  call void @arena_destroy(ptr %sc)
+  ret i32 %m_rc
+
+chk_sany:
+  %s_rc = call i32 @checker_check_sany_ast(ptr %mod)
+  %s_fail = icmp ne i32 %s_rc, 0
+  br i1 %s_fail, label %ret_err_s, label %chk_i32
+
+ret_err_s:
+  call void @arena_destroy(ptr %sc)
+  ret i32 %s_rc
+
+chk_i32:
+  %i_rc = call i32 @checker_check_int32_literals(ptr %mod)
+  call void @arena_destroy(ptr %sc)
+  ret i32 %i_rc
 }
 
 ; -----------------------------------------------------------------------------
@@ -14888,13 +15039,11 @@ do_id_find:
   %opn_ok = icmp ne ptr %opn, null
   br i1 %opn_ok, label %do_id_0arg, label %ret_yes
 do_id_0arg:
-  %ocnt_p = getelementptr inbounds %AstNode, ptr %opn, i32 0, i32 9
-  %ocnt = load i64, ptr %ocnt_p, align 8
-  %is_0 = icmp eq i64 %ocnt, 0
-  br i1 %is_0, label %do_id_rec, label %ret_yes
-do_id_rec:
   %ob_p = getelementptr inbounds %AstNode, ptr %opn, i32 0, i32 5
   %ob = load ptr, ptr %ob_p, align 8
+  %ob_ok = icmp ne ptr %ob, null
+  br i1 %ob_ok, label %do_id_rec, label %ret_yes
+do_id_rec:
   %d_id = add i32 %depth, 1
   %r_id = call i1 @checker_is_const_level(ptr %mod, ptr %ob, i32 %d_id)
   ret i1 %r_id
@@ -15371,7 +15520,7 @@ do_id_litf:
   br i1 %idb_isf, label %do_call_ret1, label %do_id3_rec
 do_id3_rec:
   %d3 = add i32 %depth, 1
-  %rid = call i32 @checker_has_const_false_conj_d(ptr %arena, ptr %mod, ptr %env, ptr %idb, i32 %d3, i1 %allow_expr)
+  %rid = call i32 @checker_has_const_false_conj_d(ptr %arena, ptr %mod, ptr %env, ptr %idb, i32 %d3, i1 true)
   ret i32 %rid
 chk_let:
   %is_let = icmp eq i32 %k, 17

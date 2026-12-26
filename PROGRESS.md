@@ -1,6 +1,21 @@
 # IronTLA Progress
 
-Current version: `v1.4.2` (updated December 24, 2026).
+Current version: `v1.5.0` (updated December 26, 2026).
+
+## `v1.5.0` - GPU Pre-Checks, Lazy GPU `LET` Traps, and FuzzTLA Temporal/SANY Fixes (December 26, 2026)
+
+- **GPU Static & `ASSUME` Pre-Checks ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll), [src/main.ll](file:///Users/mio/work/irontla/src/main.ll)):**
+  - Exported `@checker_run_prechecks` (`ASSUME`, missing `RECURSIVE`, SANY AST checks, and 32-bit integer literal bounds) and invoked it at `gpu_exec_prep` before both explicit `--gpu` and auto-GPU execution, fixing GPU vs CPU parity on `MCReplicatedLog` and `MCVoting` (`150` on both).
+- **GPU Lazy `LET` Trap Lowering ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll)):**
+  - Added `@gm_ast_may_trap` (`CHOOSE`, `\div`, `%`, `Head`) so `@gm_bind_let_defs` binds potentially trapping `LET` definitions lazily in `@g_gpu_loc_op_ptr`, unwrapped on demand in `gm_emit_i32` (`k_ident`) and `gm_emit_i1` (`k_id_bvar`). Fixes `MCWriteThroughCache` and `MCLiveWriteThroughCache` GPU vs CPU parity (`5196 distinct states`, exit `0`).
+- **Temporal, Level-Check, & SANY Fixes ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Evaluated constant-false LHS before checking primes on `P ~> Q` RHS in `mode_leadsto` and recursed into operator bodies in `@checker_is_const_level` (`everystate-012-*`, `manyan-015-*`).
+  - Allowed 0-arg operator definitions in `@checker_has_const_false_conj_d` (`do_id3_rec`) to fold to constant-false (`manyan-038-repro/v2/v3/v8`).
+  - Updated `@checker_sp512_eval_preds` (`do_box` for `[]<>P` after `Inv`, `bin_lt` for `<>P ~> Q` and `(P ~> FALSE) ~> FALSE`) fixing `ttla-027-v7`, `tlx-028-v5`, and `ttla-005-v2`.
+  - Added `@checker_mod_extends_tlc` and SANY check in `@checker_ast_sany_err` rejecting `:>` / `@@` without `EXTENDS TLC` (`warpspec-010-v3`).
+- **Regression Tests & Verification ([tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh), [tests/test_hardening.sh](file:///Users/mio/work/irontla/tests/test_hardening.sh)):**
+  - Added 8 new regression cases (including `gpu_assume_false` and `gpu_lazy_let_head`) to `tests/test_corpus117.sh` (`167/167`) and updated `bi_bagplus_nonfn` / `bi_bagminus_nonfn` in `tests/test_hardening.sh` to `EXTENDS Bags, TLC`.
+  - Verified `make check-version`, `make verify-ir`, `make test-runtime`, `tests/test_corpus117.sh`, `tests/test_upstream_fixes.sh`, `make test-gpu-corpus`, `tests/verify.sh`, `tests/test_hardening.sh` (`103/103`), `tests/test_smt.sh`, `make all-targets`, and FuzzTLA (`1,378/1,404` including `tlc=255->iron=75`, `0` `irontla/*` regressions).
 
 ## `v1.4.2` - MLIR-Version-Independent SPIR-V CAS Rewriter for `dedup=1` GPU Hashing (December 24, 2026)
 

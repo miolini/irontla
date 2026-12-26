@@ -120,6 +120,7 @@ declare void @checker_set_gen_spec_te(i32)
 declare void @checker_set_disktrace(ptr)
 declare i32  @tlatex_render(ptr, ptr, i64, ptr)
 declare i32  @checker_run(ptr, ptr, ptr, ptr)
+declare i32  @checker_run_prechecks(ptr)
 declare i32  @checker_run_gpu_liveness(ptr, ptr, ptr, ptr)
 declare i32  @codegen_emit_ll(ptr, ptr, ptr, ptr)
 declare void @aot_cpu_set_mode(i32)
@@ -145,7 +146,7 @@ declare void @gpu_set_ooc_mode(i32)
 ; -----------------------------------------------------------------------------
 ; String Constants
 ; -----------------------------------------------------------------------------
-@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 1.4.2 (TLC2 Version 2.19 compatible)\0A\00"
+@.str_version      = private unnamed_addr constant [46 x i8] c"IronTLA 1.5.0 (TLC2 Version 2.19 compatible)\0A\00"
 @.str_usage        = private unnamed_addr constant [149 x i8] c"Usage: irontla [OPTIONS] SPEC[.tla]\0AOptions: -config <file> -deadlock -workers <N> -nowarning -terse -depth <N> -cleanup -metadir <dir> -h -version\0A\00"
 @.str_parsing      = private unnamed_addr constant [14 x i8] c"Parsing file \00"
 @.str_ext_tla      = private unnamed_addr constant [5 x i8] c".tla\00"
@@ -3623,6 +3624,18 @@ gpu_fallback_unsup:
   ret i32 150
 
 gpu_exec_prep:
+  %gpu_pre_rc = call i32 @checker_run_prechecks(ptr %mod)
+  %gpu_pre_fail = icmp ne i32 %gpu_pre_rc, 0
+  br i1 %gpu_pre_fail, label %gpu_pre_err, label %gpu_exec_prep_go
+
+gpu_pre_err:
+  call i32 @sys_unlink(ptr %gpu_tmp_mlir)
+  call void @io_flush_all()
+  call void @arena_destroy(ptr %state_arena)
+  call void @arena_destroy(ptr %perm_arena)
+  ret i32 %gpu_pre_rc
+
+gpu_exec_prep_go:
   ; Build runner path: <exe_dir>/irontla-gpu-runner (fallback ./build/irontla-gpu-runner)
   %exe0 = load ptr, ptr %argv, align 8
   %exe0_len = call i64 @rt_strlen(ptr %exe0)

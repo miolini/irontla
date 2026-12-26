@@ -1882,6 +1882,144 @@ Next == x'\'' = (IF F!IsInjective([b \in {TRUE, FALSE} |-> FALSE]) THEN <<1>> EL
 Spec == Init /\ [][Next]_x
 ====' 'SPECIFICATION Spec'
 
+# v1.5.0 regressions
+run_case "everystate_012_op_unused_state_arg" 0 '
+---- MODULE MUnusedStateArg ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Op(P(_)) == FALSE
+L(p) == x
+Prop == Op(L) ~> []<><<x'\'' # x>>_x
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "manyan_038_named_const_conj" 151 '
+---- MODULE MNamedConstConj ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Never == 1 < 1
+Prop == Never /\ [](x >= 0)
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "tlx_028_dia_p_leadsto_true" 0 '
+---- MODULE MDiaPLtTrue ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x = 0
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+P == Head(<<>>) = x
+Q == x >= 0
+Prop == <>P ~> Q
+====' 'SPECIFICATION Spec
+PROPERTY Prop'
+
+run_case "ttla_027_ae_after_inv" 12 '
+---- MODULE MAeAfterInv ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x'\'' = x + 1
+Spec == Init /\ [][Next]_x
+Inv == x < 2
+Prop == []<>(<<1>>[x + 1] = 2)
+====' 'SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Prop'
+
+run_case "ttla_005_lt_false_lt_false" 75 '
+---- MODULE MLtFalseLtFalse ----
+EXTENDS Integers, Sequences
+VARIABLE x
+Init == x \in {0, 10}
+Next == x'\'' = (x + 1) % 3
+Spec == Init /\ [][Next]_x
+Inv == x # 1
+P == <<1>>[x] = 1
+Prop == (P ~> FALSE) ~> FALSE
+====' 'SPECIFICATION Spec
+INVARIANT Inv
+PROPERTY Prop'
+
+run_case "warpspec_010_colon_gt_no_tlc" 150 '
+---- MODULE MColonGtNoTlc ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x'\'' = x
+Inv == {(1 :> 1)} = {}
+====' 'INIT Init
+NEXT Next
+INVARIANT Inv'
+
+if [ "$(uname -s)" = "Darwin" ] && { [ -f /opt/homebrew/lib/libMoltenVK.dylib ] || [ -f /opt/homebrew/lib/libvulkan.dylib ] || [ -f /usr/local/lib/libMoltenVK.dylib ]; }; then
+  gdir2="$TMP_DIR/gpu_v150"
+  mkdir -p "$gdir2"
+  cat > "$gdir2/GpuAssumeFalse.tla" <<'GEOF'
+---- MODULE GpuAssumeFalse ----
+EXTENDS Integers
+ASSUME 1 = 2
+VARIABLE x
+Init == x = 0
+Next == x' = (x + 1) % 3
+Inv == x < 3
+====
+GEOF
+  cat > "$gdir2/GpuAssumeFalse.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  set +e
+  "$BIN" --gpu -workers 1 -config "$gdir2/GpuAssumeFalse.cfg" "$gdir2/GpuAssumeFalse.tla" > "$gdir2/assume.log" 2>&1
+  arc=$?
+  set -e
+  if [ "$arc" -eq 10 ]; then
+    echo "  [PASS] gpu_assume_false (exit=$arc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_assume_false: expected exit 10, got $arc"
+    cat "$gdir2/assume.log"
+    FAIL=$((FAIL + 1))
+  fi
+
+  cat > "$gdir2/GpuLazyLetHead.tla" <<'GEOF'
+---- MODULE GpuLazyLetHead ----
+EXTENDS Naturals, Sequences
+VARIABLE q
+Init == q = <<>>
+Next ==
+  \/ (Len(q) < 2 /\ q' = Append(q, 1))
+  \/ (LET r == Head(q) IN Len(q) > 0 /\ r = 1 /\ q' = Tail(q))
+Inv == Len(q) <= 2
+====
+GEOF
+  cat > "$gdir2/GpuLazyLetHead.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+GEOF
+  set +e
+  "$BIN" --gpu -workers 1 -config "$gdir2/GpuLazyLetHead.cfg" "$gdir2/GpuLazyLetHead.tla" > "$gdir2/lazylet.log" 2>&1
+  lrc=$?
+  set -e
+  if [ "$lrc" -eq 0 ] && grep -Fq "3 distinct states found" "$gdir2/lazylet.log"; then
+    echo "  [PASS] gpu_lazy_let_head (exit=$lrc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] gpu_lazy_let_head: expected exit 0 and 3 distinct states, got $lrc"
+    cat "$gdir2/lazylet.log"
+    FAIL=$((FAIL + 1))
+  fi
+fi
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
