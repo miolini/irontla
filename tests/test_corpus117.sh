@@ -2387,6 +2387,10 @@ for mode in "w1" "w4" "gpu"; do
     gpu) "$BIN" --gpu -config "$v162dir/Stops.cfg" "$v162dir/FairCycle.tla" > "$v162dir/$mode.log" 2>&1; rc=$? ;;
   esac
   set -e
+  if [ "$mode" = "gpu" ] && [ "$rc" -eq 150 ] && grep -Fq "Vulkan GPU runtime not available" "$v162dir/$mode.log"; then
+    echo "  [SKIP] v162_fair_cycle_gpu (no Vulkan runtime)"
+    continue
+  fi
   if [ "$rc" -eq 13 ] \
      && grep -Fq "State 2: <Observe " "$v162dir/$mode.log" \
      && grep -Fq "busy = TRUE" "$v162dir/$mode.log" \
