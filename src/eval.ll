@@ -9669,6 +9669,26 @@ bi_head:
 
 bi_head_chk:
   %h_tag = load i32, ptr %v0_h, align 4
+  %h_is_str = icmp eq i32 %h_tag, 2
+  br i1 %h_is_str, label %bi_head_str, label %bi_head_chk_seq
+
+bi_head_str:
+  %h_sp = getelementptr inbounds %Val, ptr %v0_h, i32 0, i32 3
+  %h_sym64 = load i64, ptr %h_sp, align 8
+  %h_sym32 = trunc i64 %h_sym64 to i32
+  %h_slen_p = alloca i64, align 8
+  store i64 0, ptr %h_slen_p, align 8
+  %h_sptr = call ptr @intern_get_str(i32 %h_sym32, ptr %h_slen_p)
+  %h_slen = load i64, ptr %h_slen_p, align 8
+  %h_semp = icmp sle i64 %h_slen, 0
+  br i1 %h_semp, label %err_emptyseq, label %bi_head_str_ok
+
+bi_head_str_ok:
+  %h_csym = call i32 @intern_str(ptr %h_sptr, i64 1)
+  %h_cval = call ptr @val_make_str(ptr %arena, i32 %h_csym)
+  ret ptr %h_cval
+
+bi_head_chk_seq:
   %h_is_seq = icmp eq i32 %h_tag, 5
   %h_is_fn = icmp eq i32 %h_tag, 7
   %h_is_seqlike = or i1 %h_is_seq, %h_is_fn
@@ -9706,6 +9726,28 @@ bi_tail:
 
 bi_tail_chk:
   %t_tag = load i32, ptr %v0_t, align 4
+  %t_is_str = icmp eq i32 %t_tag, 2
+  br i1 %t_is_str, label %bi_tail_str, label %bi_tail_chk_seq
+
+bi_tail_str:
+  %t_sp = getelementptr inbounds %Val, ptr %v0_t, i32 0, i32 3
+  %t_sym64 = load i64, ptr %t_sp, align 8
+  %t_sym32 = trunc i64 %t_sym64 to i32
+  %t_slen_p = alloca i64, align 8
+  store i64 0, ptr %t_slen_p, align 8
+  %t_sptr = call ptr @intern_get_str(i32 %t_sym32, ptr %t_slen_p)
+  %t_slen = load i64, ptr %t_slen_p, align 8
+  %t_semp = icmp sle i64 %t_slen, 0
+  br i1 %t_semp, label %err_emptyseq, label %bi_tail_str_ok
+
+bi_tail_str_ok:
+  %t_subptr = getelementptr inbounds i8, ptr %t_sptr, i64 1
+  %t_sublen = sub i64 %t_slen, 1
+  %t_csym = call i32 @intern_str(ptr %t_subptr, i64 %t_sublen)
+  %t_cval = call ptr @val_make_str(ptr %arena, i32 %t_csym)
+  ret ptr %t_cval
+
+bi_tail_chk_seq:
   %t_is_seq = icmp eq i32 %t_tag, 5
   %t_is_fn = icmp eq i32 %t_tag, 7
   %t_is_seqlike = or i1 %t_is_seq, %t_is_fn
@@ -9826,6 +9868,54 @@ bi_subseq:
   br i1 %ss_ok, label %bi_ss_do, label %ret_null
 
 bi_ss_do:
+  %ss_stag = load i32, ptr %vs_ss, align 4
+  %ss_is_str = icmp eq i32 %ss_stag, 2
+  br i1 %ss_is_str, label %bi_ss_str, label %bi_ss_seq_do
+
+bi_ss_str:
+  %ss_sm_tag = load i32, ptr %vm_ss, align 4
+  %ss_sn_tag = load i32, ptr %vn_ss, align 4
+  %ss_sm_ok = icmp eq i32 %ss_sm_tag, 1
+  %ss_sn_ok = icmp eq i32 %ss_sn_tag, 1
+  %ss_smn_ok = and i1 %ss_sm_ok, %ss_sn_ok
+  br i1 %ss_smn_ok, label %bi_ss_str_vals, label %seq_type_error
+
+bi_ss_str_vals:
+  %p_sm_s = getelementptr inbounds %Val, ptr %vm_ss, i32 0, i32 3
+  %sm_s = load i64, ptr %p_sm_s, align 8
+  %p_sn_s = getelementptr inbounds %Val, ptr %vn_ss, i32 0, i32 3
+  %sn_s = load i64, ptr %p_sn_s, align 8
+  %ss_str_emp = icmp sgt i64 %sm_s, %sn_s
+  br i1 %ss_str_emp, label %bi_ss_str_empty, label %bi_ss_str_slice
+
+bi_ss_str_empty:
+  %ss_esym = call i32 @intern_str(ptr @.str_err_emptyseq, i64 0)
+  %ss_eval = call ptr @val_make_str(ptr %arena, i32 %ss_esym)
+  ret ptr %ss_eval
+
+bi_ss_str_slice:
+  %ss_str_p = getelementptr inbounds %Val, ptr %vs_ss, i32 0, i32 3
+  %ss_sym64 = load i64, ptr %ss_str_p, align 8
+  %ss_sym32 = trunc i64 %ss_sym64 to i32
+  %ss_slen_p = alloca i64, align 8
+  store i64 0, ptr %ss_slen_p, align 8
+  %ss_sptr = call ptr @intern_get_str(i32 %ss_sym32, ptr %ss_slen_p)
+  %ss_slen = load i64, ptr %ss_slen_p, align 8
+  %ss_sm_bad = icmp slt i64 %sm_s, 1
+  %ss_sn_bad = icmp sgt i64 %sn_s, %ss_slen
+  %ss_str_oob = or i1 %ss_sm_bad, %ss_sn_bad
+  br i1 %ss_str_oob, label %bi_ss_oob, label %bi_ss_str_ok
+
+bi_ss_str_ok:
+  %sm_s0 = sub i64 %sm_s, 1
+  %sn_s1 = add i64 %sn_s, 1
+  %ss_sublen = sub i64 %sn_s1, %sm_s
+  %ss_subptr = getelementptr inbounds i8, ptr %ss_sptr, i64 %sm_s0
+  %ss_csym = call i32 @intern_str(ptr %ss_subptr, i64 %ss_sublen)
+  %ss_cval = call ptr @val_make_str(ptr %arena, i32 %ss_csym)
+  ret ptr %ss_cval
+
+bi_ss_seq_do:
   %vs_ss_sq = call ptr @val_as_seq(ptr %arena, ptr %vs_ss)
   %ss_mtag = load i32, ptr %vm_ss, align 4
   %ss_ntag = load i32, ptr %vn_ss, align 4

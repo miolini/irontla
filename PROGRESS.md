@@ -1,6 +1,23 @@
 # IronTLA Progress
 
-Current version: `v1.6.0` (updated December 26, 2026).
+Current version: `v1.6.1` (updated December 28, 2026).
+
+## `v1.6.1` - Multi-Worker Liveness/View, Checkpoint Tags, GPU/AOT Guards, SMT Domain Inference, and String Sequence Ops (December 28, 2026)
+
+- **Multi-Worker (`-workers > 1`) `VIEW` & `SYMMETRY` Graph Pass ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Added `@checker_graph_succ_fp` and wired it into `@checker_graph_cb` and `@checker_graph_par_cb` (with `@g_stat_level` tracking) so post-BFS graph construction looks up `VIEW`/`SYMMETRY`-canonicalized fingerprints instead of raw state fingerprints. Fixes `FiniteMonotonic/MCDistributedReplicatedLog` `-workers 4` vs `-workers 1` parity (`rc=13`, `37` distinct) and `-workers 4 -dump dot` with `VIEW`.
+- **Checkpoint / Recovery `%Val` Tag Serialization ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Fixed `@ck_write_val` and `@ck_read_val` tag switches to match `src/value.ll` (`-1=null, 0=VAL_BOOL, 1=VAL_INT, 2=VAL_STR, 3=VAL_MODEL, 4=VAL_SET, 5=VAL_SEQ, 6=VAL_RECORD, 7=VAL_FUNC, 8=VAL_INTERVAL`), restoring `-checkpoint` / `-recover` across all value types.
+- **GPU & AOT Config Directive Guards ([src/gpu_mlir.ll](file:///Users/mio/work/irontla/src/gpu_mlir.ll), [src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Rejected `SYMMETRY + PROPERTIES`, `VIEW`, `ALIAS`, and `POSTCONDITION` on GPU in both `@gpu_mlir_emit_file` and `@checker_aot_gpu_emit_mlir` (fixing `GermanProtocol/MCGermanControl` GPU vs CPU/TLC state count parity: `735` distinct, `rc=0` by default / `rc=150` on explicit `--gpu`).
+  - Added `ALIAS` and `POSTCONDITION` checks to `%aot_elig` in `src/checker.ll` (`process_init_check`) so `--aot-cpu` falls back cleanly to the CPU interpreter when those directives are present.
+- **SMT BMC Domain Inference Soundness ([src/smt.ll](file:///Users/mio/work/irontla/src/smt.ll)):**
+  - Extended `@smt_collect_next_vals` to infer domains from `\in` set expressions and integer comparison bounds (`=`, `#`, `<`, `<=`, `>`, `>=` on `x` and `x'`), guarded `AstNode.c2` access to `IF`/`CASE` (`14`/`15`), scanned invariant ASTs, and added integer-interval closure `[min_v..max_v]` (span `<= 64`) in `@smt_run_bmc`.
+- **String `Head`, `Tail`, and `SubSeq` Parity ([src/eval.ll](file:///Users/mio/work/irontla/src/eval.ll)):**
+  - Added `VAL_STR` (`tag=2`) support to `bi_head`, `bi_tail`, and `bi_subseq` matching Java TLC semantics (`Head("")` raises empty-sequence error `rc=75`).
+- **Verification ([tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh), [tests/test_smt.sh](file:///Users/mio/work/irontla/tests/test_smt.sh)):**
+  - Added regression tests in `tests/test_smt.sh` (`11/11` passed) and `tests/test_corpus117.sh` (`178` passed, `0` failed).
+  - Verified `make check-version`, `make verify-ir`, `make test-runtime`, `tests/test_upstream_fixes.sh`, `make test-gpu-corpus`, `tests/verify.sh` (`12/12`), `tests/test_hardening.sh`, `tests/test_dropin.sh`, `tests/test_stability.sh`, `tests/test_all_gaps.sh`, `tests/test_wave3.sh`, `tests/test_final_gaps.sh`, `tests/test_liveness_oom.sh`, `tests/test_issue1.sh`, and `make all-targets` all pass.
 
 ## `v1.6.0` - AOT CPU Parity, GPU MLIR Safety Guards, Interval Streaming, and Conformance (December 26, 2026)
 

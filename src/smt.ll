@@ -1697,38 +1697,138 @@ rec_op:
 chk_bin:
   %p_bop = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 1
   %bop = load i32, ptr %p_bop, align 4
-  %is_eq = icmp eq i32 %bop, 5
-  br i1 %is_eq, label %chk_prime_eq, label %walk_ch
-chk_prime_eq:
   %p_bc0 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 5
   %bc0 = load ptr, ptr %p_bc0, align 8
   %p_bc1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
   %bc1 = load ptr, ptr %p_bc1, align 8
+  %bc_nn1 = icmp ne ptr %bc0, null
+  %bc_nn2 = icmp ne ptr %bc1, null
+  %bc_nn = and i1 %bc_nn1, %bc_nn2
+  br i1 %bc_nn, label %chk_bop_kind, label %walk_ch
+
+chk_bop_kind:
+  %is_in18 = icmp eq i32 %bop, 18
+  br i1 %is_in18, label %chk_in_lhs, label %chk_cmp_op
+
+chk_in_lhs:
+  %k0_in = load i32, ptr %bc0, align 4
+  %is_v0_in = icmp eq i32 %k0_in, 4
+  %is_p0_in = icmp eq i32 %k0_in, 5
+  %ok_k0_in = or i1 %is_v0_in, %is_p0_in
+  br i1 %ok_k0_in, label %in_lookup_v, label %walk_ch
+
+in_lookup_v:
+  %p_is_in = getelementptr inbounds %AstNode, ptr %bc0, i32 0, i32 1
+  %sym_in = load i32, ptr %p_is_in, align 4
+  %p_m_in = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 2
+  %m_in = load ptr, ptr %p_m_in, align 8
+  %vi_in = call i32 @module_find_var(ptr %m_in, i32 %sym_in)
+  %okv_in = icmp sge i32 %vi_in, 0
+  br i1 %okv_in, label %in_eval_set, label %walk_ch
+
+in_eval_set:
+  %p_ar_in = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 0
+  %ar_in = load ptr, ptr %p_ar_in, align 8
+  %p_ev_in = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 4
+  %ev_in = load ptr, ptr %p_ev_in, align 8
+  %sv_in = call ptr @eval_expr(ptr %ar_in, ptr %ev_in, ptr %bc1)
+  %svn_in = icmp eq ptr %sv_in, null
+  br i1 %svn_in, label %walk_ch, label %in_to_arr
+
+in_to_arr:
+  %p_vs_in = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 6
+  %vs_in = load ptr, ptr %p_vs_in, align 8
+  %vi64_in = sext i32 %vi_in to i64
+  %vinfo_in = getelementptr inbounds %SmtVarInfo, ptr %vs_in, i64 %vi64_in
+  %p_vk_in = getelementptr inbounds %SmtVarInfo, ptr %vinfo_in, i32 0, i32 1
+  %vk_in = load i32, ptr %p_vk_in, align 4
+  %is_sc_in = icmp eq i32 %vk_in, 0
+  br i1 %is_sc_in, label %in_arr_go, label %walk_ch
+
+in_arr_go:
+  %sl_in_p = alloca i64, align 8
+  store i64 0, ptr %sl_in_p, align 8
+  %sarr_in = call ptr @val_set_to_array(ptr %ar_in, ptr %sv_in, ptr %sl_in_p)
+  %slen_in = load i64, ptr %sl_in_p, align 8
+  %sarr_ok1 = icmp ne ptr %sarr_in, null
+  %sarr_ok2 = icmp sgt i64 %slen_in, 0
+  %sarr_ok3 = icmp sle i64 %slen_in, 256
+  %sarr_ok12 = and i1 %sarr_ok1, %sarr_ok2
+  %sarr_ok = and i1 %sarr_ok12, %sarr_ok3
+  br i1 %sarr_ok, label %in_add_loop, label %walk_ch
+
+in_add_loop:
+  %in_i = phi i64 [ 0, %in_arr_go ], [ %in_ni, %in_add_step ]
+  %in_d = icmp sge i64 %in_i, %slen_in
+  br i1 %in_d, label %walk_ch, label %in_add_step
+
+in_add_step:
+  %in_ep = getelementptr inbounds ptr, ptr %sarr_in, i64 %in_i
+  %in_el = load ptr, ptr %in_ep, align 8
+  %p_dv_in = getelementptr inbounds %SmtVarInfo, ptr %vinfo_in, i32 0, i32 6
+  %darr_in = load ptr, ptr %p_dv_in, align 8
+  %p_dl_in = getelementptr inbounds %SmtVarInfo, ptr %vinfo_in, i32 0, i32 3
+  %dl0_in = load i32, ptr %p_dl_in, align 4
+  %dl1_in = call i32 @smt_dom_add(ptr %darr_in, i32 %dl0_in, i32 256, ptr %in_el)
+  store i32 %dl1_in, ptr %p_dl_in, align 4
+  %in_ni = add i64 %in_i, 1
+  br label %in_add_loop
+
+chk_cmp_op:
+  %is_cmp_c = icmp sge i32 %bop, 5
+  %is_cmp_c2 = icmp sle i32 %bop, 10
+  %is_cmp = and i1 %is_cmp_c, %is_cmp_c2
+  br i1 %is_cmp, label %chk_lr, label %walk_ch
+
+chk_lr:
   %k0 = load i32, ptr %bc0, align 4
-  %is_pr = icmp eq i32 %k0, 5
-  br i1 %is_pr, label %prime_rhs, label %walk_ch
+  %k1 = load i32, ptr %bc1, align 4
+  %k0_vp = icmp eq i32 %k0, 4
+  %k0_pr = icmp eq i32 %k0, 5
+  %k0_isv = or i1 %k0_vp, %k0_pr
+  %k1_vp = icmp eq i32 %k1, 4
+  %k1_pr = icmp eq i32 %k1, 5
+  %k1_isv = or i1 %k1_vp, %k1_pr
+  %k1_lit = icmp eq i32 %k1, 1
+  %k1_str = icmp eq i32 %k1, 3
+  %k1_bool = icmp eq i32 %k1, 2
+  %k1_l0 = or i1 %k1_lit, %k1_str
+  %k1_isl = or i1 %k1_l0, %k1_bool
+  %k0_lit = icmp eq i32 %k0, 1
+  %k0_str = icmp eq i32 %k0, 3
+  %k0_bool = icmp eq i32 %k0, 2
+  %k0_l0 = or i1 %k0_lit, %k0_str
+  %k0_isl = or i1 %k0_l0, %k0_bool
+  %lr_ok = and i1 %k0_isv, %k1_isl
+  %rl_ok = and i1 %k1_isv, %k0_isl
+  br i1 %lr_ok, label %pick_lr, label %chk_rl
+
+chk_rl:
+  br i1 %rl_ok, label %pick_rl, label %walk_ch
+
+pick_lr:
+  br label %prime_rhs
+
+pick_rl:
+  br label %prime_rhs
+
 prime_rhs:
-  %p_ps = getelementptr inbounds %AstNode, ptr %bc0, i32 0, i32 1
+  %var_n = phi ptr [ %bc0, %pick_lr ], [ %bc1, %pick_rl ]
+  %lit_n = phi ptr [ %bc1, %pick_lr ], [ %bc0, %pick_rl ]
+  %lit_is_int = phi i1 [ %k1_lit, %pick_lr ], [ %k0_lit, %pick_rl ]
+  %p_ps = getelementptr inbounds %AstNode, ptr %var_n, i32 0, i32 1
   %psym = load i32, ptr %p_ps, align 4
   %p_m2 = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 2
   %m2 = load ptr, ptr %p_m2, align 8
   %vi = call i32 @module_find_var(ptr %m2, i32 %psym)
   %okv = icmp sge i32 %vi, 0
-  br i1 %okv, label %chk_int_rhs, label %walk_ch
-chk_int_rhs:
-  %k1 = load i32, ptr %bc1, align 4
-  %is_i1 = icmp eq i32 %k1, 1
-  %is_s1 = icmp eq i32 %k1, 3
-  %is_b1 = icmp eq i32 %k1, 2
-  %is_lit = or i1 %is_i1, %is_s1
-  %is_lit2 = or i1 %is_lit, %is_b1
-  br i1 %is_lit2, label %add_lit_dom, label %walk_ch
+  br i1 %okv, label %add_lit_dom, label %walk_ch
 add_lit_dom:
   %p_ar = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 0
   %ar = load ptr, ptr %p_ar, align 8
   %p_ev = getelementptr inbounds %SmtCtx, ptr %ctx, i32 0, i32 4
   %ev = load ptr, ptr %p_ev, align 8
-  %lv = call ptr @eval_expr(ptr %ar, ptr %ev, ptr %bc1)
+  %lv = call ptr @eval_expr(ptr %ar, ptr %ev, ptr %lit_n)
   %lvn = icmp eq ptr %lv, null
   br i1 %lvn, label %walk_ch, label %do_add_lit
 do_add_lit:
@@ -1745,18 +1845,27 @@ add_sc_lit:
   %darr = load ptr, ptr %p_dv, align 8
   %p_dl = getelementptr inbounds %SmtVarInfo, ptr %vinfo, i32 0, i32 3
   %dl0 = load i32, ptr %p_dl, align 4
-  ; If int, fill range 0..val if val in 0..32 (covers DieHard 0..5, 0..3 cleanly!)
-  br i1 %is_i1, label %fill_range, label %add_one
+  ; If int in -64..64, fill range 0..val (or val..0) plus neighbors val-1, val+1
+  br i1 %lit_is_int, label %fill_range, label %add_one
 fill_range:
   %p_iv = getelementptr inbounds %Val, ptr %lv, i32 0, i32 3
   %iv = load i64, ptr %p_iv, align 8
-  %iv_ge0 = icmp sge i64 %iv, 0
-  %iv_le32 = icmp sle i64 %iv, 32
-  %in_rng = and i1 %iv_ge0, %iv_le32
-  br i1 %in_rng, label %fr_loop, label %add_one
+  %iv_ge_n64 = icmp sge i64 %iv, -64
+  %iv_le_64 = icmp sle i64 %iv, 64
+  %in_rng = and i1 %iv_ge_n64, %iv_le_64
+  br i1 %in_rng, label %fr_prep, label %add_one
+fr_prep:
+  %iv_is_neg = icmp slt i64 %iv, 0
+  %lo_r0 = select i1 %iv_is_neg, i64 %iv, i64 0
+  %hi_r0 = select i1 %iv_is_neg, i64 0, i64 %iv
+  %iv_m1 = sub i64 %iv, 1
+  %iv_p1 = add i64 %iv, 1
+  %lo_r = select i1 %iv_is_neg, i64 %iv_m1, i64 %lo_r0
+  %hi_r = select i1 %iv_is_neg, i64 %hi_r0, i64 %iv_p1
+  br label %fr_loop
 fr_loop:
-  %fi = phi i64 [ 0, %fill_range ], [ %nfi, %fr_step ]
-  %fd = icmp sgt i64 %fi, %iv
+  %fi = phi i64 [ %lo_r, %fr_prep ], [ %nfi, %fr_step ]
+  %fd = icmp sgt i64 %fi, %hi_r
   br i1 %fd, label %walk_ch, label %fr_step
 fr_step:
   %fiv = call ptr @val_make_int(ptr %ar, i64 %fi)
@@ -1777,8 +1886,10 @@ walk_ch:
   %p_c1 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 6
   %c1 = load ptr, ptr %p_c1, align 8
   call void @smt_collect_next_vals(ptr %ctx, ptr %c1, i32 %nd)
-  %is_call = icmp eq i32 %k, 40
-  br i1 %is_call, label %walk_it, label %walk_c2
+  %is_if_s = icmp eq i32 %k, 14
+  %is_case_s = icmp eq i32 %k, 15
+  %has_c2_s = or i1 %is_if_s, %is_case_s
+  br i1 %has_c2_s, label %walk_c2, label %walk_it
 walk_c2:
   %p_c2 = getelementptr inbounds %AstNode, ptr %node, i32 0, i32 7
   %c2 = load ptr, ptr %p_c2, align 8
@@ -3881,12 +3992,80 @@ inv_dom_scan:
   %p_idob = getelementptr inbounds %AstNode, ptr %idop, i32 0, i32 5
   %idob = load ptr, ptr %p_idob, align 8
   call void @smt_infer_init_conj(ptr %ctx, ptr %idob)
+  call void @smt_collect_next_vals(ptr %ctx, ptr %idob, i32 0)
   br label %inv_dom_next
 inv_dom_next:
   %nidi = add i64 %idi, 1
   br label %inv_dom_loop
 inv_dom_done:
   call void @smt_collect_next_vals(ptr %ctx, ptr %next_node, i32 0)
+  ; Close integer scalar domains over [min_v..max_v] when max_v - min_v <= 64
+  br label %cls_var_loop
+cls_var_loop:
+  %cvi = phi i32 [ 0, %inv_dom_done ], [ %ncvi, %cls_var_next ]
+  %cvd = icmp sge i32 %cvi, %nvars
+  br i1 %cvd, label %cls_done, label %cls_var_body
+cls_var_body:
+  %cvi64 = sext i32 %cvi to i64
+  %cvinfo = getelementptr inbounds %SmtVarInfo, ptr %vinfo_arr, i64 %cvi64
+  %p_cvk = getelementptr inbounds %SmtVarInfo, ptr %cvinfo, i32 0, i32 1
+  %cvk = load i32, ptr %p_cvk, align 4
+  %cv_is_sc = icmp eq i32 %cvk, 0
+  %p_cdl = getelementptr inbounds %SmtVarInfo, ptr %cvinfo, i32 0, i32 3
+  %cdl = load i32, ptr %p_cdl, align 4
+  %cv_ge2 = icmp sge i32 %cdl, 2
+  %cv_try = and i1 %cv_is_sc, %cv_ge2
+  br i1 %cv_try, label %cls_scan_init, label %cls_var_next
+cls_scan_init:
+  %p_cdv = getelementptr inbounds %SmtVarInfo, ptr %cvinfo, i32 0, i32 6
+  %cdv = load ptr, ptr %p_cdv, align 8
+  %cdl64 = sext i32 %cdl to i64
+  br label %cls_scan_l
+cls_scan_l:
+  %csi = phi i64 [ 0, %cls_scan_init ], [ %ncsi, %cls_scan_ok ]
+  %cmin = phi i64 [ 9223372036854775807, %cls_scan_init ], [ %ncmin, %cls_scan_ok ]
+  %cmax = phi i64 [ -9223372036854775808, %cls_scan_init ], [ %ncmax, %cls_scan_ok ]
+  %csd = icmp sge i64 %csi, %cdl64
+  br i1 %csd, label %cls_fill_chk, label %cls_scan_s
+cls_scan_s:
+  %csep = getelementptr inbounds ptr, ptr %cdv, i64 %csi
+  %csel = load ptr, ptr %csep, align 8
+  %cs_nn = icmp ne ptr %csel, null
+  br i1 %cs_nn, label %cls_scan_tag, label %cls_var_next
+cls_scan_tag:
+  %cs_tag = load i32, ptr %csel, align 4
+  %cs_int = icmp eq i32 %cs_tag, 1
+  br i1 %cs_int, label %cls_scan_ok, label %cls_var_next
+cls_scan_ok:
+  %p_csiv = getelementptr inbounds %Val, ptr %csel, i32 0, i32 3
+  %csiv = load i64, ptr %p_csiv, align 8
+  %is_lt = icmp slt i64 %csiv, %cmin
+  %ncmin = select i1 %is_lt, i64 %csiv, i64 %cmin
+  %is_gt = icmp sgt i64 %csiv, %cmax
+  %ncmax = select i1 %is_gt, i64 %csiv, i64 %cmax
+  %ncsi = add i64 %csi, 1
+  br label %cls_scan_l
+cls_fill_chk:
+  %cspan = sub i64 %cmax, %cmin
+  %cf_ok1 = icmp slt i64 %cmin, %cmax
+  %cf_ok2 = icmp sle i64 %cspan, 64
+  %cf_ok = and i1 %cf_ok1, %cf_ok2
+  br i1 %cf_ok, label %cls_fill_l, label %cls_var_next
+cls_fill_l:
+  %cfv = phi i64 [ %cmin, %cls_fill_chk ], [ %ncfv, %cls_fill_s ]
+  %cfd = icmp sgt i64 %cfv, %cmax
+  br i1 %cfd, label %cls_var_next, label %cls_fill_s
+cls_fill_s:
+  %cfval = call ptr @val_make_int(ptr %arena, i64 %cfv)
+  %cfdl0 = load i32, ptr %p_cdl, align 4
+  %cfdl1 = call i32 @smt_dom_add(ptr %cdv, i32 %cfdl0, i32 256, ptr %cfval)
+  store i32 %cfdl1, ptr %p_cdl, align 4
+  %ncfv = add i64 %cfv, 1
+  br label %cls_fill_l
+cls_var_next:
+  %ncvi = add i32 %cvi, 1
+  br label %cls_var_loop
+cls_done:
 
   ; Verify all vars have non-empty finite domain & compute total_slots + var_slot_off
   %vso_b = shl i64 %nv64, 2
@@ -3895,8 +4074,8 @@ inv_dom_done:
   store ptr %vso, ptr %p_cvso, align 8
   br label %chk_dom_loop
 chk_dom_loop:
-  %di = phi i32 [ 0, %inv_dom_done ], [ %ndi, %chk_dom_ok ]
-  %ts = phi i32 [ 0, %inv_dom_done ], [ %nts, %chk_dom_ok ]
+  %di = phi i32 [ 0, %cls_done ], [ %ndi, %chk_dom_ok ]
+  %ts = phi i32 [ 0, %cls_done ], [ %nts, %chk_dom_ok ]
   %dd = icmp sge i32 %di, %nvars
   br i1 %dd, label %dom_ready, label %chk_dom_body
 chk_dom_body:

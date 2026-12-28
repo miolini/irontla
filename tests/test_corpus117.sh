@@ -2199,6 +2199,163 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# v1.6.1 regressions: multi-worker VIEW graph pass, checkpoint/recover, GPU/AOT cfg guards, string seq ops
+v161dir="$TMP_DIR/v161_regressions"
+mkdir -p "$v161dir"
+
+# 1. Multi-worker -dump dot with VIEW must match -workers 1 edge count
+cat > "$v161dir/DumpView.tla" <<'GEOF'
+---- MODULE DumpView ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == x < 2 /\ x' = x + 1 /\ y' = (y + 1) % 3
+V == x
+Inv == x <= 2
+====
+GEOF
+cat > "$v161dir/DumpView.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+VIEW V
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -workers 1 -dump dot "$v161dir/g1.dot" -config "$v161dir/DumpView.cfg" "$v161dir/DumpView.tla" > "$v161dir/dv1.log" 2>&1
+"$BIN" --no-aot --no-gpu -workers 4 -dump dot "$v161dir/g4.dot" -config "$v161dir/DumpView.cfg" "$v161dir/DumpView.tla" > "$v161dir/dv4.log" 2>&1
+e1_cnt=$(grep -c ' -> ' "$v161dir/g1.dot" || true)
+e4_cnt=$(grep -c ' -> ' "$v161dir/g4.dot" || true)
+set -e
+if [ "$e1_cnt" -eq 2 ] && [ "$e4_cnt" -eq 2 ]; then
+  echo "  [PASS] v161_par_view_dump_dot (edges=$e4_cnt)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v161_par_view_dump_dot: w1=$e1_cnt w4=$e4_cnt"
+  FAIL=$((FAIL + 1))
+fi
+
+# 2. Checkpoint + Recover across all %Val tags (int, bool, str, set, seq, record, func)
+cat > "$v161dir/CkptAll.tla" <<'GEOF'
+---- MODULE CkptAll ----
+EXTENDS Naturals, Sequences
+VARIABLES x, b, s, st, q, r, f
+Init == x = 0 /\ b = TRUE /\ s = "hi" /\ st = {1, 2} /\ q = <<1, 2>> /\ r = [a |-> 1] /\ f = [i \in 1..2 |-> i]
+Next == x < 10 /\ x' = x + 1 /\ b' = ~b /\ UNCHANGED <<s, st, q, r, f>>
+Inv == x <= 10 /\ r.a = 1 /\ f[2] = 2 /\ Len(q) = 2 /\ 1 \in st
+====
+GEOF
+cat > "$v161dir/CkptAll.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -depth 4 -checkpoint "$v161dir/ck.bin" -config "$v161dir/CkptAll.cfg" "$v161dir/CkptAll.tla" > "$v161dir/ck1.log" 2>&1
+ck1_rc=$?
+"$BIN" --no-aot --no-gpu -recover "$v161dir/ck.bin" -config "$v161dir/CkptAll.cfg" "$v161dir/CkptAll.tla" > "$v161dir/ck2.log" 2>&1
+ck2_rc=$?
+set -e
+if [ "$ck1_rc" -eq 0 ] && [ "$ck2_rc" -eq 0 ] && grep -Fq "11 distinct states found" "$v161dir/ck2.log"; then
+  echo "  [PASS] v161_checkpoint_recover_all_vals (exit=$ck2_rc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v161_checkpoint_recover_all_vals: ck1=$ck1_rc ck2=$ck2_rc"
+  cat "$v161dir/ck2.log"
+  FAIL=$((FAIL + 1))
+fi
+
+# 3. POSTCONDITION and ALIAS across default, --aot-cpu, and --gpu
+cat > "$v161dir/PostF.tla" <<'GEOF'
+---- MODULE PostF ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x' = x + 1
+Post == FALSE
+====
+GEOF
+cat > "$v161dir/PostF.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+POSTCONDITION Post
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --aot-cpu --no-gpu -config "$v161dir/PostF.cfg" "$v161dir/PostF.tla" > "$v161dir/postaot.log" 2>&1
+pa_rc=$?
+"$BIN" --gpu -config "$v161dir/PostF.cfg" "$v161dir/PostF.tla" > "$v161dir/postgpu.log" 2>&1
+pg_rc=$?
+set -e
+if [ "$pa_rc" -eq 10 ] && [ "$pg_rc" -eq 150 ]; then
+  echo "  [PASS] v161_postcondition_aot_gpu_guard (aot=$pa_rc, gpu=$pg_rc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v161_postcondition_aot_gpu_guard: expected aot=10 gpu=150, got aot=$pa_rc gpu=$pg_rc"
+  FAIL=$((FAIL + 1))
+fi
+
+cat > "$v161dir/AliasT.tla" <<'GEOF'
+---- MODULE AliasT ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x < 2 /\ x' = x + 1
+Inv == x < 2
+Al == [x |-> x, doubled |-> x * 2]
+====
+GEOF
+cat > "$v161dir/AliasT.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+ALIAS Al
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --aot-cpu --no-gpu -config "$v161dir/AliasT.cfg" "$v161dir/AliasT.tla" > "$v161dir/aliasaot.log" 2>&1
+ala_rc=$?
+"$BIN" --gpu -config "$v161dir/AliasT.cfg" "$v161dir/AliasT.tla" > "$v161dir/aliasgpu.log" 2>&1
+alg_rc=$?
+set -e
+if [ "$ala_rc" -eq 12 ] && grep -Fq "doubled" "$v161dir/aliasaot.log" && [ "$alg_rc" -eq 150 ]; then
+  echo "  [PASS] v161_alias_aot_gpu_guard (aot=$ala_rc, gpu=$alg_rc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v161_alias_aot_gpu_guard: expected aot=12(doubled) gpu=150, got aot=$ala_rc gpu=$alg_rc"
+  FAIL=$((FAIL + 1))
+fi
+
+# 4. String Head, Tail, SubSeq TLC parity
+cat > "$v161dir/StrSeq.tla" <<'GEOF'
+---- MODULE StrSeq ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Init == s = "abcd"
+Next == s' = s
+Inv == Head(s) = "a" /\ Tail(s) = "bcd" /\ SubSeq(s, 2, 3) = "bc" /\ SubSeq(s, 3, 2) = ""
+====
+GEOF
+cat > "$v161dir/StrSeq.cfg" <<'GEOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -config "$v161dir/StrSeq.cfg" "$v161dir/StrSeq.tla" > "$v161dir/strseq.log" 2>&1
+ss_rc=$?
+set -e
+if [ "$ss_rc" -eq 0 ]; then
+  echo "  [PASS] v161_string_head_tail_subseq (exit=$ss_rc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v161_string_head_tail_subseq: expected 0, got $ss_rc"
+  cat "$v161dir/strseq.log"
+  FAIL=$((FAIL + 1))
+fi
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

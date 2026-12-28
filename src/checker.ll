@@ -10803,9 +10803,13 @@ process_init_check:
   %p_ncon_a = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 11
   %ncon_a = load i64, ptr %p_ncon_a, align 8
   %aot_c4 = icmp eq i64 %ncon_a, 0
+  %aot_c5 = icmp eq i32 %alias_sym, 0
+  %aot_c6 = icmp eq i32 %post_sym, 0
   %aot_e0 = and i1 %aot_c1, %aot_c3
   %aot_e1 = and i1 %aot_e0, %aot_c4
-  %aot_elig = and i1 %aot_e1, %aot_c2
+  %aot_e2 = and i1 %aot_e1, %aot_c5
+  %aot_e3 = and i1 %aot_e2, %aot_c6
+  %aot_elig = and i1 %aot_e3, %aot_c2
   %aot_auto_elig = and i1 %aot_auto, %aot_elig
   %aot_ae32 = zext i1 %aot_auto_elig to i32
   store i32 %aot_ae32, ptr %aot_auto_elig_p, align 4
@@ -13187,7 +13191,7 @@ entry:
   %isnull = icmp eq ptr %v, null
   br i1 %isnull, label %w_null, label %ld
 w_null:
-  %rc0 = call i32 @ck_write_i64(i32 %fd, i64 0)
+  %rc0 = call i32 @ck_write_i64(i32 %fd, i64 -1)
   ret i32 %rc0
 ld:
   %tp = getelementptr inbounds %Val, ptr %v, i32 0, i32 0
@@ -13204,15 +13208,15 @@ ld:
   br i1 %tbad, label %fail, label %sw
 sw:
   switch i32 %tag32, label %ok [
+    i32 0, label %w_a
     i32 1, label %w_a
-    i32 2, label %w_a
+    i32 2, label %w_sym
     i32 3, label %w_sym
-    i32 4, label %w_sym
-    i32 5, label %w_ab
-    i32 6, label %w_arr
-    i32 7, label %w_arr
-    i32 8, label %w_kv
-    i32 9, label %w_kv
+    i32 4, label %w_arr
+    i32 5, label %w_arr
+    i32 6, label %w_kv
+    i32 7, label %w_kv
+    i32 8, label %w_ab
   ]
 w_a:
   %ra = call i32 @ck_write_i64(i32 %fd, i64 %a)
@@ -13290,18 +13294,20 @@ entry:
   br i1 %tbad, label %fail, label %sw
 sw:
   %tag64 = load i64, ptr %tag_p, align 8
+  %is_null_tag = icmp eq i64 %tag64, -1
+  br i1 %is_null_tag, label %r_null, label %sw_tag
+sw_tag:
   %tag = trunc i64 %tag64 to i32
   switch i32 %tag, label %fail [
-    i32 0, label %r_null
-    i32 1, label %r_bool
-    i32 2, label %r_int
+    i32 0, label %r_bool
+    i32 1, label %r_int
+    i32 2, label %r_sym
     i32 3, label %r_sym
-    i32 4, label %r_sym
-    i32 5, label %r_intv
-    i32 6, label %r_arr
-    i32 7, label %r_arr
-    i32 8, label %r_kv
-    i32 9, label %r_kv
+    i32 4, label %r_arr
+    i32 5, label %r_arr
+    i32 6, label %r_kv
+    i32 7, label %r_kv
+    i32 8, label %r_intv
   ]
 r_null:
   ret ptr null
@@ -13334,7 +13340,7 @@ r_sym_b:
   br i1 %sbbad, label %fail, label %mk_sym
 mk_sym:
   %sid = call i32 @intern_str(ptr %sbuf, i64 %slen)
-  %is_str = icmp eq i32 %tag, 3
+  %is_str = icmp eq i32 %tag, 2
   br i1 %is_str, label %mk_s, label %mk_m
 mk_s:
   %vs = call ptr @val_make_str(ptr %arena, i32 %sid)
@@ -13363,7 +13369,7 @@ arr_alloc:
   %has_a = icmp sgt i64 %alen, 0
   br i1 %has_a, label %arr_do, label %arr_empty
 arr_empty:
-  %is_set0 = icmp eq i32 %tag, 6
+  %is_set0 = icmp eq i32 %tag, 4
   br i1 %is_set0, label %mk_set0, label %mk_seq0
 mk_set0:
   %s0 = call ptr @val_make_set(ptr %arena, ptr null, i64 0)
@@ -13383,7 +13389,7 @@ arr_loop:
   %amore = icmp slt i64 %ai_n, %alen
   br i1 %amore, label %arr_loop, label %arr_mk
 arr_mk:
-  %is_set = icmp eq i32 %tag, 6
+  %is_set = icmp eq i32 %tag, 4
   br i1 %is_set, label %mk_set, label %mk_seq
 mk_set:
   %vs2 = call ptr @val_make_set(ptr %arena, ptr %arr, i64 %alen)
@@ -13401,7 +13407,7 @@ kv_alloc:
   %has_k = icmp sgt i64 %klen, 0
   br i1 %has_k, label %kv_do, label %kv_empty
 kv_empty:
-  %is_rec0 = icmp eq i32 %tag, 8
+  %is_rec0 = icmp eq i32 %tag, 6
   br i1 %is_rec0, label %mk_rec0, label %mk_fn0
 mk_rec0:
   %vr0 = call ptr @val_make_record(ptr %arena, ptr null, i64 0)
@@ -13425,7 +13431,7 @@ kv_loop:
   %kmore = icmp slt i64 %ki_n, %klen
   br i1 %kmore, label %kv_loop, label %kv_mk
 kv_mk:
-  %is_rec = icmp eq i32 %tag, 8
+  %is_rec = icmp eq i32 %tag, 6
   br i1 %is_rec, label %mk_rec, label %mk_fn
 mk_rec:
   %vr = call ptr @val_make_record(ptr %arena, ptr %kvs, i64 %klen)
@@ -13627,6 +13633,49 @@ fail:
 ; ctx words: 0 fmap, 1 eu, 2 ev, 3 cur_idx, 4 mod, 5 cfg, 6 scratch, 7 cur_st,
 ;            8 viol_sym_ptr, 9 flag, 10 state_arena, 11 states_buf, 12 cur_depth
 ; =============================================================================
+; Helper: canonical VIEW / SYMMETRY fingerprint for successor lookup in @fpidx_map during graph pass
+define internal i64 @checker_graph_succ_fp(ptr %sc, ptr %mod, ptr %nxt_st) {
+entry:
+  %vb = load ptr, ptr @g_par_view_body, align 8
+  %has_v = icmp ne ptr %vb, null
+  br i1 %has_v, label %do_view, label %chk_sym
+
+do_view:
+  %vfp = call i64 @checker_eval_view_fp(ptr %sc, ptr %mod, ptr %vb, ptr %nxt_st)
+  ret i64 %vfp
+
+chk_sym:
+  %np = load i64, ptr @g_view_sym_np, align 8
+  %has_sym = icmp sgt i64 %np, 0
+  br i1 %has_sym, label %do_sym, label %raw
+
+do_sym:
+  %sf = load ptr, ptr @g_view_sym_sf, align 8
+  %sf_vp = getelementptr inbounds %SymFactor, ptr %sf, i32 0, i32 0
+  %sf_v = load i32, ptr %sf_vp, align 4
+  %is_c2 = icmp eq i32 %sf_v, 2
+  br i1 %is_c2, label %sym_c2, label %sym_orb
+
+sym_c2:
+  %cfp = call i64 @checker_canon_relabel_fp(ptr %sc, ptr %nxt_st, ptr %sf)
+  ret i64 %cfp
+
+sym_orb:
+  %pa = load ptr, ptr @g_view_sym_pa, align 8
+  %la = load ptr, ptr @g_view_sym_la, align 8
+  %ll = load i32, ptr @g_view_sym_ll, align 4
+  %mo = load i32, ptr @g_view_sym_mo, align 4
+  %rfp_p = getelementptr inbounds %State, ptr %nxt_st, i32 0, i32 3
+  %rfp = load i64, ptr %rfp_p, align 8
+  %ofp = call i64 @checker_par_canon_fp(ptr %sc, ptr %nxt_st, i64 %rfp, ptr %pa, ptr %la, i32 %ll, i32 %mo, ptr %sf, i64 %np)
+  ret i64 %ofp
+
+raw:
+  %nfp_p = getelementptr inbounds %State, ptr %nxt_st, i32 0, i32 3
+  %nfp = load i64, ptr %nfp_p, align 8
+  ret i64 %nfp
+}
+
 define internal i32 @checker_graph_cb(ptr %ctx, ptr %nxt_st) {
 entry:
   %c0 = getelementptr inbounds i64, ptr %ctx, i64 0
@@ -13669,8 +13718,13 @@ ap_eval_err:
   ret i32 1
 
 edge:
-  %nfp_p = getelementptr inbounds %State, ptr %nxt_st, i32 0, i32 3
-  %nfp = load i64, ptr %nfp_p, align 8
+  %c12_e = getelementptr inbounds i64, ptr %ctx, i64 12
+  %cd_e = load i64, ptr %c12_e, align 8
+  %old_lvl_g = load i64, ptr @g_stat_level, align 8
+  %nxt_lvl_g = add i64 %cd_e, 1
+  store i64 %nxt_lvl_g, ptr @g_stat_level, align 8
+  %nfp = call i64 @checker_graph_succ_fp(ptr %sc, ptr %mod, ptr %nxt_st)
+  store i64 %old_lvl_g, ptr @g_stat_level, align 8
   %j = call i64 @fpidx_get(ptr %fmap, i64 %nfp)
   %found = icmp sge i64 %j, 0
   br i1 %found, label %push, label %ret0
@@ -17150,8 +17204,14 @@ chk_ap_e:
   br i1 %ap_e, label %on_err, label %rec_edge
 
 rec_edge:
-  %nfp_p = getelementptr inbounds %State, ptr %nxt_st, i32 0, i32 3
-  %nfp = load i64, ptr %nfp_p, align 8
+  %cd_p32_p = getelementptr inbounds %State, ptr %cur_st, i32 0, i32 2
+  %cd_p32 = load i32, ptr %cd_p32_p, align 4
+  %cd_p64 = sext i32 %cd_p32 to i64
+  %old_lvl_gp = load i64, ptr @g_stat_level, align 8
+  %nxt_lvl_gp = add i64 %cd_p64, 1
+  store i64 %nxt_lvl_gp, ptr @g_stat_level, align 8
+  %nfp = call i64 @checker_graph_succ_fp(ptr %sc, ptr %mod, ptr %nxt_st)
+  store i64 %old_lvl_gp, ptr @g_stat_level, align 8
   %j = call i64 @fpidx_get(ptr %fmap, i64 %nfp)
   %found = icmp sge i64 %j, 0
   br i1 %found, label %push, label %ret0
@@ -20457,9 +20517,15 @@ chk_con:
 chk_ext:
   %ac_sym = call i32 @cfg_get_action_constraint(ptr %cfg)
   %vw_sym = call i32 @cfg_get_view(ptr %cfg)
+  %al_sym = call i32 @cfg_get_alias(ptr %cfg)
+  %po_sym = call i32 @cfg_get_postcondition(ptr %cfg)
   %has_ac = icmp ne i32 %ac_sym, 0
   %has_vw = icmp ne i32 %vw_sym, 0
-  %has_ex = or i1 %has_ac, %has_vw
+  %has_al = icmp ne i32 %al_sym, 0
+  %has_po = icmp ne i32 %po_sym, 0
+  %has_ex0 = or i1 %has_ac, %has_vw
+  %has_ex1 = or i1 %has_al, %has_po
+  %has_ex = or i1 %has_ex0, %has_ex1
   br i1 %has_ex, label %ret_fail, label %resolve_spec
 
 resolve_spec:

@@ -240,6 +240,7 @@
 @.gm_r_unsup   = private unnamed_addr constant [54 x i8] c"unsupported expression or operator in Init/Next/Inv\00\00\00"
 @.gm_r_nvars   = private unnamed_addr constant [42 x i8] c"state variables must be between 1 and 128\00"
 @.gm_r_feat    = private unnamed_addr constant [61 x i8] c"SYMMETRY directive requires CPU\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"
+@.gm_r_cfg_dir = private unnamed_addr constant [48 x i8] c"VIEW/ALIAS/POSTCONDITION directive requires CPU\00"
 @.gm_r_slots0  = private unnamed_addr constant [80 x i8] c"expanded state slots exceed 128 (functions use 1 slot/elem) or unsupported Init\00"
 @.gm_r_bitset  = private unnamed_addr constant [120 x i8] c"dense bitset product exceeds 1,073,741,824 (128 MB VRAM cap; add TypeOK bounds like x \5Cin lo..hi; unbounded span is 16)\00"
 @.gm_r_invs    = private unnamed_addr constant [37 x i8] c"more than 16 invariants or not found\00"
@@ -603,6 +604,9 @@ declare void @arena_destroy(ptr)
 declare ptr  @eval_expr(ptr, ptr, ptr)
 declare i32  @eval_set_suppress_err(i32)
 declare i32  @cfg_get_action_constraint(ptr)
+declare i32  @cfg_get_view(ptr)
+declare i32  @cfg_get_alias(ptr)
+declare i32  @cfg_get_postcondition(ptr)
 declare ptr  @val_set_to_array(ptr, ptr, ptr)
 declare ptr  @val_make_int(ptr, i64)
 declare ptr  @val_make_str(ptr, i32)
@@ -28222,8 +28226,20 @@ ret_fail_nvars:
   br label %ret_fail
 
 check_features:
-  ; SYMMETRY is parsed after constants/csets are folded (resolve_init_next); unsupported forms fail there
-  br label %init_ctx
+  ; Reject VIEW, ALIAS, or POSTCONDITION directives (handled on CPU)
+  %gv_sym = call i32 @cfg_get_view(ptr %cfg)
+  %ga_sym = call i32 @cfg_get_alias(ptr %cfg)
+  %gp_sym = call i32 @cfg_get_postcondition(ptr %cfg)
+  %has_gv = icmp sgt i32 %gv_sym, 0
+  %has_ga = icmp sgt i32 %ga_sym, 0
+  %has_gp = icmp sgt i32 %gp_sym, 0
+  %has_gva = or i1 %has_gv, %has_ga
+  %has_gcfg = or i1 %has_gva, %has_gp
+  br i1 %has_gcfg, label %ret_fail_cfg_dir, label %init_ctx
+
+ret_fail_cfg_dir:
+  store ptr @.gm_r_cfg_dir, ptr @g_gpu_fail_reason, align 8
+  br label %ret_fail
 
 ret_fail_feat:
   store ptr @.gm_r_feat, ptr @g_gpu_fail_reason, align 8
@@ -28394,15 +28410,17 @@ fold_c_ok:
 
 resolve_init_next:
   ; Parse SYMMETRY operator if configured (Permutations(S1) [\cup Permutations(S2)], |S| <= 4)
-  ; Skip SYMMETRY canonicalization when PROPERTIES are checked (edges_kernel requires exact un-permuted (s,t) pairs)
+  ; Reject SYMMETRY + PROPERTIES on GPU (edges_kernel requires un-permuted (s,t) pairs)
   %p_sym_np = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 7
   %sym_np = load i64, ptr %p_sym_np, align 8
-  %sym_no_pr = icmp eq i64 %sym_np, 0
+  %sym_has_pr = icmp ne i64 %sym_np, 0
   %p_sym2 = getelementptr inbounds %Config, ptr %cfg, i32 0, i32 14
   %sym_f2 = load i32, ptr %p_sym2, align 4
   %has_sym2a = icmp ne i32 %sym_f2, 0
-  %has_sym2 = and i1 %has_sym2a, %sym_no_pr
-  br i1 %has_sym2, label %parse_sym, label %resolve_init_next2
+  %sym_with_pr = and i1 %has_sym2a, %sym_has_pr
+  br i1 %sym_with_pr, label %ret_fail_feat, label %chk_parse_sym
+chk_parse_sym:
+  br i1 %has_sym2a, label %parse_sym, label %resolve_init_next2
 parse_sym:
   %sym_op = call ptr @module_find_op(ptr %mod, i32 %sym_f2)
   %sym_hop = icmp ne ptr %sym_op, null

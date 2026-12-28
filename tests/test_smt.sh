@@ -158,6 +158,60 @@ else
   fail "Apalache syntax/built-ins (RC=$RC)"
   echo "$OUT"
 fi
+
+# Test 6: SMT BMC integer comparison & \in domain inference soundness
+cat > "$TMPDIR/SmtCntViol.tla" <<'EOF'
+---- MODULE SmtCntViol ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 5 /\ x' = x + 1
+Inv == x < 3
+====
+EOF
+cat > "$TMPDIR/SmtCntViol.cfg" <<'EOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+set +e
+OUT=$($BIN --smt -config "$TMPDIR/SmtCntViol.cfg" "$TMPDIR/SmtCntViol.tla" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -eq 12 ]; then
+  pass "SMT BMC catches counter invariant violation (x < 3) with RC=12"
+else
+  fail "SMT BMC counter violation expected RC=12, got RC=$RC"
+  echo "$OUT"
+fi
+
+cat > "$TMPDIR/SmtInSet.tla" <<'EOF'
+---- MODULE SmtInSet ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' \in 0..4 /\ x' = x + 1
+Inv == x < 3
+====
+EOF
+cat > "$TMPDIR/SmtInSet.cfg" <<'EOF'
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+EOF
+set +e
+OUT=$($BIN --smt -config "$TMPDIR/SmtInSet.cfg" "$TMPDIR/SmtInSet.tla" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -eq 12 ]; then
+  pass "SMT BMC catches x' \\in 0..4 invariant violation with RC=12"
+else
+  fail "SMT BMC x' \\in 0..4 expected RC=12, got RC=$RC"
+  echo "$OUT"
+fi
+
 rm -rf "$TMPDIR"
 
 echo "=== SMT Suite Summary: $PASS passed, $FAIL failed ==="
