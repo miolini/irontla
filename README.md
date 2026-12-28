@@ -148,6 +148,8 @@ All targets build with **0 undefined libc/CRT symbols**:
 
 ## Verification
 
+The [macOS CI job](.github/workflows/ci.yml) uses the self-hosted `miolini-macos-arm64` runner for pushes by `miolini` to `miolini/irontla`’s `main` branch. The Mac needs Homebrew LLVM and lld under `/opt/homebrew/opt`. Pull requests and other pushes use GitHub-hosted `macos-15`. If the local runner is offline, owner pushes wait for it to reconnect.
+
 **192 / 192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) pass with **0 crashes, 0 OOMs, and 0 state-count divergences** (`183` full completions + `9` bounded `-depth` verifications), and **391 / 391** `tlaplus/fuzztla` `irontla` regression tests pass.
 
 ```sh

@@ -8,18 +8,30 @@ on:
 
 jobs:
   macos-arm64:
-    runs-on: macos-15
+    # Keep pull requests and pushes in forks on GitHub-hosted runners.
+    runs-on: ${{ github.repository == 'miolini/irontla' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'miolini' && 'miolini-macos-arm64' || 'macos-15' }}
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install LLVM & lld
+        if: runner.environment == 'github-hosted'
         run: brew install llvm lld
+      - name: Verify local toolchain
+        if: runner.environment == 'self-hosted'
+        run: |
+          test "$(uname -sm)" = "Darwin arm64"
+          /opt/homebrew/opt/llvm/bin/llvm-as --version
+          /opt/homebrew/opt/lld/bin/lld-link --version
       - name: Build Darwin no_std targets & verify 0 libc symbols
         run: |
           make clean
           make TARGET=arm64-darwin check-nostd
           make TARGET=x86_64-darwin check-nostd
-          LLD_LINK="$(brew --prefix lld)/bin/lld-link" make TARGET=x86_64-windows check-nostd
+          LLD_LINK=/opt/homebrew/opt/lld/bin/lld-link make TARGET=x86_64-windows check-nostd
       - name: Run runtime self-tests & GPU parity corpus
         run: |
           make test-runtime
