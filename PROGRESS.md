@@ -1,6 +1,16 @@
 # IronTLA Progress
 
-Current version: `v1.6.1` (updated December 28, 2026).
+Current version: `v1.6.2` (updated December 28, 2026).
+
+## `v1.6.2` - Fair Cycle Liveness Counterexample Traces (December 28, 2026)
+
+- **Liveness Lasso Cycle Reconstruction ([src/checker.ll](file:///Users/mio/work/irontla/src/checker.ll)):**
+  - Fixed `@checker_print_lasso` (Issue #5) so liveness counterexamples reconstruct and print the actual fair repeating cycle inside the violating SCC instead of stopping at the entry state with a synthetic `Back to state N: <Action>` self-loop.
+  - Added fairness witness recording (`@g_fair_wit_cnt`, `@g_fair_wit_u`, `@g_fair_wit_v`) in `@checker_scc_is_fair` and shortest-path SCC routing (`@checker_scc_bfs_path`) so the printed cycle traverses every satisfied fairness witness edge and remaining SCC states (capped at 256 states) before looping back to the earliest SCC entry state on the prefix.
+  - Added `@checker_print_action_hdr` and resolved `@g_cur_next_node` at `@checker_check_liveness` entry when unset, printing named action headers and source spans across prefix steps, cycle steps, and the final `Back to state` step on both CPU and `--gpu` hybrid liveness.
+- **Verification ([tests/test_corpus117.sh](file:///Users/mio/work/irontla/tests/test_corpus117.sh)):**
+  - Added 4 regression tests in `tests/test_corpus117.sh` covering `FairCycle` (`-workers 1`, `-workers 4`, `--gpu`) and a 3-state fair cycle with an unfair self-loop (`182` passed, `0` failed).
+  - Verified `make check-version`, `make verify-ir`, `make test-runtime`, `tests/test_upstream_fixes.sh`, `make test-gpu-corpus` (`26/26`), `tests/verify.sh` (`12/12`), `tests/test_hardening.sh` (`103/103`), `tests/test_smt.sh` (`11/11`), `tests/test_dropin.sh` (`25/25`), `tests/test_stability.sh` (`19/19`), `tests/test_all_gaps.sh` (`22/22`), `tests/test_wave3.sh` (`25/25`), `tests/test_final_gaps.sh` (`13/13`), `tests/test_liveness_oom.sh`, `tests/test_issue1.sh`, and `make all-targets` all pass.
 
 ## `v1.6.1` - Multi-Worker Liveness/View, Checkpoint Tags, GPU/AOT Guards, SMT Domain Inference, and String Sequence Ops (December 28, 2026)
 

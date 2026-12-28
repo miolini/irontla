@@ -2356,6 +2356,83 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# ---------------------------------------------------------------------------
+# v1.6.2 additions: Issue #5 fair cycle liveness counterexample traces
+# ---------------------------------------------------------------------------
+v162dir="$TMP_DIR/v162_issue5"
+mkdir -p "$v162dir"
+
+cat > "$v162dir/FairCycle.tla" <<'GEOF'
+---- MODULE FairCycle ----
+VARIABLE busy
+Init == busy = FALSE
+Observe == busy = FALSE /\ busy' = TRUE
+Reconcile == busy = TRUE /\ busy' = FALSE
+Stuck == busy = FALSE /\ busy' = FALSE
+NextStops == Observe \/ Reconcile \/ Stuck
+SpecStops == Init /\ [][NextStops]_busy /\ WF_busy(Observe) /\ WF_busy(Reconcile)
+Prop == <>[](busy = FALSE)
+====
+GEOF
+cat > "$v162dir/Stops.cfg" <<'GEOF'
+SPECIFICATION SpecStops
+PROPERTY Prop
+GEOF
+
+for mode in "w1" "w4" "gpu"; do
+  set +e
+  case "$mode" in
+    w1)  "$BIN" --no-aot --no-gpu -workers 1 -config "$v162dir/Stops.cfg" "$v162dir/FairCycle.tla" > "$v162dir/$mode.log" 2>&1; rc=$? ;;
+    w4)  "$BIN" --no-aot --no-gpu -workers 4 -config "$v162dir/Stops.cfg" "$v162dir/FairCycle.tla" > "$v162dir/$mode.log" 2>&1; rc=$? ;;
+    gpu) "$BIN" --gpu -config "$v162dir/Stops.cfg" "$v162dir/FairCycle.tla" > "$v162dir/$mode.log" 2>&1; rc=$? ;;
+  esac
+  set -e
+  if [ "$rc" -eq 13 ] \
+     && grep -Fq "State 2: <Observe " "$v162dir/$mode.log" \
+     && grep -Fq "busy = TRUE" "$v162dir/$mode.log" \
+     && grep -Fq "Back to state 1: <Reconcile " "$v162dir/$mode.log"; then
+    echo "  [PASS] v162_fair_cycle_$mode (exit=$rc)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] v162_fair_cycle_$mode: expected exit=13 with Observe+Reconcile cycle, got $rc"
+    cat "$v162dir/$mode.log"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
+cat > "$v162dir/ThreeCycle.tla" <<'GEOF'
+---- MODULE ThreeCycle ----
+VARIABLE s
+Init == s = 0
+Step1 == s = 0 /\ s' = 1
+Step2 == s = 1 /\ s' = 2
+Step3 == s = 2 /\ s' = 0
+Stall == s = 0 /\ s' = 0
+Next == Step1 \/ Step2 \/ Step3 \/ Stall
+Spec == Init /\ [][Next]_s /\ WF_s(Step1) /\ WF_s(Step2) /\ WF_s(Step3)
+Prop == <>[](s = 0)
+====
+GEOF
+cat > "$v162dir/ThreeCycle.cfg" <<'GEOF'
+SPECIFICATION Spec
+PROPERTY Prop
+GEOF
+set +e
+"$BIN" --no-aot --no-gpu -workers 1 -config "$v162dir/ThreeCycle.cfg" "$v162dir/ThreeCycle.tla" > "$v162dir/three.log" 2>&1
+tc_rc=$?
+set -e
+if [ "$tc_rc" -eq 13 ] \
+   && grep -Fq "State 2: <Step1 " "$v162dir/three.log" \
+   && grep -Fq "State 3: <Step2 " "$v162dir/three.log" \
+   && grep -Fq "Back to state 1: <Step3 " "$v162dir/three.log"; then
+  echo "  [PASS] v162_three_state_fair_cycle (exit=$tc_rc)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] v162_three_state_fair_cycle: expected exit=13 with Step1/Step2/Step3 cycle, got $tc_rc"
+  cat "$v162dir/three.log"
+  FAIL=$((FAIL + 1))
+fi
+
 echo "------------------------------------------------------------"
 echo "Corpus117 Suite Summary: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
