@@ -12,7 +12,8 @@ jobs:
     runs-on: ${{ github.repository == 'miolini/irontla' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'miolini' && 'miolini-macos-arm64' || 'macos-15' }}
     permissions:
       contents: read
-    timeout-minutes: 30
+    # The local M2 runs the Vulkan corpus on real hardware, including Metal compilation.
+    timeout-minutes: ${{ github.repository == 'miolini/irontla' && github.event_name == 'push' && github.actor == 'miolini' && 90 || 30 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

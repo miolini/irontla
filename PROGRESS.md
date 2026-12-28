@@ -7,6 +7,7 @@ Current version: `v1.6.2` (updated December 28, 2026).
 - GitHub reported a hosted ARM64 capacity shortage in [run 52391317219](https://github.com/miolini/irontla/actions/runs/52391317219) and [run 52392411276](https://github.com/miolini/irontla/actions/runs/52392411276). Neither macOS job reached checkout.
 - Routed owner pushes on the upstream `main` branch to `miolini-macos-arm64`. The job checks the installed LLVM and lld tools and uses read-only repository access. Pull requests stay on GitHub-hosted macOS. The Linux and Windows jobs are unchanged.
 - Verified `make check-version` (v1.6.2), the local toolchain, and the runner connection to GitHub. The [CI history](https://github.com/miolini/irontla/actions/workflows/ci.yml) records the full platform results for each push.
+- [First self-hosted run](https://github.com/miolini/irontla/actions/runs/52407429781) passed the Darwin and Win64 builds, runtime checks and 23 GPU/CPU comparisons before the 30-minute timeout. Linux and Windows passed. Increased the owner-push macOS budget to 90 minutes to accommodate live GPU compilation and the remaining suites.
 
 ## `v1.6.2` - Fair Cycle Liveness Counterexample Traces (December 28, 2026)
 
