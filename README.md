@@ -148,7 +148,7 @@ All targets build with **0 undefined libc/CRT symbols**:
 
 ## Verification
 
-The [macOS CI job](.github/workflows/ci.yml) uses the self-hosted `miolini-macos-arm64` runner when `miolini` pushes to `main` in `miolini/irontla`. The Mac needs Homebrew LLVM and lld under `/opt/homebrew/opt`. Its 90-minute budget includes live GPU tests when Vulkan is available. Pull requests and other pushes use GitHub-hosted `macos-15` with a 30-minute limit. If the local runner is offline, owner pushes wait for it to reconnect.
+The [macOS CI job](.github/workflows/ci.yml) uses the self-hosted `miolini-macos-arm64` runner when `miolini` pushes to `main` in `miolini/irontla`. The Mac needs Homebrew LLVM and lld under `/opt/homebrew/opt`. Its four-hour limit includes live GPU tests when Vulkan is available. Pull requests and other pushes use GitHub-hosted `macos-15` with a 30-minute limit. If the local runner is offline, owner pushes wait for it to reconnect.
 
 **192 / 192** runnable models in [`tlaplus/Examples`](https://github.com/tlaplus/Examples) pass with **0 crashes, 0 OOMs, and 0 state-count divergences** (`183` full completions + `9` bounded `-depth` verifications), and **391 / 391** `tlaplus/fuzztla` `irontla` regression tests pass.
 

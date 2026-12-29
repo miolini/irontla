@@ -8,6 +8,7 @@ Current version: `v1.6.2` (updated December 28, 2026).
 - Routed owner pushes on the upstream `main` branch to `miolini-macos-arm64`. The job checks the installed LLVM and lld tools and uses read-only repository access. Pull requests stay on GitHub-hosted macOS. The Linux and Windows jobs are unchanged.
 - Verified `make check-version` (v1.6.2), the local toolchain, and the runner connection to GitHub. The [CI history](https://github.com/miolini/irontla/actions/workflows/ci.yml) records the full platform results for each push.
 - [First self-hosted run](https://github.com/miolini/irontla/actions/runs/52407429781) passed the Darwin and Win64 builds, runtime checks and 23 GPU/CPU comparisons before the 30-minute timeout. Linux and Windows passed. Increased the owner-push macOS budget to 90 minutes to accommodate live GPU compilation and the remaining suites.
+- [Second self-hosted run](https://github.com/miolini/irontla/actions/runs/52412592884) passed 26/26 GPU comparisons, 103 hardening checks, 182 corpus cases and 19 stability tests. It reached the 90-minute limit in the final upstream regressions. Gave those tests a separate log step and set the local job limit to four hours. The GitHub-hosted limit stays at 30 minutes.
 
 ## `v1.6.2` - Fair Cycle Liveness Counterexample Traces (December 28, 2026)
 

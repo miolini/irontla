@@ -13,7 +13,7 @@ jobs:
     permissions:
       contents: read
     # The local M2 runs the Vulkan corpus on real hardware, including Metal compilation.
-    timeout-minutes: ${{ github.repository == 'miolini/irontla' && github.event_name == 'push' && github.actor == 'miolini' && 90 || 30 }}
+    timeout-minutes: ${{ github.repository == 'miolini/irontla' && github.event_name == 'push' && github.actor == 'miolini' && 240 || 30 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -54,7 +54,8 @@ jobs:
           ./tests/test_stability.sh
           ./tests/test_liveness_oom.sh
           ./tests/verify.sh
-          bash ./tests/test_upstream_fixes.sh
+      - name: Run upstream regressions including live GPU cases
+        run: bash ./tests/test_upstream_fixes.sh
 
   linux-x86_64-and-riscv64:
     runs-on: ubuntu-24.04
